@@ -7,12 +7,15 @@ Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbi
 
 ## Xüsusiyyətlər
 
-- **`.bak` Fayl İdarəetməsi:** İstənilən Fake Location `.bak` faylını açmaq, mövcud siyahıya birləşdirmək və ya əvəz etmək, açılmış faylın üzərinə yazmaq və ya yeni `.bak` kimi saxlamaq (`header`, `current_route`, `history_route`, `working_speed` və s. sahələr qorunur).
+- **`.bak` Fayl İdarəetməsi:** İstənilən Fake Location `.bak` faylını açmaq, mövcud siyahıya birləşdirmək və ya əvəz etmək, açılmış faylın üzərinə yazmaq, **yeni boş `.bak` iş sahəsi yaratmaq**, **bütün marşrutları silmək** və ya yeni `.bak` kimi saxlamaq (`header`, `current_route`, `history_route`, `working_speed` və s. sahələr qorunur).
+- **Gemini AI Marşrut Köməkçisi:** Şəxsi Google Gemini API açarı (`gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash`) ilə sərbəst mətndən bir və ya bir neçə fərqli B nöqtəsinə gediş/dönüş marşrutlarını avtomatik planlaşdırmaq, Nominatim və OSRM küçə yolları ilə xəritədə yaratmaq.
 - **WebGL Xəritə (MapLibre GL JS):** Sabit 2D rejimdə hamar sürüşdürmə və böyütmə; Ayarlardan seçilən provayderlər (**Google Maps HD 512px**, **CARTO Voyager HD 512px**, **OpenStreetMap + Esri Peyk**) və 3 sadə qat (**Küçə**, **Peyk**, **Qaranlıq**).
+- **Marşrut Önizləmə Simulyasiyası (`Oynat`):** Seçilmiş marşrut boyunca `1x / 3x / 10x / 25x` sürət tənzimləməsi və slayder ilə hərəkət önizləməsi.
+- **Toplu Seçim Rejimi:** Marşrutlar siyahısında birdən çox marşrutu seçərək tək toxunuşla silmək, birləşdirmək və ya ayrıca `.bak` faylı kimi ixrac etmək.
 - **Hibrid Çəkmə və Redaktə:**
   - **Yol çək:** Maşın, Piyada, Velosiped (OSRM küçə marşrutlaması) və internet olmadıqda Düz xətt rejimi; dayancaq nöqtələrini sürükləyərək yolu yenidən hesablama.
-  - **Nöqtələr:** GPU üzərində fərdi nöqtələri seçib sürükləmə, koordinat (`latitude` / `longitude`), gözləmə müddəti (`stickTime`) və ad redaktəsi, araya nöqtə əlavə etmə, əvvəldən/sondan kəsmə, 15m sıxlaşdırma və Douglas-Peucker sadələşdirmə.
-- **Marşrut Alətləri:** Ad dəyişmə, dublikat, istiqaməti tərsinə çevirmə, 2+ marşrutu birləşdirmə (OSRM boşluq bağlama ilə), aktiv (`current_route`) seçimi, ünvan/koordinat/Google Maps linki axtarışı, GPX və GeoJSON idxal/ixracı.
+  - **Nöqtələr:** GPU üzərində fərdi nöqtələri seçib sürükləmə, koordinat (`latitude` / `longitude`), gözləmə müddəti (`stickTime`) və ad redaktəsi, araya nöqtə əlavə etmə, əvvəldən/sondan kəsmə, 15m sıxlaşdırma, **Realistik GPS titrəmə (±2.5m)** və Douglas-Peucker sadələşdirmə.
+- **Marşrut Alətləri və Hamar İnterfeys:** GPU açılıb-bağlanan tab və modal animasiyaları, ad dəyişmə, dublikat, istiqaməti tərsinə çevirmə, 2+ marşrutu birləşdirmə (OSRM boşluq bağlama ilə), aktiv (`current_route`) seçimi, ünvan/koordinat/Google Maps linki axtarışı, GPX və GeoJSON idxal/ixracı.
 
 ## Hazır APK
 

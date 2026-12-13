@@ -676,6 +676,70 @@
     return routes;
   }
 
+  function applyGpsJitter(points, maxMeters) {
+    if (!Array.isArray(points) || points.length <= 2) return cloneJson(points || []);
+    const amp = Math.max(0.5, Math.min(25, Number(maxMeters) || 2.5));
+    const out = cloneJson(points);
+    let driftLat = 0;
+    let driftLon = 0;
+
+    for (let i = 1; i < out.length - 1; i++) {
+      const p = out[i];
+      if ((p.stickTime && p.stickTime > 0) || p.name) {
+        driftLat *= 0.4;
+        driftLon *= 0.4;
+        continue;
+      }
+      // Smooth low-pass GPS drift in meters
+      driftLat = 0.6 * driftLat + 0.4 * ((Math.random() * 2 - 1) * amp);
+      driftLon = 0.6 * driftLon + 0.4 * ((Math.random() * 2 - 1) * amp);
+      const cosLat = Math.max(0.2, Math.cos((p.latitude * Math.PI) / 180));
+      p.latitude = Number((p.latitude + driftLat / 111320).toFixed(7));
+      p.longitude = Number((p.longitude + driftLon / (111320 * cosLat)).toFixed(7));
+    }
+    return out;
+  }
+
+  function buildCumulativeDistances(points) {
+    const cum = [0];
+    if (!Array.isArray(points) || points.length < 2) return cum;
+    for (let i = 1; i < points.length; i++) {
+      const prev = points[i - 1];
+      const cur = points[i];
+      cum.push(cum[i - 1] + haversineMeters(prev.latitude, prev.longitude, cur.latitude, cur.longitude));
+    }
+    return cum;
+  }
+
+  function sampleAtDistance(points, cumDists, targetMeters) {
+    if (!Array.isArray(points) || points.length === 0) return null;
+    if (points.length === 1 || targetMeters <= 0) {
+      return { latitude: points[0].latitude, longitude: points[0].longitude, bearing: 0 };
+    }
+    const total = cumDists[cumDists.length - 1];
+    if (targetMeters >= total) {
+      const last = points[points.length - 1];
+      return { latitude: last.latitude, longitude: last.longitude, bearing: 0 };
+    }
+    let lo = 0;
+    let hi = cumDists.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (cumDists[mid] <= targetMeters) lo = mid;
+      else hi = mid;
+    }
+    const segStart = cumDists[lo];
+    const segLen = cumDists[hi] - segStart;
+    const t = segLen > 0 ? (targetMeters - segStart) / segLen : 0;
+    const a = points[lo];
+    const b = points[hi];
+    return {
+      latitude: a.latitude + (b.latitude - a.latitude) * t,
+      longitude: a.longitude + (b.longitude - a.longitude) * t,
+      bearing: Math.atan2(b.longitude - a.longitude, b.latitude - a.latitude) * (180 / Math.PI),
+    };
+  }
+
   global.BakCodec = {
     DEFAULT_HEADER,
     DEFAULT_ROUTE_SETTINGS,
@@ -699,5 +763,8 @@
     parseGpxText,
     buildGeoJsonText,
     parseGeoJsonText,
+    applyGpsJitter,
+    buildCumulativeDistances,
+    sampleAtDistance,
   };
 })(window);

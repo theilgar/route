@@ -20,6 +20,8 @@
     pin: '<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
     reverse: '<svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
     map: '<svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg>',
+    playPaths: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    pausePaths: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
   };
 
   // --- Safe Area Insets from Native Android ---
@@ -73,19 +75,43 @@
     entry.resolve({ status, body });
   };
 
+  function sendBridgeHttp(timeoutMs, timeoutMsg, invokeFn) {
+    return new Promise((resolve, reject) => {
+      const reqId = 'req_' + (++httpSeq);
+      const timer = setTimeout(() => {
+        pendingHttp.delete(reqId);
+        reject(new Error(timeoutMsg));
+      }, timeoutMs);
+      pendingHttp.set(reqId, { resolve, reject, timer });
+      invokeFn(reqId);
+    });
+  }
+
   function httpGetText(url) {
     if (hasBridge && typeof window.AndroidBridge.nativeHttpGet === 'function') {
-      return new Promise((resolve, reject) => {
-        const reqId = 'req_' + (++httpSeq);
-        const timer = setTimeout(() => {
-          pendingHttp.delete(reqId);
-          reject(new Error('Sorğu vaxtı bitdi'));
-        }, 18000);
-        pendingHttp.set(reqId, { resolve, reject, timer });
+      return sendBridgeHttp(18000, 'Sorğu vaxtı bitdi', (reqId) => {
         window.AndroidBridge.nativeHttpGet(reqId, url);
       });
     }
     return fetch(url).then(async (res) => ({
+      status: res.status,
+      body: await res.text(),
+    }));
+  }
+
+  function httpPostJson(url, headersObj, bodyObj, timeoutMs) {
+    const bodyText = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+    const hdrs = Object.assign({ 'Content-Type': 'application/json' }, headersObj || {});
+    if (hasBridge && typeof window.AndroidBridge.nativeHttpPost === 'function') {
+      return sendBridgeHttp(timeoutMs || 38000, 'AI sorğusunun vaxtı bitdi', (reqId) => {
+        window.AndroidBridge.nativeHttpPost(reqId, url, JSON.stringify(hdrs), strToB64(bodyText));
+      });
+    }
+    return fetch(url, {
+      method: 'POST',
+      headers: hdrs,
+      body: bodyText,
+    }).then(async (res) => ({
       status: res.status,
       body: await res.text(),
     }));
@@ -108,6 +134,8 @@
       layer: 'street',
       layerVersion: 4,
       cardCollapsed: false,
+      geminiKey: '',
+      geminiModel: 'gemini-2.5-flash',
     },
   };
 
@@ -121,6 +149,23 @@
   let selectedVertexIdx = -1;
   let mergeOrder = [];
   let isBusyRouting = false;
+  let isBusyAi = false;
+  let batchMode = false;
+  let selectedBatchIds = new Set();
+
+  const PLAY_SPEEDS = [1, 3, 10, 25];
+  const playback = {
+    active: false,
+    playing: false,
+    routeId: null,
+    cumDists: null,
+    totalDist: 0,
+    dist: 0,
+    speedIdx: 1,
+    lastTs: 0,
+    rafId: 0,
+    marker: null,
+  };
 
   // --- MapLibre GL Static High-DPI Raster Style ---
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -331,6 +376,8 @@
   }
   if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
   if (!['street', 'sat', 'dark'].includes(workspace.ui.layer)) workspace.ui.layer = 'street';
+  if (typeof workspace.ui.geminiKey !== 'string') workspace.ui.geminiKey = '';
+  if (!workspace.ui.geminiModel) workspace.ui.geminiModel = 'gemini-2.5-flash';
 
   const map = new maplibregl.Map({
     container: 'map',
@@ -465,8 +512,8 @@
     el('bottomNav').style.display = editorActive ? 'none' : 'grid';
     document.body.classList.toggle('is-editing', editorActive);
 
-    el('pageRoutes').style.display = onRoutes ? 'flex' : 'none';
-    el('pageSettings').style.display = onSettings ? 'flex' : 'none';
+    el('pageRoutes').classList.toggle('open', onRoutes);
+    el('pageSettings').classList.toggle('open', onSettings);
 
     if (!onMap) closePopovers();
 
@@ -480,6 +527,7 @@
       openDrawEntry();
       return;
     }
+    if (tab !== 'map') stopPlayback();
     editorActive = false;
     activeTab = tab;
     if (tab === 'routes') {
@@ -493,11 +541,10 @@
 
   function openDrawEntry() {
     const r = getSelectedRoute();
-    if (!r) {
-      createNewRouteFlow();
-      return;
+    el('btnChoiceEditCurrent').style.display = r ? '' : 'none';
+    if (r) {
+      el('choiceEditLabel').textContent = `Redaktə et: ${r.name}`;
     }
-    el('choiceEditLabel').textContent = `Redaktə et: ${r.name}`;
     openModal('drawChoiceModal');
   }
 
@@ -506,6 +553,7 @@
       createNewRouteFlow();
       return;
     }
+    stopPlayback();
     activeTab = 'map';
     editorActive = true;
     editMode = subMode === 'vertex' ? 'vertex' : 'route';
@@ -856,6 +904,124 @@
     }
   }
 
+  // --- Playback Simulation ---
+  function updatePlaybackUi() {
+    const bar = el('playbackBar');
+    const playBtn = el('btnCardPlay');
+    if (!playback.active) {
+      bar.style.display = 'none';
+      playBtn.classList.remove('btn-primary');
+      return;
+    }
+    bar.style.display = 'flex';
+    playBtn.classList.add('btn-primary');
+    el('icoPlayToggle').innerHTML = playback.playing ? SVG.pausePaths : SVG.playPaths;
+    el('btnPlaySpeed').textContent = PLAY_SPEEDS[playback.speedIdx] + 'x';
+    const pct = playback.totalDist > 0
+      ? Math.round((playback.dist / playback.totalDist) * 1000)
+      : 0;
+    el('playSlider').value = String(Math.max(0, Math.min(1000, pct)));
+  }
+
+  function placePlaybackMarkerAtDist(r, targetDist) {
+    if (!r || !r.points || r.points.length < 2 || !playback.cumDists) return;
+    const pos = C.sampleAtDistance(r.points, playback.cumDists, targetDist);
+    if (!playback.marker) {
+      const pEl = document.createElement('div');
+      pEl.className = 'play-pin';
+      playback.marker = new maplibregl.Marker({ element: pEl })
+        .setLngLat([pos.longitude, pos.latitude])
+        .addTo(map);
+    } else {
+      playback.marker.setLngLat([pos.longitude, pos.latitude]);
+    }
+  }
+
+  function stopPlayback() {
+    if (playback.rafId) {
+      cancelAnimationFrame(playback.rafId);
+      playback.rafId = 0;
+    }
+    if (playback.marker) {
+      playback.marker.remove();
+      playback.marker = null;
+    }
+    playback.active = false;
+    playback.playing = false;
+    playback.routeId = null;
+    playback.cumDists = null;
+    playback.totalDist = 0;
+    playback.dist = 0;
+    playback.lastTs = 0;
+    updatePlaybackUi();
+  }
+
+  function tickPlayback(ts) {
+    if (!playback.active || !playback.playing) {
+      playback.rafId = 0;
+      return;
+    }
+    const r = getSelectedRoute();
+    if (!r || r.id !== playback.routeId || !r.points || r.points.length < 2) {
+      stopPlayback();
+      return;
+    }
+    if (!playback.lastTs) playback.lastTs = ts;
+    const dt = Math.min(0.12, Math.max(0, (ts - playback.lastTs) / 1000));
+    playback.lastTs = ts;
+
+    const kmh = Number(workspace.settings.working_speed) || 30;
+    const step = ((kmh * 1000) / 3600) * PLAY_SPEEDS[playback.speedIdx] * dt;
+    playback.dist += step;
+
+    if (playback.dist >= playback.totalDist) {
+      playback.dist = playback.totalDist;
+      placePlaybackMarkerAtDist(r, playback.dist);
+      playback.playing = false;
+      playback.rafId = 0;
+      updatePlaybackUi();
+      return;
+    }
+    placePlaybackMarkerAtDist(r, playback.dist);
+    const pct = playback.totalDist > 0 ? Math.round((playback.dist / playback.totalDist) * 1000) : 0;
+    el('playSlider').value = String(pct);
+    playback.rafId = requestAnimationFrame(tickPlayback);
+  }
+
+  function startOrTogglePlayback() {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length < 2) {
+      showToast('Simulyasiya üçün ən azı 2 nöqtə lazımdır');
+      return;
+    }
+    if (playback.active && playback.routeId === r.id) {
+      stopPlayback();
+      return;
+    }
+    stopPlayback();
+    const cumDists = C.buildCumulativeDistances(r.points);
+    const total = cumDists[cumDists.length - 1] || 0;
+    if (total <= 0) {
+      showToast('Marşrut məsafəsi 0 m-dir');
+      return;
+    }
+    if (workspace.ui.cardCollapsed) {
+      workspace.ui.cardCollapsed = false;
+      el('mapRouteCard').classList.remove('collapsed');
+      schedulePersist();
+    }
+    playback.active = true;
+    playback.playing = true;
+    playback.routeId = r.id;
+    playback.cumDists = cumDists;
+    playback.totalDist = total;
+    playback.dist = 0;
+    playback.lastTs = 0;
+    placePlaybackMarkerAtDist(r, 0);
+    updatePlaybackUi();
+    playback.rafId = requestAnimationFrame(tickPlayback);
+  }
+
   // --- UI Renderers ---
   function renderMapViewCard() {
     const r = getSelectedRoute();
@@ -871,6 +1037,7 @@
     el('btnFit').style.display = hasPoints ? 'inline-flex' : 'none';
 
     if (!r) {
+      stopPlayback();
       el('mapWelcomeCard').style.display = 'block';
       el('mapRouteCard').style.display = 'none';
       return;
@@ -890,6 +1057,12 @@
     el('cardRouteMeta').textContent = `${C.formatDistance(dist)} · ${r.points.length} nöqtə · ~${C.formatDuration(secs)}`;
 
     el('btnCardActivate').style.display = isActive ? 'none' : 'inline-flex';
+    el('btnCardPlay').style.display = r.points.length >= 2 ? 'inline-flex' : 'none';
+    if (playback.active && (playback.routeId !== r.id || r.points.length < 2)) {
+      stopPlayback();
+    } else {
+      updatePlaybackUi();
+    }
   }
 
   function renderEditorStats() {
@@ -1001,20 +1174,34 @@
     }
   }
 
+  function getFilteredRoutes() {
+    const q = (el('routesSearchInput').value || '').trim().toLowerCase();
+    return workspace.routes.filter((r) => !q || r.name.toLowerCase().includes(q));
+  }
+
   function renderRoutesPage() {
     el('routesPageSub').textContent = workspace.lastBakName
       ? `${workspace.routes.length} marşrut · ${workspace.lastBakName}`
       : `${workspace.routes.length} marşrut`;
 
-    const q = (el('routesSearchInput').value || '').trim().toLowerCase();
+    const validIds = new Set(workspace.routes.map((r) => r.id));
+    Array.from(selectedBatchIds).forEach((id) => {
+      if (!validIds.has(id)) selectedBatchIds.delete(id);
+    });
+    if (!workspace.routes.length) batchMode = false;
+
+    el('btnPageBatch').classList.toggle('active', batchMode);
+    el('batchActionBar').style.display = batchMode ? 'flex' : 'none';
+    el('batchCountLabel').textContent = `${selectedBatchIds.size} seçilib`;
+
     const container = el('routesListContainer');
-    const filtered = workspace.routes.filter((r) => !q || r.name.toLowerCase().includes(q));
+    const filtered = getFilteredRoutes();
 
     if (!filtered.length) {
       container.innerHTML = `
         <div class="settings-card" style="text-align:center;padding:24px">
           <div class="card-title">${workspace.routes.length ? 'Nəticə tapılmadı' : 'Hələ marşrut yoxdur'}</div>
-          <div class="muted-note">${workspace.routes.length ? 'Başqa ad ilə axtarın.' : 'Fayl & Ayarlar bölməsindən .bak faylı açın və ya "+ Yeni" düyməsi ilə çəkin.'}</div>
+          <div class="muted-note">${workspace.routes.length ? 'Başqa ad ilə axtarın.' : 'Fayl & Ayarlar bölməsindən .bak faylı açın, AI ilə yaradın və ya "+ Yeni" düyməsi ilə çəkin.'}</div>
         </div>`;
       return;
     }
@@ -1022,32 +1209,43 @@
     container.innerHTML = filtered.map((r) => {
       const isSelected = r.id === workspace.selectedRouteId;
       const isActive = r.id === workspace.activeRouteId;
+      const isChecked = selectedBatchIds.has(r.id);
       const dist = C.formatDistance(C.routeDistanceMeters(r.points));
       return `
         <div class="route-card ${isSelected ? 'selected' : ''}" data-rid="${r.id}">
           <div class="route-card-top">
-            <div class="route-card-name">${escapeHtml(r.name)}</div>
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+              ${batchMode ? `<input type="checkbox" class="route-check" ${isChecked ? 'checked' : ''} />` : ''}
+              <div class="route-card-name">${escapeHtml(r.name)}</div>
+            </div>
             ${isActive ? `<span class="badge">${SVG.star}Aktiv</span>` : ''}
           </div>
           <div class="route-card-meta">
             <span class="meta-item">${SVG.ruler}${dist}</span>
             <span class="meta-item">${SVG.pin}${r.points.length} nöqtə</span>
           </div>
+          ${batchMode ? '' : `
           <div class="route-card-btns">
             <button class="mini-btn primary" data-act="open" data-rid="${r.id}">${SVG.map}Xəritədə aç</button>
             <button class="mini-btn" data-act="edit" data-rid="${r.id}">${SVG.edit}Redaktə</button>
             ${!isActive ? `<button class="mini-btn" data-act="activate" data-rid="${r.id}">${SVG.star}Aktiv et</button>` : ''}
             <button class="mini-btn" data-act="reverse" data-rid="${r.id}">${SVG.reverse}Tərs</button>
             <button class="mini-btn danger" data-act="del" data-rid="${r.id}">${SVG.trash}Sil</button>
-          </div>
+          </div>`}
         </div>
       `;
     }).join('');
 
     container.querySelectorAll('.route-card').forEach((card) => {
       card.addEventListener('click', (ev) => {
-        const btn = ev.target.closest('button[data-act]');
         const rid = card.dataset.rid;
+        if (batchMode) {
+          if (selectedBatchIds.has(rid)) selectedBatchIds.delete(rid);
+          else selectedBatchIds.add(rid);
+          renderRoutesPage();
+          return;
+        }
+        const btn = ev.target.closest('button[data-act]');
         if (btn) {
           ev.stopPropagation();
           handleCardAction(btn.dataset.act, rid);
@@ -1112,6 +1310,8 @@
     }
 
     el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
+    el('setGeminiKey').value = workspace.ui.geminiKey || '';
+    el('setGeminiModel').value = workspace.ui.geminiModel || 'gemini-2.5-flash';
     const s = workspace.settings;
     el('setSpeed').value = s.working_speed;
     el('setStride').value = s.mock_stride_frequency;
@@ -1381,7 +1581,10 @@
   }
 
   function applyImport(bundle, action) {
+    stopPlayback();
     if (action === 'replace') {
+      batchMode = false;
+      selectedBatchIds.clear();
       if (bundle.kind === 'bak') {
         workspace.header = bundle.header;
         workspace.settings = bundle.settings;
@@ -1629,12 +1832,12 @@
   }
 
   // --- Merge Modal ---
-  function openMergeModal() {
+  function openMergeModal(preselectedIds) {
     if (workspace.routes.length < 2) {
       showToast('Birləşdirmək üçün ən azı 2 marşrut olmalıdır');
       return;
     }
-    mergeOrder = [];
+    mergeOrder = Array.isArray(preselectedIds) ? preselectedIds.slice() : [];
     el('mergeName').value = 'Birləşmiş marşrut';
     renderMergeList();
     openModal('mergeModal');
@@ -1713,11 +1916,315 @@
     const newRoute = C.createEmptyRoute(name, mergedPoints);
     workspace.routes.unshift(newRoute);
     workspace.selectedRouteId = newRoute.id;
+    batchMode = false;
+    selectedBatchIds.clear();
     schedulePersist();
     closeModal('mergeModal');
     switchTab('map');
     renderAll(true);
     showToast(`Birləşdirildi (${mergedPoints.length} nöqtə)`);
+  }
+
+  // --- Workspace Reset / Clear ---
+  function resetToNewBakWorkspace() {
+    stopPlayback();
+    workspace.header = C.cloneJson(C.DEFAULT_HEADER);
+    workspace.settings = C.cloneJson(C.DEFAULT_ROUTE_SETTINGS);
+    workspace.extraData = {};
+    workspace.extraRouteKeys = {};
+    workspace.routes = [];
+    workspace.activeRouteId = null;
+    workspace.selectedRouteId = null;
+    workspace.lastBakName = 'yeni_marsrut.bak';
+    workspace.lastBakUri = '';
+    selectedVertexIdx = -1;
+    undoStack = [];
+    batchMode = false;
+    selectedBatchIds.clear();
+    schedulePersist();
+    renderAll(false);
+    showToast('Yeni boş .bak iş sahəsi yaradıldı');
+  }
+
+  // --- Gemini AI Route Assistant ---
+  const AI_RUN_BTN_HTML = '<svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> AI ilə Marşrutları Hazırla';
+
+  function setAiStatus(msg, isError) {
+    const box = el('aiStatusBox');
+    if (!msg) {
+      box.style.display = 'none';
+      box.textContent = '';
+      box.style.borderColor = '';
+      box.style.color = '';
+      return;
+    }
+    box.style.display = 'block';
+    box.textContent = msg;
+    box.style.borderColor = isError ? 'var(--danger)' : 'var(--accent)';
+    box.style.color = isError ? 'var(--danger)' : 'var(--text)';
+  }
+
+  function openAiModal() {
+    const hasKey = Boolean((workspace.ui.geminiKey || '').trim());
+    el('aiMissingKeyBox').style.display = hasKey ? 'none' : 'block';
+    setAiStatus('', false);
+    openModal('aiModal');
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function geocodeAiWaypoint(wp, cache, viewboxParam) {
+    const rawQuery = String((wp && (wp.query || wp.label)) || '').trim();
+    const label = String((wp && (wp.label || wp.query)) || rawQuery || 'Nöqtə').trim();
+    if (!rawQuery) {
+      if (wp && Number.isFinite(wp.lat) && Number.isFinite(wp.lon) && (Math.abs(wp.lat) > 0.01 || Math.abs(wp.lon) > 0.01)) {
+        return { latitude: wp.lat, longitude: wp.lon, name: label };
+      }
+      throw new Error('Boş məkan sorğusu');
+    }
+
+    const directCoord = C.parseCoordInput(rawQuery);
+    if (directCoord) {
+      return { latitude: directCoord.latitude, longitude: directCoord.longitude, name: label };
+    }
+
+    const candidates = [rawQuery];
+    const lowerQ = rawQuery.toLowerCase();
+    if (!lowerQ.includes('azərbaycan') && !lowerQ.includes('azerbaijan')) {
+      candidates.push(rawQuery + ', Azərbaycan');
+    }
+    if (wp && wp.label && wp.label.trim() && wp.label.trim() !== rawQuery) {
+      const lbl = wp.label.trim();
+      candidates.push(lbl.toLowerCase().includes('azərbaycan') ? lbl : (lbl + ', Azərbaycan'));
+    }
+
+    for (const cand of candidates) {
+      const cacheKey = cand.toLowerCase();
+      if (cache.has(cacheKey)) {
+        const hit = cache.get(cacheKey);
+        return { latitude: hit.latitude, longitude: hit.longitude, name: label };
+      }
+      if (cache.size > 0) await sleepMs(220);
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=2&accept-language=az,ru,en${viewboxParam}&q=${encodeURIComponent(cand)}`;
+      try {
+        const res = await httpGetText(url);
+        if (res.status >= 200 && res.status < 300) {
+          const arr = JSON.parse(res.body);
+          if (Array.isArray(arr) && arr.length > 0) {
+            const pt = { latitude: parseFloat(arr[0].lat), longitude: parseFloat(arr[0].lon) };
+            if (Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)) {
+              cache.set(cacheKey, pt);
+              return { latitude: pt.latitude, longitude: pt.longitude, name: label };
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (wp && Number.isFinite(wp.lat) && Number.isFinite(wp.lon) && (Math.abs(wp.lat) > 0.01 || Math.abs(wp.lon) > 0.01)) {
+      return { latitude: wp.lat, longitude: wp.lon, name: label };
+    }
+    throw new Error(`Məkan tapılmadı: "${label}"`);
+  }
+
+  async function runGeminiRouteGenerator() {
+    if (isBusyAi) return;
+    const apiKey = (workspace.ui.geminiKey || el('setGeminiKey').value || '').trim();
+    if (!apiKey) {
+      el('aiMissingKeyBox').style.display = 'block';
+      setAiStatus('Əvvəlcə Fayl & Ayarlar bölməsindən Gemini API açarını daxil edin.', true);
+      return;
+    }
+    const userPrompt = (el('aiPromptInput').value || '').trim();
+    if (!userPrompt) {
+      showToast('Zəhmət olmasa sorğu mətnini yazın');
+      return;
+    }
+
+    const model = workspace.ui.geminiModel || el('setGeminiModel').value || 'gemini-2.5-flash';
+    const includeCtx = el('aiIncludeCtx').checked;
+    const center = map.getCenter();
+    const viewboxParam = includeCtx
+      ? `&viewbox=${(center.lng - 0.8).toFixed(3)},${(center.lat + 0.6).toFixed(3)},${(center.lng + 0.8).toFixed(3)},${(center.lat - 0.6).toFixed(3)}`
+      : '';
+
+    const ctxLines = [];
+    if (includeCtx) {
+      ctxLines.push(`Hazırki xəritə mərkəzi: ${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}.`);
+      if (workspace.routes.length > 0) {
+        const listText = workspace.routes.slice(0, 10).map((r) => {
+          const s = r.points && r.points[0] ? `${r.points[0].latitude.toFixed(4)},${r.points[0].longitude.toFixed(4)}` : '';
+          const e = r.points && r.points.length > 1 ? `${r.points[r.points.length - 1].latitude.toFixed(4)},${r.points[r.points.length - 1].longitude.toFixed(4)}` : '';
+          return `- "${r.name}" (${s} -> ${e})`;
+        }).join('\n');
+        ctxLines.push(`Mövcud marşrutlar:\n${listText}`);
+      }
+    }
+
+    const systemPrompt = [
+      'Sən GPS marşrut planlayıcısısan. İstifadəçinin mətninə əsasən JSON formatında marşrut planı qaytar.',
+      'Qaydalar:',
+      '1. İstifadəçi A-dan iki fərqli B-yə və ya bir neçə ayrı marşrut istəsə, "routes" massivində hər biri üçün AYRI obyekt yarat.',
+      '2. Əgər istifadəçi "əksini də yarat", "gediş-dönüş", "və ya əksinə" deyirsə, "addReverseCopy": true qoy (və ya əks marşrutu ayrıca əlavə et).',
+      '3. Hər marşrutda ən azı 2 waypoint olsun (başlanğıc -> ara nöqtələr -> son).',
+      '4. Hər waypoint üçün "query" sahəsinə OpenStreetMap Nominatim-də asan tapılan konkret yer adı yaz (məsələn: "Hökməli, Abşeron, Azərbaycan", "KFC Xırdalan, Azərbaycan", "Masazır, Abşeron, Azərbaycan", "20 Yanvar metrosu, Bakı, Azərbaycan").',
+      '5. Əgər mətn koordinat ehtiva edirsə "query"-ə koordinatı yaz. Ehtiyat üçün təxmini "lat" və "lon" da verə bilərsən.',
+      '6. "profile" dəyəri "car", "foot", "bike" və ya "straight" olmalıdır (susmaya görə "car").',
+      ctxLines.join('\n'),
+      'İstifadəçi sorğusu: ' + userPrompt,
+    ].filter(Boolean).join('\n');
+
+    isBusyAi = true;
+    const runBtn = el('btnRunAi');
+    runBtn.disabled = true;
+    runBtn.textContent = 'AI planlaşdırır...';
+    setAiStatus('Gemini AI ilə əlaqə saxlanılır...', false);
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              routes: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    profile: { type: 'STRING', enum: ['car', 'foot', 'bike', 'straight'] },
+                    addReverseCopy: { type: 'BOOLEAN' },
+                    waypoints: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          query: { type: 'STRING' },
+                          label: { type: 'STRING' },
+                          lat: { type: 'NUMBER' },
+                          lon: { type: 'NUMBER' },
+                        },
+                        required: ['query', 'label'],
+                      },
+                    },
+                  },
+                  required: ['name', 'waypoints'],
+                },
+              },
+              note: { type: 'STRING' },
+            },
+            required: ['routes'],
+          },
+        },
+      };
+
+      const res = await httpPostJson(endpoint, { 'x-goog-api-key': apiKey }, payload, 40000);
+      if (res.status < 200 || res.status >= 300) {
+        let errDetail = `HTTP ${res.status}`;
+        try {
+          const parsedErr = JSON.parse(res.body);
+          if (parsedErr && parsedErr.error && parsedErr.error.message) {
+            errDetail = parsedErr.error.message;
+          }
+        } catch (e) {}
+        throw new Error('Gemini API xətası: ' + errDetail);
+      }
+
+      const data = JSON.parse(res.body);
+      const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && Array.isArray(data.candidates[0].content.parts))
+        ? data.candidates[0].content.parts.map((p) => p.text || '').join('').trim()
+        : '';
+      if (!rawText) throw new Error('AI boş cavab qaytardı');
+
+      const cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      const plan = JSON.parse(cleanedJson);
+      if (!plan || !Array.isArray(plan.routes) || plan.routes.length === 0) {
+        throw new Error('AI marşrut siyahısı qaytarmadı');
+      }
+
+      const geoCache = new Map();
+      const created = [];
+      const warnings = [];
+
+      for (let i = 0; i < plan.routes.length; i++) {
+        const spec = plan.routes[i];
+        const rName = (spec.name || `AI Marşrut ${i + 1}`).trim();
+        const prof = ['car', 'foot', 'bike', 'straight'].includes(spec.profile) ? spec.profile : 'car';
+        const rawWps = Array.isArray(spec.waypoints) ? spec.waypoints : [];
+        if (rawWps.length < 2) {
+          warnings.push(`${rName}: kifayət qədər nöqtə yoxdur`);
+          continue;
+        }
+
+        const resolvedWps = [];
+        try {
+          for (let j = 0; j < rawWps.length; j++) {
+            setAiStatus(`Məkanlar tapılır (${i + 1}/${plan.routes.length}): ${rawWps[j].label || rawWps[j].query}...`, false);
+            const pt = await geocodeAiWaypoint(rawWps[j], geoCache, viewboxParam);
+            resolvedWps.push(pt);
+          }
+        } catch (geoErr) {
+          warnings.push(`${rName}: ${geoErr.message}`);
+          continue;
+        }
+
+        setAiStatus(`Küçə yolu çəkilir: ${rName}...`, false);
+        const fwdRoute = C.createEmptyRoute(rName, [], i);
+        let fwdCoords;
+        try {
+          fwdCoords = await fetchOsrmPolyline(resolvedWps, prof);
+        } catch (e) {
+          fwdCoords = resolvedWps;
+        }
+        coordsToPointsWithWaypoints(fwdRoute, fwdCoords, resolvedWps);
+        created.push(fwdRoute);
+
+        if (spec.addReverseCopy) {
+          setAiStatus(`Əks istiqamət çəkilir: ${rName} (Tərs)...`, false);
+          const revWps = resolvedWps.slice().reverse();
+          const revRoute = C.createEmptyRoute(`${rName} (Tərs)`, [], i + 50);
+          try {
+            const revCoords = await fetchOsrmPolyline(revWps, prof);
+            coordsToPointsWithWaypoints(revRoute, revCoords, revWps);
+          } catch (e) {
+            const fallbackRev = C.reverseRoute(fwdRoute);
+            revRoute.points = fallbackRev.points;
+            revRoute._waypoints = fallbackRev._waypoints;
+            C.syncRouteEndpoints(revRoute);
+          }
+          created.push(revRoute);
+        }
+      }
+
+      if (created.length === 0) {
+        throw new Error(warnings.join(' | ') || 'Heç bir marşrut çəkilə bilmədi');
+      }
+
+      stopPlayback();
+      for (let k = created.length - 1; k >= 0; k--) {
+        workspace.routes.unshift(created[k]);
+      }
+      workspace.selectedRouteId = created[0].id;
+      if (!workspace.activeRouteId) workspace.activeRouteId = created[0].id;
+      schedulePersist();
+      closeModal('aiModal');
+      switchTab('map');
+      renderAll(true);
+      const warnSuffix = warnings.length ? ` (${warnings.length} atlandı)` : '';
+      showToast(`${created.length} AI marşrutu yaradıldı${warnSuffix}`, 3400);
+    } catch (e) {
+      setAiStatus(e.message || 'AI sorğusu zamanı xəta baş verdi', true);
+    } finally {
+      isBusyAi = false;
+      runBtn.disabled = false;
+      runBtn.innerHTML = AI_RUN_BTN_HTML;
+    }
   }
 
   // --- Native Location Callback ---
@@ -1748,6 +2255,10 @@
     }
     if (editorActive) {
       exitEditor();
+      return 'handled';
+    }
+    if (playback.active) {
+      stopPlayback();
       return 'handled';
     }
     if (activeTab !== 'map') {
@@ -1822,6 +2333,41 @@
     el('mapRouteCard').classList.toggle('collapsed', workspace.ui.cardCollapsed);
     schedulePersist();
   });
+  el('btnCardPlay').addEventListener('click', startOrTogglePlayback);
+  el('btnPlayToggle').addEventListener('click', () => {
+    const r = getSelectedRoute();
+    if (!r || !playback.active) {
+      startOrTogglePlayback();
+      return;
+    }
+    if (playback.playing) {
+      playback.playing = false;
+      if (playback.rafId) {
+        cancelAnimationFrame(playback.rafId);
+        playback.rafId = 0;
+      }
+      updatePlaybackUi();
+    } else {
+      if (playback.dist >= playback.totalDist) playback.dist = 0;
+      playback.playing = true;
+      playback.lastTs = 0;
+      updatePlaybackUi();
+      playback.rafId = requestAnimationFrame(tickPlayback);
+    }
+  });
+  el('btnPlaySpeed').addEventListener('click', () => {
+    playback.speedIdx = (playback.speedIdx + 1) % PLAY_SPEEDS.length;
+    updatePlaybackUi();
+  });
+  el('btnPlayStop').addEventListener('click', stopPlayback);
+  el('playSlider').addEventListener('input', () => {
+    const r = getSelectedRoute();
+    if (!r || !playback.active) return;
+    const pct = Math.max(0, Math.min(1000, Number(el('playSlider').value) || 0));
+    playback.dist = (pct / 1000) * playback.totalDist;
+    playback.lastTs = 0;
+    placePlaybackMarkerAtDist(r, playback.dist);
+  });
   el('btnCardEdit').addEventListener('click', () => enterEditor('route'));
   el('btnCardActivate').addEventListener('click', () => {
     const r = getSelectedRoute();
@@ -1854,24 +2400,123 @@
     closeModal('drawChoiceModal');
     enterEditor('route');
   });
+  el('btnChoiceAi').addEventListener('click', () => {
+    closeModal('drawChoiceModal');
+    openAiModal();
+  });
 
   // Routes Page
   el('routesSearchInput').addEventListener('input', renderRoutesPage);
+  el('btnPageAi').addEventListener('click', openAiModal);
+  el('btnPageBatch').addEventListener('click', () => {
+    if (!workspace.routes.length) {
+      showToast('Seçim üçün marşrut yoxdur');
+      return;
+    }
+    batchMode = !batchMode;
+    selectedBatchIds.clear();
+    renderRoutesPage();
+  });
+  el('btnBatchSelectAll').addEventListener('click', () => {
+    getFilteredRoutes().forEach((r) => selectedBatchIds.add(r.id));
+    renderRoutesPage();
+  });
+  el('btnBatchClearAll').addEventListener('click', () => {
+    selectedBatchIds.clear();
+    renderRoutesPage();
+  });
+  el('btnBatchMerge').addEventListener('click', () => {
+    const chosenIds = workspace.routes.filter((r) => selectedBatchIds.has(r.id)).map((r) => r.id);
+    if (chosenIds.length < 2) {
+      showToast('Birləşdirmək üçün ən azı 2 marşrut seçin');
+      return;
+    }
+    openMergeModal(chosenIds);
+  });
+  el('btnBatchExportBak').addEventListener('click', () => {
+    const chosen = workspace.routes.filter((r) => selectedBatchIds.has(r.id));
+    if (!chosen.length) {
+      showToast('İxrac üçün ən azı 1 marşrut seçin');
+      return;
+    }
+    const subWs = {
+      header: workspace.header,
+      settings: workspace.settings,
+      extraData: workspace.extraData,
+      extraRouteKeys: workspace.extraRouteKeys,
+      routes: chosen,
+      activeRouteId: chosen[0].id,
+    };
+    exportBytes('secilmis_marsrutlar.bak', C.buildBakText(subWs, false), null);
+  });
+  el('btnBatchDelete').addEventListener('click', () => {
+    const count = selectedBatchIds.size;
+    if (!count) {
+      showToast('Silmək üçün ən azı 1 marşrut seçin');
+      return;
+    }
+    openConfirmModal('Seçilmiş marşrutları sil', `${count} seçilmiş marşrut silinsin?`, () => {
+      stopPlayback();
+      workspace.routes = workspace.routes.filter((r) => !selectedBatchIds.has(r.id));
+      if (!workspace.routes.some((r) => r.id === workspace.activeRouteId)) {
+        workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+      }
+      if (!workspace.routes.some((r) => r.id === workspace.selectedRouteId)) {
+        workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+      }
+      selectedVertexIdx = -1;
+      batchMode = false;
+      selectedBatchIds.clear();
+      schedulePersist();
+      renderAll(true);
+      showToast(`${count} marşrut silindi`);
+    });
+  });
   el('btnPageNew').addEventListener('click', createNewRouteFlow);
-  el('btnPageMerge').addEventListener('click', openMergeModal);
+  el('btnPageMerge').addEventListener('click', () => openMergeModal());
 
   // Settings / File Page
   el('btnPageImport').addEventListener('click', triggerImportPicker);
+  el('btnPageNewBak').addEventListener('click', () => {
+    if (!workspace.routes.length) {
+      resetToNewBakWorkspace();
+      return;
+    }
+    openConfirmModal(
+      'Yeni boş .bak yarat',
+      'Mövcud marşrutlar təmizlənəcək və sıfırdan boş .bak iş sahəsi açılacaq. Davam edilsin?',
+      resetToNewBakWorkspace
+    );
+  });
+  el('btnPageClearAll').addEventListener('click', () => {
+    if (!workspace.routes.length) {
+      showToast('Silinəcək marşrut yoxdur');
+      return;
+    }
+    openConfirmModal(
+      'Bütün marşrutları sil',
+      `Proqramdakı bütün (${workspace.routes.length}) marşrut silinsin?`,
+      () => {
+        stopPlayback();
+        workspace.routes = [];
+        workspace.activeRouteId = null;
+        workspace.selectedRouteId = null;
+        selectedVertexIdx = -1;
+        undoStack = [];
+        batchMode = false;
+        selectedBatchIds.clear();
+        schedulePersist();
+        renderAll(false);
+        showToast('Bütün marşrutlar silindi');
+      }
+    );
+  });
   el('btnPageOverwriteBak').addEventListener('click', () => {
     if (!workspace.routes.length) return;
     const bakText = C.buildBakText(workspace, false);
     exportBytes(workspace.lastBakName || 'data.bak', bakText, workspace.lastBakUri);
   });
   el('btnPageSaveAsBak').addEventListener('click', () => {
-    if (!workspace.routes.length) {
-      showToast('İxrac etmək üçün ən azı 1 marşrut yaradın');
-      return;
-    }
     const bakText = C.buildBakText(workspace, false);
     const sug = workspace.lastBakName && workspace.lastBakName.endsWith('.bak')
       ? workspace.lastBakName
@@ -1902,6 +2547,41 @@
   el('btnThemeDark').addEventListener('click', () => applyTheme('dark'));
   el('btnThemeLight').addEventListener('click', () => applyTheme('light'));
 
+  el('btnToggleGeminiKey').addEventListener('click', () => {
+    const inp = el('setGeminiKey');
+    const isVis = inp.type === 'password';
+    inp.type = isVis ? 'text' : 'password';
+    const btn = el('btnToggleGeminiKey');
+    btn.classList.toggle('active', isVis);
+    if (!btn.querySelector('svg')) btn.textContent = isVis ? 'Gizlət' : 'Göstər';
+  });
+  el('btnSaveGeminiSettings').addEventListener('click', () => {
+    workspace.ui.geminiKey = el('setGeminiKey').value.trim();
+    workspace.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
+    schedulePersist();
+    showToast('Gemini AI ayarları yadda saxlanıldı');
+  });
+
+  // Gemini AI Modal Actions
+  el('btnAiGoSettings').addEventListener('click', () => {
+    closeModal('aiModal');
+    switchTab('settings');
+    setTimeout(() => {
+      const keyInp = el('setGeminiKey');
+      if (keyInp) {
+        keyInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        keyInp.focus();
+      }
+    }, 220);
+  });
+  document.querySelectorAll('.ai-sample[data-prompt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      el('aiPromptInput').value = btn.dataset.prompt || '';
+      setAiStatus('', false);
+    });
+  });
+  el('btnRunAi').addEventListener('click', runGeminiRouteGenerator);
+
   el('btnSaveSettings').addEventListener('click', () => {
     const prov = el('setMapProvider').value;
     workspace.settings.working_speed = Math.max(0.5, Number(el('setSpeed').value) || 30.0);
@@ -1911,6 +2591,8 @@
     workspace.settings.mock_repeat_interval = Math.max(0, Math.trunc(Number(el('setRepeatInterval').value) || 0));
     workspace.settings.mock_floating_speed = el('setFloatingSpeed').checked;
     workspace.settings.is_mock_step = el('setMockStep').checked;
+    workspace.ui.geminiKey = el('setGeminiKey').value.trim();
+    workspace.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
     applyMapLayerAndProvider(prov, workspace.ui.layer || 'street');
     schedulePersist();
     renderAll(false);
@@ -1989,6 +2671,7 @@
   el('btnReverseRoute').addEventListener('click', () => {
     const r = getSelectedRoute();
     if (!r) return;
+    stopPlayback();
     pushUndo();
     const rev = C.reverseRoute(r);
     const idx = workspace.routes.findIndex((x) => x.id === r.id);
@@ -2014,6 +2697,7 @@
   el('btnRerouteAll').addEventListener('click', async () => {
     const r = getSelectedRoute();
     if (!r || r.points.length < 2) return;
+    stopPlayback();
     pushUndo();
     const wps = C.deriveWaypointsFromRoute(r, 15);
     closeModal('toolsModal');
@@ -2026,6 +2710,7 @@
     const r = getSelectedRoute();
     if (!r || r.points.length < 2) return;
     const m = Math.max(3, parseFloat(el('densifyMeters').value) || 15);
+    stopPlayback();
     pushUndo();
     r.points = C.densifyPoints(r.points, m);
     r._waypoints = null;
@@ -2039,6 +2724,7 @@
     const r = getSelectedRoute();
     if (!r || r.points.length <= 2) return;
     const tol = Math.max(1, parseFloat(el('simplifyMeters').value) || 8);
+    stopPlayback();
     pushUndo();
     const before = r.points.length;
     r.points = C.simplifyPoints(r.points, tol);
@@ -2049,10 +2735,27 @@
     closeModal('toolsModal');
     showToast(`Sadələşdirildi: ${before} -> ${r.points.length} nöqtə`);
   });
+  el('btnJitterRoute').addEventListener('click', () => {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length < 2) {
+      showToast('Ən azı 2 nöqtəli marşrut seçin');
+      return;
+    }
+    stopPlayback();
+    pushUndo();
+    r.points = C.applyGpsJitter(r.points, 2.5);
+    r._waypoints = null;
+    C.syncRouteEndpoints(r);
+    schedulePersist();
+    renderAll(false);
+    closeModal('toolsModal');
+    showToast('Realistik GPS titrəmə (±2.5m) tətbiq olundu');
+  });
   el('btnDeleteCurrentRoute').addEventListener('click', () => {
     const r = getSelectedRoute();
     if (!r) return;
     openConfirmModal('Marşrutu sil', `"${r.name}" silinsin?`, () => {
+      stopPlayback();
       const idx = workspace.routes.findIndex((x) => x.id === r.id);
       if (idx !== -1) workspace.routes.splice(idx, 1);
       if (workspace.activeRouteId === r.id) workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;

@@ -51,9 +51,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final int REQ_OPEN_FILE = 1001;
@@ -710,16 +712,44 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void nativeHttpGet(String reqId, String urlStr) {
+            executeNativeHttp(reqId, "GET", urlStr, null, null);
+        }
+
+        @JavascriptInterface
+        public void nativeHttpPost(String reqId, String urlStr, String headersJson, String bodyBase64) {
+            executeNativeHttp(reqId, "POST", urlStr, headersJson, bodyBase64);
+        }
+
+        private void executeNativeHttp(String reqId, String method, String urlStr, String headersJson, String bodyBase64) {
             executor.execute(() -> {
                 HttpURLConnection conn = null;
                 try {
                     URL url = new URL(urlStr);
                     conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(12000);
-                    conn.setReadTimeout(15000);
-                    conn.setRequestProperty("User-Agent", "MarsrutStudiyasi/1.0 (Android Route Editor)");
+                    conn.setRequestMethod(method);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(35000);
+                    conn.setRequestProperty("User-Agent", "MarsrutStudiyasi/1.2 (Android Route Editor)");
                     conn.setRequestProperty("Accept", "application/json, */*");
+
+                    if (headersJson != null && !headersJson.isEmpty()) {
+                        JSONObject hdrs = new JSONObject(headersJson);
+                        Iterator<String> keys = hdrs.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            conn.setRequestProperty(k, hdrs.optString(k, ""));
+                        }
+                    }
+
+                    if ("POST".equals(method) && bodyBase64 != null) {
+                        byte[] payload = Base64.decode(bodyBase64, Base64.DEFAULT);
+                        conn.setDoOutput(true);
+                        conn.setFixedLengthStreamingMode(payload.length);
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(payload);
+                            os.flush();
+                        }
+                    }
 
                     int code = conn.getResponseCode();
                     InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();

@@ -317,12 +317,20 @@ html, body {
   border-radius: 18px;
   box-shadow: var(--shadow);
   padding: 10px;
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 10px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, -10px, 0) scale(0.98);
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.18s;
 }
 .search-panel.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 .search-input-wrap {
   display: flex;
@@ -379,13 +387,22 @@ html, body {
   border-radius: 16px;
   box-shadow: var(--shadow);
   padding: 10px;
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 210px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform-origin: top right;
+  transform: translate3d(0, -8px, 0) scale(0.95);
+  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.16s;
 }
 .layer-menu.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 .layer-menu-title {
   font-size: 12px;
@@ -520,14 +537,40 @@ body.is-editing .map-fabs {
 }
 
 .card-actions-grid {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
   margin-top: 12px;
 }
 .card-actions-grid .btn {
+  padding: 0 6px;
+  font-size: 12.5px;
+  gap: 5px;
+}
+
+/* Playback bar inside Route Card */
+.playback-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.play-slider {
   flex: 1;
-  padding: 0 10px;
-  font-size: 13.5px;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.play-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.32);
 }
 
 /* ========== FOCUSED EDITOR MODE ========== */
@@ -658,7 +701,7 @@ body.is-editing .map-fabs {
   border-color: rgba(239, 68, 68, 0.3);
 }
 
-/* ========== FULL SCREEN PAGES (Marşrutlar / Fayl & Ayarlar) ========== */
+/* ========== FULL SCREEN PAGES (Animated GPU transitions) ========== */
 .full-page {
   position: fixed;
   top: 0;
@@ -670,6 +713,49 @@ body.is-editing .map-fabs {
   padding-top: var(--safe-top);
   display: flex;
   flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 16px, 0);
+  will-change: transform, opacity;
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.2s;
+}
+.full-page.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+
+.routes-tools-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 4px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.batch-bar {
+  padding: 10px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.batch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.route-check {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
 }
 
 .page-header {
@@ -909,18 +995,24 @@ body.is-editing .map-fabs {
   justify-content: center;
 }
 
-/* ========== MODALS & SHEETS ========== */
+/* ========== MODALS & SHEETS (Animated slide-up) ========== */
 .modal {
   position: fixed;
   inset: 0;
   z-index: 600;
-  display: none;
+  display: flex;
   align-items: flex-end;
   justify-content: center;
   background: rgba(2, 6, 23, 0.62);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s;
 }
 .modal.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 .sheet {
   width: min(100%, 540px);
@@ -934,6 +1026,12 @@ body.is-editing .map-fabs {
   flex-direction: column;
   gap: 12px;
   box-shadow: var(--shadow);
+  transform: translate3d(0, 32px, 0);
+  will-change: transform;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.modal.open .sheet {
+  transform: translate3d(0, 0, 0);
 }
 .sheet-header {
   display: flex;
@@ -958,6 +1056,7 @@ body.is-editing .map-fabs {
 }
 .field-group input[type="text"],
 .field-group input[type="number"],
+.field-group input[type="password"],
 .field-group select {
   height: 44px;
   border-radius: 11px;
@@ -966,6 +1065,30 @@ body.is-editing .map-fabs {
   color: var(--text);
   padding: 0 12px;
   font-size: 14.5px;
+}
+.field-group textarea {
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 10px 12px;
+  font-size: 14.5px;
+  font-family: inherit;
+  resize: vertical;
+}
+.ai-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.ai-chips::-webkit-scrollbar { display: none; }
+.ai-warn-box, .ai-status {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
 }
 
 .switch-row {
