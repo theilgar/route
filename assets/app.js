@@ -97,8 +97,8 @@
     lastBakUri: '',
     ui: {
       theme: 'dark',
-      layer: 'gm',
-      layerVersion: 2,
+      layer: 'vec-liberty',
+      layerVersion: 3,
     },
   };
 
@@ -113,102 +113,124 @@
 
   // --- MapLibre GL WebGL Map Setup ---
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
-  const LAYER_IDS = ['gm', 'gy', 'gs', 'osm', 'dark', 'light'];
+  const RASTER_LAYER_IDS = ['gm', 'gy', 'gs', 'osm', 'dark', 'light'];
+  const VECTOR_STYLES = {
+    'vec-liberty': 'https://tiles.openfreemap.org/styles/liberty',
+    'vec-fiord': 'https://tiles.openfreemap.org/styles/fiord',
+  };
+  const ALL_LAYER_IDS = ['vec-liberty', 'vec-fiord', ...RASTER_LAYER_IDS];
 
-  const mapStyle = {
-    version: 8,
-    sources: {
-      gm: {
-        type: 'raster',
-        tiles: [
-          'https://mt0.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
-          'https://mt1.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
-          'https://mt2.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
-          'https://mt3.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
-        ],
-        tileSize: 256,
-        maxzoom: 20,
-        attribution: '© Google Maps',
+  function buildRasterStyle(visibleKey) {
+    const active = RASTER_LAYER_IDS.includes(visibleKey) ? visibleKey : 'gm';
+    return {
+      version: 8,
+      sources: {
+        gm: {
+          type: 'raster',
+          tiles: [
+            'https://mt0.google.com/vt/lyrs=m&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt1.google.com/vt/lyrs=m&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt2.google.com/vt/lyrs=m&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt3.google.com/vt/lyrs=m&hl=az&scale=2&x={x}&y={y}&z={z}',
+          ],
+          tileSize: 256,
+          maxzoom: 20,
+          attribution: '© Google Maps',
+        },
+        gy: {
+          type: 'raster',
+          tiles: [
+            'https://mt0.google.com/vt/lyrs=y&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt1.google.com/vt/lyrs=y&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt2.google.com/vt/lyrs=y&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt3.google.com/vt/lyrs=y&hl=az&scale=2&x={x}&y={y}&z={z}',
+          ],
+          tileSize: 256,
+          maxzoom: 20,
+          attribution: '© Google Maps',
+        },
+        gs: {
+          type: 'raster',
+          tiles: [
+            'https://mt0.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt1.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt2.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://mt3.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
+          ],
+          tileSize: 256,
+          maxzoom: 20,
+          attribution: '© Google Maps',
+        },
+        osm: {
+          type: 'raster',
+          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© OpenStreetMap',
+        },
+        dark: {
+          type: 'raster',
+          tiles: [
+            'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+            'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+            'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© CARTO / OSM',
+        },
+        light: {
+          type: 'raster',
+          tiles: [
+            'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+            'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+            'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© CARTO / OSM',
+        },
       },
-      gy: {
+      layers: RASTER_LAYER_IDS.map((id) => ({
+        id: 'tile-' + id,
         type: 'raster',
-        tiles: [
-          'https://mt0.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
-          'https://mt1.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
-          'https://mt2.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
-          'https://mt3.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
-        ],
-        tileSize: 256,
-        maxzoom: 20,
-        attribution: '© Google Maps',
-      },
-      gs: {
-        type: 'raster',
-        tiles: [
-          'https://mt0.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
-          'https://mt1.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
-          'https://mt2.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
-          'https://mt3.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
-        ],
-        tileSize: 256,
-        maxzoom: 20,
-        attribution: '© Google Maps',
-      },
-      osm: {
-        type: 'raster',
-        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© OpenStreetMap',
-      },
-      dark: {
-        type: 'raster',
-        tiles: [
-          'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-          'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-          'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-        ],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© CARTO / OSM',
-      },
-      light: {
-        type: 'raster',
-        tiles: [
-          'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-          'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-          'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-        ],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© CARTO / OSM',
-      },
-      'route-line': { type: 'geojson', data: EMPTY_FC },
-      'route-vertices': { type: 'geojson', data: EMPTY_FC },
-      'route-midpoints': { type: 'geojson', data: EMPTY_FC },
-    },
-    layers: [
-      { id: 'tile-gm', type: 'raster', source: 'gm', layout: { visibility: 'visible' } },
-      { id: 'tile-gy', type: 'raster', source: 'gy', layout: { visibility: 'none' } },
-      { id: 'tile-gs', type: 'raster', source: 'gs', layout: { visibility: 'none' } },
-      { id: 'tile-osm', type: 'raster', source: 'osm', layout: { visibility: 'none' } },
-      { id: 'tile-dark', type: 'raster', source: 'dark', layout: { visibility: 'none' } },
-      { id: 'tile-light', type: 'raster', source: 'light', layout: { visibility: 'none' } },
-      {
+        source: id,
+        layout: { visibility: id === active ? 'visible' : 'none' },
+      })),
+    };
+  }
+
+  function ensureRouteLayers() {
+    if (!map.getSource('route-line')) {
+      map.addSource('route-line', { type: 'geojson', data: EMPTY_FC });
+    }
+    if (!map.getSource('route-midpoints')) {
+      map.addSource('route-midpoints', { type: 'geojson', data: EMPTY_FC });
+    }
+    if (!map.getSource('route-vertices')) {
+      map.addSource('route-vertices', { type: 'geojson', data: EMPTY_FC });
+    }
+
+    if (!map.getLayer('route-line-casing')) {
+      map.addLayer({
         id: 'route-line-casing',
         type: 'line',
         source: 'route-line',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#064e3b', 'line-width': 8, 'line-opacity': 0.55 },
-      },
-      {
+      });
+    }
+    if (!map.getLayer('route-line-main')) {
+      map.addLayer({
         id: 'route-line-main',
         type: 'line',
         source: 'route-line',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#10b981', 'line-width': 4.5, 'line-opacity': 0.96 },
-      },
-      {
+      });
+    }
+    if (!map.getLayer('route-midpoints-circle')) {
+      map.addLayer({
         id: 'route-midpoints-circle',
         type: 'circle',
         source: 'route-midpoints',
@@ -219,8 +241,10 @@
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
         },
-      },
-      {
+      });
+    }
+    if (!map.getLayer('route-vertices-circle')) {
+      map.addLayer({
         id: 'route-vertices-circle',
         type: 'circle',
         source: 'route-vertices',
@@ -243,20 +267,65 @@
           'circle-stroke-width': 2,
           'circle-stroke-color': '#ffffff',
         },
-      },
-    ],
-  };
+      });
+    }
+  }
+
+  function getCachedVectorStyle(vecKey) {
+    try {
+      const raw = localStorage.getItem('ofm_style_v1_' + vecKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.version === 8 && Array.isArray(parsed.layers)) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      // Ignore invalid cache
+    }
+    return null;
+  }
+
+  async function fetchAndCacheVectorStyle(vecKey) {
+    const url = VECTOR_STYLES[vecKey];
+    if (!url) return null;
+    const res = await httpGetText(url);
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error('Vektor xəritə stili yüklənmədi');
+    }
+    const parsed = JSON.parse(res.body);
+    if (!parsed || parsed.version !== 8 || !Array.isArray(parsed.layers)) {
+      throw new Error('Etibarsız vektor stili');
+    }
+    try {
+      localStorage.setItem('ofm_style_v1_' + vecKey, JSON.stringify(parsed));
+    } catch (e) {
+      // Ignore quota
+    }
+    return parsed;
+  }
+
+  loadStoredWorkspace();
+  if (workspace.ui.layerVersion !== 3) {
+    workspace.ui.layer = 'vec-liberty';
+    workspace.ui.layerVersion = 3;
+  }
+
+  const initLayerKey = ALL_LAYER_IDS.includes(workspace.ui.layer) ? workspace.ui.layer : 'vec-liberty';
+  const initCachedVec = VECTOR_STYLES[initLayerKey] ? getCachedVectorStyle(initLayerKey) : null;
+  let activeStyleKind = initCachedVec ? initLayerKey : 'raster';
+  let didInitialFit = false;
 
   const map = new maplibregl.Map({
     container: 'map',
-    style: mapStyle,
+    style: initCachedVec || buildRasterStyle(RASTER_LAYER_IDS.includes(initLayerKey) ? initLayerKey : 'gm'),
     center: [49.82, 40.425],
     zoom: 12,
     dragRotate: false,
     touchPitch: false,
     pitchWithRotate: false,
     attributionControl: false,
-    fadeDuration: 100,
+    fadeDuration: 80,
   });
 
   map.touchZoomRotate.disableRotation();
@@ -393,20 +462,54 @@
     schedulePersist();
   }
 
-  function applyLayer(layerKey) {
-    const key = LAYER_IDS.includes(layerKey) ? layerKey : 'gm';
+  async function applyLayer(layerKey) {
+    const key = ALL_LAYER_IDS.includes(layerKey) ? layerKey : 'vec-liberty';
     workspace.ui.layer = key;
     document.querySelectorAll('.layer-opt').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === key);
     });
+    schedulePersist();
+
+    if (VECTOR_STYLES[key]) {
+      const cached = getCachedVectorStyle(key);
+      if (cached) {
+        if (activeStyleKind !== key) {
+          activeStyleKind = key;
+          mapLoaded = false;
+          map.setStyle(cached);
+        }
+        // Silently refresh cached style in background
+        fetchAndCacheVectorStyle(key).catch(() => {});
+        return;
+      }
+      try {
+        const fresh = await fetchAndCacheVectorStyle(key);
+        if (workspace.ui.layer === key && fresh) {
+          activeStyleKind = key;
+          mapLoaded = false;
+          map.setStyle(fresh);
+        }
+      } catch (e) {
+        showToast('Vektor xəritə yüklənmədi — internet bağlantısını yoxlayın');
+      }
+      return;
+    }
+
+    // Raster layer requested
+    if (activeStyleKind !== 'raster') {
+      activeStyleKind = 'raster';
+      mapLoaded = false;
+      map.setStyle(buildRasterStyle(key));
+      return;
+    }
+
     if (mapLoaded) {
-      LAYER_IDS.forEach((id) => {
+      RASTER_LAYER_IDS.forEach((id) => {
         if (map.getLayer('tile-' + id)) {
           map.setLayoutProperty('tile-' + id, 'visibility', id === key ? 'visible' : 'none');
         }
       });
     }
-    schedulePersist();
   }
 
   // --- OSRM Routing ---
@@ -1028,11 +1131,27 @@
   }
 
   // --- MapLibre Events ---
-  map.on('load', () => {
+  map.on('style.load', () => {
     mapLoaded = true;
-    applyLayer(workspace.ui.layer || 'gm');
+    ensureRouteLayers();
+    if (activeStyleKind === 'raster' && RASTER_LAYER_IDS.includes(workspace.ui.layer)) {
+      RASTER_LAYER_IDS.forEach((id) => {
+        if (map.getLayer('tile-' + id)) {
+          map.setLayoutProperty('tile-' + id, 'visibility', id === workspace.ui.layer ? 'visible' : 'none');
+        }
+      });
+    }
     renderMapGeometry();
-    fitSelectedRoute();
+    if (!didInitialFit) {
+      didInitialFit = true;
+      fitSelectedRoute();
+    }
+  });
+
+  map.on('load', () => {
+    if (VECTOR_STYLES[workspace.ui.layer] && activeStyleKind !== workspace.ui.layer) {
+      applyLayer(workspace.ui.layer);
+    }
   });
 
   map.on('click', (ev) => {
@@ -1917,13 +2036,10 @@
   window.addEventListener('pagehide', persistWorkspaceNow);
 
   // --- Init ---
-  loadStoredWorkspace();
-  if (workspace.ui.layerVersion !== 2) {
-    workspace.ui.layer = 'gm';
-    workspace.ui.layerVersion = 2;
-  }
   applyTheme(workspace.ui.theme || 'dark');
-  applyLayer(workspace.ui.layer || 'gm');
   applyDockCollapsed(Boolean(workspace.ui.dockCollapsed));
+  document.querySelectorAll('.layer-opt').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.layer === (workspace.ui.layer || 'vec-liberty'));
+  });
   renderAll(false);
 })();
