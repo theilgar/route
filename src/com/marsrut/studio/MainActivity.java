@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -21,6 +22,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -67,6 +69,8 @@ public class MainActivity extends Activity {
     private byte[] pendingSaveBytes = null;
     private String pendingSaveName = "data.bak";
     private CancellationSignal locationCancel = null;
+    private int safeTopDp = 0;
+    private int safeBottomDp = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -128,6 +132,28 @@ public class MainActivity extends Activity {
             setContentView(webView);
             webView.post(() -> applySystemBars(true));
 
+            webView.setOnApplyWindowInsetsListener((v, insets) -> {
+                try {
+                    float density = getResources().getDisplayMetrics().density;
+                    if (density <= 0f) density = 1f;
+                    int topPx = 0;
+                    int botPx = 0;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                        topPx = sys.top;
+                        botPx = sys.bottom;
+                    } else {
+                        topPx = insets.getSystemWindowInsetTop();
+                        botPx = insets.getSystemWindowInsetBottom();
+                    }
+                    safeTopDp = Math.round(topPx / density);
+                    safeBottomDp = Math.round(botPx / density);
+                    dispatchJs("window.__setSafeInsets && window.__setSafeInsets(" + safeTopDp + "," + safeBottomDp + ")");
+                } catch (Throwable ignored) {
+                }
+                return insets;
+            });
+
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -168,6 +194,12 @@ public class MainActivity extends Activity {
                         return true;
                     }
                     return true;
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    dispatchJs("window.__setSafeInsets && window.__setSafeInsets(" + safeTopDp + "," + safeBottomDp + ")");
                 }
 
                 @Override

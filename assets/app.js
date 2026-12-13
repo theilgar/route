@@ -6,8 +6,6 @@
 
   // --- Minimalist SVG Icons (zero emojis) ---
   const SVG = {
-    moon: '<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
-    sun: '<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
     car: '<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M5 17h14v-5l-2-5H7L5 12v5z"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/></svg>',
     foot: '<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M12 8v5l3 3v5"/><path d="M12 13l-3 3v5"/><path d="M9 10l3-2 3 2"/></svg>',
     bike: '<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>',
@@ -21,6 +19,15 @@
     ruler: '<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 6H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><line x1="7" y1="6" x2="7" y2="11"/><line x1="12" y1="6" x2="12" y2="10"/><line x1="17" y1="6" x2="17" y2="11"/></svg>',
     pin: '<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
     reverse: '<svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    map: '<svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg>',
+  };
+
+  // --- Safe Area Insets from Native Android ---
+  window.__setSafeInsets = function (topDp, bottomDp) {
+    const t = Math.max(0, Number(topDp) || 0);
+    const b = Math.max(0, Number(bottomDp) || 0);
+    document.documentElement.style.setProperty('--safe-top', t + 'px');
+    document.documentElement.style.setProperty('--safe-bottom', b + 'px');
   };
 
   // --- Base64 UTF-8 helpers ---
@@ -100,10 +107,13 @@
       provider: 'google',
       layer: 'street',
       layerVersion: 4,
+      cardCollapsed: false,
     },
   };
 
-  let mode = 'view'; // 'view' | 'route' | 'vertex'
+  let activeTab = 'map'; // 'map' | 'routes' | 'settings'
+  let editorActive = false;
+  let editMode = 'route'; // 'route' | 'vertex'
   let routingProfile = 'car'; // 'car' | 'foot' | 'bike' | 'straight'
   let undoStack = [];
   let pendingImportData = null;
@@ -112,7 +122,7 @@
   let mergeOrder = [];
   let isBusyRouting = false;
 
-  // --- MapLibre GL Static High-DPI Raster Style (rock-solid in Android WebView) ---
+  // --- MapLibre GL Static High-DPI Raster Style ---
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
   const PROVIDER_LABELS = {
     google: 'Google HD',
@@ -218,24 +228,24 @@
           type: 'line',
           source: 'route-line',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#064e3b', 'line-width': 8, 'line-opacity': 0.55 },
+          paint: { 'line-color': '#064e3b', 'line-width': 9, 'line-opacity': 0.5 },
         },
         {
           id: 'route-line-main',
           type: 'line',
           source: 'route-line',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#10b981', 'line-width': 4.5, 'line-opacity': 0.96 },
+          paint: { 'line-color': '#10b981', 'line-width': 5, 'line-opacity': 0.96 },
         },
         {
           id: 'route-midpoints-circle',
           type: 'circle',
           source: 'route-midpoints',
           paint: {
-            'circle-radius': 6,
+            'circle-radius': 7,
             'circle-color': '#10b981',
-            'circle-opacity': 0.9,
-            'circle-stroke-width': 1.5,
+            'circle-opacity': 0.92,
+            'circle-stroke-width': 2,
             'circle-stroke-color': '#ffffff',
           },
         },
@@ -247,9 +257,9 @@
             'circle-radius': [
               'match',
               ['get', 'kind'],
-              'selected', 8.5,
-              'endpoint', 7.5,
-              5.5,
+              'selected', 9.5,
+              'endpoint', 8,
+              6.5,
             ],
             'circle-color': [
               'match',
@@ -267,11 +277,51 @@
     };
   }
 
-  // Clean up old OpenFreeMap style cache if present
   try {
     localStorage.removeItem('ofm_style_v1_vec-liberty');
     localStorage.removeItem('ofm_style_v1_vec-fiord');
   } catch (e) {}
+
+  const el = (id) => document.getElementById(id);
+
+  // --- Persistence ---
+  let saveTimer = null;
+  function persistWorkspaceNow() {
+    try {
+      const json = JSON.stringify(workspace);
+      if (hasBridge && typeof window.AndroidBridge.saveWorkspace === 'function') {
+        window.AndroidBridge.saveWorkspace(strToB64(json));
+      } else {
+        localStorage.setItem('marsrut_studio_ws', json);
+      }
+    } catch (e) {}
+  }
+
+  function schedulePersist() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(persistWorkspaceNow, 450);
+  }
+
+  function loadStoredWorkspace() {
+    try {
+      let json = '';
+      if (hasBridge && typeof window.AndroidBridge.loadWorkspace === 'function') {
+        const b64 = window.AndroidBridge.loadWorkspace();
+        if (b64) json = b64ToStr(b64);
+      } else {
+        json = localStorage.getItem('marsrut_studio_ws') || '';
+      }
+      if (json) {
+        const parsed = JSON.parse(json);
+        if (parsed && Array.isArray(parsed.routes)) {
+          workspace = Object.assign(workspace, parsed);
+          if (!workspace.ui) workspace.ui = {};
+          if (!workspace.header) workspace.header = C.cloneJson(C.DEFAULT_HEADER);
+          if (!workspace.settings) workspace.settings = C.cloneJson(C.DEFAULT_ROUTE_SETTINGS);
+        }
+      }
+    } catch (e) {}
+  }
 
   loadStoredWorkspace();
   if (workspace.ui.layerVersion !== 4) {
@@ -303,9 +353,6 @@
   let searchMarker = null;
   let myLocMarker = null;
 
-  // --- DOM helpers ---
-  const el = (id) => document.getElementById(id);
-
   // --- Toast ---
   let toastTimer = null;
   function showToast(msg, ms) {
@@ -313,53 +360,10 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), ms || 2500);
+    toastTimer = setTimeout(() => t.classList.remove('show'), ms || 2600);
   }
 
-  // --- Workspace Persistence ---
-  let saveTimer = null;
-  function persistWorkspaceNow() {
-    try {
-      const json = JSON.stringify(workspace);
-      if (hasBridge && typeof window.AndroidBridge.saveWorkspace === 'function') {
-        window.AndroidBridge.saveWorkspace(strToB64(json));
-      } else {
-        localStorage.setItem('marsrut_studio_ws', json);
-      }
-    } catch (e) {
-      // Ignore transient quota errors
-    }
-  }
-
-  function schedulePersist() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(persistWorkspaceNow, 450);
-  }
-
-  function loadStoredWorkspace() {
-    try {
-      let json = '';
-      if (hasBridge && typeof window.AndroidBridge.loadWorkspace === 'function') {
-        const b64 = window.AndroidBridge.loadWorkspace();
-        if (b64) json = b64ToStr(b64);
-      } else {
-        json = localStorage.getItem('marsrut_studio_ws') || '';
-      }
-      if (json) {
-        const parsed = JSON.parse(json);
-        if (parsed && Array.isArray(parsed.routes)) {
-          workspace = Object.assign(workspace, parsed);
-          if (!workspace.ui) workspace.ui = { theme: 'dark', layer: 'osm' };
-          if (!workspace.header) workspace.header = C.cloneJson(C.DEFAULT_HEADER);
-          if (!workspace.settings) workspace.settings = C.cloneJson(C.DEFAULT_ROUTE_SETTINGS);
-        }
-      }
-    } catch (e) {
-      // Fresh state fallback
-    }
-  }
-
-  // --- Helpers ---
+  // --- Route Selection & Undo ---
   function getSelectedRoute() {
     if (!workspace.routes.length) return null;
     let r = workspace.routes.find((x) => x.id === workspace.selectedRouteId);
@@ -407,21 +411,16 @@
   function updateUndoButton() {
     const r = getSelectedRoute();
     const can = Boolean(r && undoStack.some((x) => x.routeId === r.id));
-    el('btnUndo').style.display = can ? 'inline-flex' : 'none';
+    el('btnEditorUndo').disabled = !can;
   }
 
-  function applyDockCollapsed(collapsed) {
-    workspace.ui.dockCollapsed = Boolean(collapsed);
-    el('bottomDock').classList.toggle('collapsed', workspace.ui.dockCollapsed);
-    schedulePersist();
-  }
-
-  // --- Theme & Layer ---
+  // --- Theme & Map Provider/Layer ---
   function applyTheme(theme) {
     const t = theme === 'light' ? 'light' : 'dark';
     workspace.ui.theme = t;
     document.documentElement.setAttribute('data-theme', t);
-    el('btnThemeToggle').innerHTML = t === 'dark' ? SVG.moon : SVG.sun;
+    el('btnThemeDark').classList.toggle('active', t === 'dark');
+    el('btnThemeLight').classList.toggle('active', t === 'light');
     if (hasBridge && typeof window.AndroidBridge.setThemeMode === 'function') {
       window.AndroidBridge.setThemeMode(t === 'dark');
     }
@@ -437,10 +436,8 @@
     document.querySelectorAll('.layer-opt[data-layer]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === lmode);
     });
-    const provLabel = el('layerProviderLabel');
-    if (provLabel) {
-      provLabel.textContent = 'Provayder: ' + PROVIDER_LABELS[prov];
-    }
+    el('layerProviderLabel').textContent = 'Provayder: ' + PROVIDER_LABELS[prov];
+    el('setMapProvider').value = prov;
 
     const activeTileId = resolveTileLayerId(prov, lmode);
     if (mapLoaded) {
@@ -451,6 +448,80 @@
       });
     }
     schedulePersist();
+  }
+
+  // --- Screen / Navigation Controller ---
+  function updateChromeVisibility() {
+    const onMap = !editorActive && activeTab === 'map';
+    const onRoutes = !editorActive && activeTab === 'routes';
+    const onSettings = !editorActive && activeTab === 'settings';
+
+    el('mapTopBar').style.display = onMap ? 'flex' : 'none';
+    el('mapBottomArea').style.display = onMap ? 'block' : 'none';
+    el('mapFabs').style.display = (onMap || editorActive) ? 'flex' : 'none';
+
+    el('editorTopBar').style.display = editorActive ? 'flex' : 'none';
+    el('editorDock').style.display = editorActive ? 'flex' : 'none';
+    el('bottomNav').style.display = editorActive ? 'none' : 'grid';
+    document.body.classList.toggle('is-editing', editorActive);
+
+    el('pageRoutes').style.display = onRoutes ? 'flex' : 'none';
+    el('pageSettings').style.display = onSettings ? 'flex' : 'none';
+
+    if (!onMap) closePopovers();
+
+    document.querySelectorAll('.nav-tab').forEach((btn) => {
+      btn.classList.toggle('active', !editorActive && btn.dataset.tab === activeTab);
+    });
+  }
+
+  function switchTab(tab) {
+    if (tab === 'draw') {
+      openDrawEntry();
+      return;
+    }
+    editorActive = false;
+    activeTab = tab;
+    if (tab === 'routes') {
+      renderRoutesPage();
+    } else if (tab === 'settings') {
+      refreshSettingsPage();
+    }
+    updateChromeVisibility();
+    renderMapGeometry();
+  }
+
+  function openDrawEntry() {
+    const r = getSelectedRoute();
+    if (!r) {
+      createNewRouteFlow();
+      return;
+    }
+    el('choiceEditLabel').textContent = `Redaktə et: ${r.name}`;
+    openModal('drawChoiceModal');
+  }
+
+  function enterEditor(subMode) {
+    if (!getSelectedRoute()) {
+      createNewRouteFlow();
+      return;
+    }
+    activeTab = 'map';
+    editorActive = true;
+    editMode = subMode === 'vertex' ? 'vertex' : 'route';
+    selectedVertexIdx = -1;
+    updateChromeVisibility();
+    renderEditorUi();
+    renderMapGeometry();
+  }
+
+  function exitEditor() {
+    editorActive = false;
+    selectedVertexIdx = -1;
+    activeTab = 'map';
+    updateChromeVisibility();
+    renderMapViewCard();
+    renderMapGeometry();
   }
 
   // --- OSRM Routing ---
@@ -527,16 +598,16 @@
       return;
     }
     isBusyRouting = true;
-    updateHint();
+    renderEditorHint();
     try {
       const roadCoords = await fetchOsrmPolyline(waypoints, profile);
       coordsToPointsWithWaypoints(route, roadCoords, waypoints);
     } catch (e) {
-      showToast('İnternet/OSRM əlçatan deyil — düz xəttlə çəkildi');
+      showToast('Yol serveri əlçatan deyil — düz xəttlə çəkildi');
       coordsToPointsWithWaypoints(route, waypoints, waypoints);
     } finally {
       isBusyRouting = false;
-      updateHint();
+      renderEditorHint();
     }
   }
 
@@ -559,7 +630,7 @@
     wps.push(newWp);
 
     isBusyRouting = true;
-    updateHint();
+    renderEditorHint();
     try {
       const seg = await fetchOsrmPolyline([prevLast, newWp], routingProfile);
       const segId = C.generateId();
@@ -595,27 +666,6 @@
     }
   }
 
-  function renderTopPill() {
-    const r = getSelectedRoute();
-    el('routeCountBadge').textContent = String(workspace.routes.length);
-    const hasPoints = Boolean(r && r.points && r.points.length > 0);
-    el('btnFit').style.display = hasPoints ? 'inline-flex' : 'none';
-    if (!r) {
-      el('pillStar').style.display = 'none';
-      el('pillName').textContent = 'Marşrut yoxdur';
-      el('pillMeta').textContent = 'Fayl açın və ya "+ Yeni" basın';
-      return;
-    }
-    const isActive = r.id === workspace.activeRouteId;
-    el('pillStar').style.display = isActive ? 'inline-flex' : 'none';
-    el('pillName').textContent = r.name;
-
-    const dist = C.routeDistanceMeters(r.points);
-    const speed = Number(workspace.settings.working_speed) || 30;
-    const secs = dist > 0 ? (dist / (speed * 1000 / 3600)) : 0;
-    el('pillMeta').textContent = `${C.formatDistance(dist)} · ${r.points.length} nöqtə · ~${C.formatDuration(secs)}`;
-  }
-
   function updateLineSourceOnly(r) {
     if (!mapLoaded) return;
     const lineSrc = map.getSource('route-line');
@@ -643,7 +693,7 @@
     const midSrc = map.getSource('route-midpoints');
     if (!vtxSrc || !midSrc) return;
 
-    if (mode !== 'vertex' || !r || !r.points || r.points.length === 0) {
+    if (!editorActive || editMode !== 'vertex' || !r || !r.points || r.points.length === 0) {
       vtxSrc.setData(EMPTY_FC);
       midSrc.setData(EMPTY_FC);
       return;
@@ -663,7 +713,6 @@
     });
     vtxSrc.setData({ type: 'FeatureCollection', features: vtxFeatures });
 
-    // Render midpoints only when zoomed in enough inside viewport
     const midFeatures = [];
     if (map.getZoom() >= 14.5 && r.points.length >= 2) {
       const bounds = map.getBounds();
@@ -695,7 +744,7 @@
 
     if (!r || !r.points || r.points.length === 0) return;
 
-    if (mode === 'view') {
+    if (!editorActive) {
       const startPt = r.points[0];
       const endPt = r.points[r.points.length - 1];
 
@@ -721,7 +770,7 @@
       return;
     }
 
-    if (mode === 'route') {
+    if (editMode === 'route') {
       const wps = C.deriveWaypointsFromRoute(r, 20);
       wps.forEach((wp, idx) => {
         const isFirst = idx === 0;
@@ -772,7 +821,7 @@
       return;
     }
 
-    if (mode === 'vertex' && selectedVertexIdx >= 0 && r.points[selectedVertexIdx]) {
+    if (editMode === 'vertex' && selectedVertexIdx >= 0 && r.points[selectedVertexIdx]) {
       const pt = r.points[selectedVertexIdx];
       const dragEl = document.createElement('div');
       dragEl.className = 'vtx-drag-pin';
@@ -797,7 +846,7 @@
         C.syncRouteEndpoints(r);
         schedulePersist();
         updateVertexGpuLayers(r);
-        renderTopPill();
+        renderEditorStats();
         updateUndoButton();
       });
       dragEl.addEventListener('click', (ev) => {
@@ -807,15 +856,78 @@
     }
   }
 
-  function renderSubToolbar() {
-    const bar = el('subToolbar');
-    if (mode === 'view') {
-      bar.style.display = 'none';
-      bar.innerHTML = '';
+  // --- UI Renderers ---
+  function renderMapViewCard() {
+    const r = getSelectedRoute();
+    const badge = el('navRoutesBadge');
+    if (workspace.routes.length > 0) {
+      badge.textContent = String(workspace.routes.length);
+      badge.style.display = 'flex';
+    } else {
+      badge.style.display = 'none';
+    }
+
+    const hasPoints = Boolean(r && r.points && r.points.length > 0);
+    el('btnFit').style.display = hasPoints ? 'inline-flex' : 'none';
+
+    if (!r) {
+      el('mapWelcomeCard').style.display = 'block';
+      el('mapRouteCard').style.display = 'none';
       return;
     }
-    bar.style.display = 'flex';
-    if (mode === 'route') {
+
+    el('mapWelcomeCard').style.display = 'none';
+    el('mapRouteCard').style.display = 'block';
+    el('mapRouteCard').classList.toggle('collapsed', Boolean(workspace.ui.cardCollapsed));
+
+    const isActive = r.id === workspace.activeRouteId;
+    el('cardStar').style.display = isActive ? 'inline-flex' : 'none';
+    el('cardRouteName').textContent = r.name;
+
+    const dist = C.routeDistanceMeters(r.points);
+    const speed = Number(workspace.settings.working_speed) || 30;
+    const secs = dist > 0 ? (dist / (speed * 1000 / 3600)) : 0;
+    el('cardRouteMeta').textContent = `${C.formatDistance(dist)} · ${r.points.length} nöqtə · ~${C.formatDuration(secs)}`;
+
+    el('btnCardActivate').style.display = isActive ? 'none' : 'inline-flex';
+  }
+
+  function renderEditorStats() {
+    const r = getSelectedRoute();
+    if (!r) return;
+    el('editorRouteName').textContent = r.name;
+    const dist = C.routeDistanceMeters(r.points);
+    el('editorRouteStats').textContent = `${C.formatDistance(dist)} · ${r.points.length} nöqtə`;
+  }
+
+  function renderEditorHint() {
+    const h = el('editorHint');
+    if (isBusyRouting) {
+      h.textContent = 'Yol hesablanır...';
+      return;
+    }
+    if (editMode === 'route') {
+      const pNames = { car: 'Maşın', foot: 'Piyada', bike: 'Velosiped', straight: 'Düz xətt' };
+      h.textContent = `Xəritəyə toxunun: nöqtələr "${pNames[routingProfile]}" ilə birləşəcək. Pini sürükləyin və ya silmək üçün toxunun.`;
+    } else if (selectedVertexIdx >= 0) {
+      h.textContent = `Qırmızı nöqtə #${selectedVertexIdx + 1} seçilib: sürükləyin və ya təkrar toxunaraq koordinat/gözləməni dəyişin.`;
+    } else {
+      h.textContent = 'Mövcud nöqtəyə toxunun (seçin/sürükləyin), "+" ilə araya artırın və ya boş yerə toxunaraq sona əlavə edin.';
+    }
+  }
+
+  function renderEditorUi() {
+    renderEditorStats();
+    renderEditorHint();
+    updateUndoButton();
+
+    document.querySelectorAll('.ed-mode-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.edmode === editMode);
+    });
+
+    const bar = el('editorSubControls');
+    const r = getSelectedRoute();
+    if (editMode === 'route') {
       const profiles = [
         { id: 'car', icon: SVG.car, label: 'Maşın' },
         { id: 'foot', icon: SVG.foot, label: 'Piyada' },
@@ -824,17 +936,15 @@
       ];
       bar.innerHTML = profiles.map((p) =>
         `<button class="chip-btn ${routingProfile === p.id ? 'active' : ''}" data-prof="${p.id}">${p.icon}${p.label}</button>`
-      ).join('') + `<button class="chip-btn danger" id="btnClearPoints">${SVG.trash}Təmizlə</button>`;
+      ).join('') + `<button class="chip-btn danger" id="btnClearPoints">${SVG.trash}Hamısını sil</button>`;
 
       bar.querySelectorAll('[data-prof]').forEach((btn) => {
         btn.addEventListener('click', () => {
           routingProfile = btn.dataset.prof;
-          renderSubToolbar();
-          updateHint();
+          renderEditorUi();
         });
       });
       el('btnClearPoints').addEventListener('click', () => {
-        const r = getSelectedRoute();
         if (!r || !r.points.length) return;
         openConfirmModal('Nöqtələri təmizlə', 'Bu marşrutun bütün nöqtələri silinsin?', () => {
           pushUndo();
@@ -844,27 +954,26 @@
           renderAll(false);
         });
       });
-    } else if (mode === 'vertex') {
-      const r = getSelectedRoute();
+    } else {
       const hasSel = Boolean(r && selectedVertexIdx >= 0 && r.points[selectedVertexIdx]);
       if (hasSel) {
         bar.innerHTML = `
-          <button class="chip-btn active" id="btnEditSelVtx">${SVG.edit}Nöqtə #${selectedVertexIdx + 1} redaktə</button>
-          <button class="chip-btn" id="btnAddAfterSel">${SVG.plus}Sonraya əlavə</button>
+          <button class="chip-btn active" id="btnEditSelVtx">${SVG.edit}Nöqtə #${selectedVertexIdx + 1} Redaktə</button>
+          <button class="chip-btn" id="btnAddAfterSel">${SVG.plus}Sonraya +</button>
           <button class="chip-btn danger" id="btnDelSelVtx">${SVG.trash}Sil</button>
-          <button class="chip-btn" id="btnDeselectVtx">Ləğv et</button>
+          <button class="chip-btn" id="btnDeselectVtx">Seçimi ləğv et</button>
         `;
         el('btnEditSelVtx').addEventListener('click', () => openVertexModal(selectedVertexIdx));
         el('btnAddAfterSel').addEventListener('click', () => insertAfterVertex(selectedVertexIdx));
         el('btnDelSelVtx').addEventListener('click', () => deleteVertexAt(selectedVertexIdx));
         el('btnDeselectVtx').addEventListener('click', () => {
           selectedVertexIdx = -1;
+          renderEditorUi();
           renderMapGeometry();
-          renderSubToolbar();
         });
       } else {
         bar.innerHTML = `
-          <button class="chip-btn" id="btnQuickDensify">${SVG.densify}15m sıxlaşdır</button>
+          <button class="chip-btn" id="btnQuickDensify">${SVG.densify}15m Sıxlaşdır</button>
           <button class="chip-btn" id="btnQuickSimplify">${SVG.simplify}Sadələşdir</button>
         `;
         el('btnQuickDensify').addEventListener('click', () => {
@@ -892,49 +1001,25 @@
     }
   }
 
-  function updateHint(overrideMsg) {
-    const h = el('modeHint');
-    if (isBusyRouting) {
-      h.textContent = 'Yol hesablanır...';
-      h.classList.add('visible');
-      return;
-    }
-    if (overrideMsg) {
-      h.textContent = overrideMsg;
-      h.classList.add('visible');
-      return;
-    }
-    if (mode === 'route') {
-      const pNames = { car: 'Maşın yolu', foot: 'Piyada yolu', bike: 'Velosiped yolu', straight: 'Düz xətt' };
-      h.textContent = `Xəritəyə toxun: nöqtə əlavə et (${pNames[routingProfile]}) · Sürüklə: düzəlt`;
-      h.classList.add('visible');
-    } else if (mode === 'vertex') {
-      h.textContent = selectedVertexIdx >= 0
-        ? `Qırmızı nöqtəni sürükləyin və ya təkrar toxunaraq redaktə edin`
-        : 'Nöqtəyə toxun: seç/sürüklə · "+" nöqtə artır · Boş yer: sona əlavə';
-      h.classList.add('visible');
-    } else {
-      h.classList.remove('visible');
-    }
-  }
+  function renderRoutesPage() {
+    el('routesPageSub').textContent = workspace.lastBakName
+      ? `${workspace.routes.length} marşrut · ${workspace.lastBakName}`
+      : `${workspace.routes.length} marşrut`;
 
-  function renderDrawerList() {
-    el('drawerFileMeta').textContent = workspace.lastBakName
-      ? `Son fayl: ${workspace.lastBakName} (${workspace.routes.length} marşrut)`
-      : `İş sahəsi: ${workspace.routes.length} marşrut`;
-
-    const q = (el('drawerSearch').value || '').trim().toLowerCase();
-    const listEl = el('routeList');
+    const q = (el('routesSearchInput').value || '').trim().toLowerCase();
+    const container = el('routesListContainer');
     const filtered = workspace.routes.filter((r) => !q || r.name.toLowerCase().includes(q));
 
     if (!filtered.length) {
-      listEl.innerHTML = `<div class="muted-note" style="padding:18px;text-align:center">
-        ${workspace.routes.length ? 'Axtarışa uyğun marşrut tapılmadı.' : 'Hələ marşrut yoxdur. ".bak / GPX Aç" və ya "Yeni" seçin.'}
-      </div>`;
+      container.innerHTML = `
+        <div class="settings-card" style="text-align:center;padding:24px">
+          <div class="card-title">${workspace.routes.length ? 'Nəticə tapılmadı' : 'Hələ marşrut yoxdur'}</div>
+          <div class="muted-note">${workspace.routes.length ? 'Başqa ad ilə axtarın.' : 'Fayl & Ayarlar bölməsindən .bak faylı açın və ya "+ Yeni" düyməsi ilə çəkin.'}</div>
+        </div>`;
       return;
     }
 
-    listEl.innerHTML = filtered.map((r) => {
+    container.innerHTML = filtered.map((r) => {
       const isSelected = r.id === workspace.selectedRouteId;
       const isActive = r.id === workspace.activeRouteId;
       const dist = C.formatDistance(C.routeDistanceMeters(r.points));
@@ -949,7 +1034,8 @@
             <span class="meta-item">${SVG.pin}${r.points.length} nöqtə</span>
           </div>
           <div class="route-card-btns">
-            <button class="mini-btn" data-act="open" data-rid="${r.id}">Xəritədə aç</button>
+            <button class="mini-btn primary" data-act="open" data-rid="${r.id}">${SVG.map}Xəritədə aç</button>
+            <button class="mini-btn" data-act="edit" data-rid="${r.id}">${SVG.edit}Redaktə</button>
             ${!isActive ? `<button class="mini-btn" data-act="activate" data-rid="${r.id}">${SVG.star}Aktiv et</button>` : ''}
             <button class="mini-btn" data-act="reverse" data-rid="${r.id}">${SVG.reverse}Tərs</button>
             <button class="mini-btn danger" data-act="del" data-rid="${r.id}">${SVG.trash}Sil</button>
@@ -958,7 +1044,7 @@
       `;
     }).join('');
 
-    listEl.querySelectorAll('.route-card').forEach((card) => {
+    container.querySelectorAll('.route-card').forEach((card) => {
       card.addEventListener('click', (ev) => {
         const btn = ev.target.closest('button[data-act]');
         const rid = card.dataset.rid;
@@ -968,7 +1054,7 @@
           return;
         }
         selectRoute(rid, true);
-        closeDrawer();
+        switchTab('map');
       });
     });
   }
@@ -978,7 +1064,10 @@
     if (idx === -1) return;
     if (act === 'open') {
       selectRoute(rid, true);
-      closeDrawer();
+      switchTab('map');
+    } else if (act === 'edit') {
+      selectRoute(rid, true);
+      enterEditor('route');
     } else if (act === 'activate') {
       workspace.activeRouteId = rid;
       workspace.selectedRouteId = rid;
@@ -1009,6 +1098,31 @@
     }
   }
 
+  function refreshSettingsPage() {
+    el('settingsFileMeta').textContent = workspace.lastBakName
+      ? `Son fayl: ${workspace.lastBakName} · ${workspace.routes.length} marşrut`
+      : `İş sahəsi: ${workspace.routes.length} marşrut`;
+
+    const owBtn = el('btnPageOverwriteBak');
+    if (workspace.lastBakUri && hasBridge && workspace.routes.length > 0) {
+      owBtn.style.display = 'inline-flex';
+      owBtn.textContent = `"${workspace.lastBakName || 'data.bak'}" üzərinə yaz`;
+    } else {
+      owBtn.style.display = 'none';
+    }
+
+    el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
+    const s = workspace.settings;
+    el('setSpeed').value = s.working_speed;
+    el('setStride').value = s.mock_stride_frequency;
+    el('setRepeatCount').value = s.mock_repeat_count;
+    el('setRepeatInterval').value = s.mock_repeat_interval;
+    el('setFloatingSpeed').checked = Boolean(s.mock_floating_speed);
+    el('setMockStep').checked = Boolean(s.is_mock_step);
+    const h = workspace.header || {};
+    el('headerInfoNote').textContent = `Fayl başlığı: ${h.AppPackageName || 'com.lerist.fakelocation'} v${h.AppVersionName || '1.5.2'} (Format ${h.Version || '1.1'})`;
+  }
+
   function escapeHtml(s) {
     return String(s || '')
       .replace(/&/g, '&amp;')
@@ -1034,36 +1148,19 @@
     const bounds = new maplibregl.LngLatBounds();
     r.points.forEach((p) => bounds.extend([p.longitude, p.latitude]));
     map.fitBounds(bounds, {
-      padding: { top: 68, bottom: workspace.ui.dockCollapsed ? 80 : 125, left: 40, right: 55 },
+      padding: { top: 90, bottom: editorActive ? 160 : 220, left: 45, right: 65 },
       duration: 420,
       maxZoom: 17,
     });
   }
 
   function renderAll(shouldFit) {
-    renderTopPill();
+    renderMapViewCard();
+    if (editorActive) renderEditorUi();
+    if (activeTab === 'routes') renderRoutesPage();
+    if (activeTab === 'settings') refreshSettingsPage();
     renderMapGeometry();
-    renderSubToolbar();
-    renderDrawerList();
-    updateUndoButton();
-    updateHint();
     if (shouldFit) fitSelectedRoute();
-  }
-
-  // --- Mode & Navigation ---
-  function setMode(newMode) {
-    mode = newMode;
-    selectedVertexIdx = -1;
-    document.querySelectorAll('.seg-tab').forEach((tab) => {
-      tab.classList.toggle('active', tab.dataset.mode === mode);
-    });
-    if (mode === 'route' && !getSelectedRoute()) {
-      createNewRouteFlow();
-      return;
-    }
-    renderMapGeometry();
-    renderSubToolbar();
-    updateHint();
   }
 
   // --- In-app Prompt / Confirm Modals ---
@@ -1098,7 +1195,7 @@
       workspace.selectedRouteId = r.id;
       if (!workspace.activeRouteId) workspace.activeRouteId = r.id;
       schedulePersist();
-      setMode('route');
+      enterEditor('route');
       renderAll(false);
       showToast('Xəritəyə toxunaraq nöqtələr əlavə edin');
     });
@@ -1126,9 +1223,12 @@
       return;
     }
     closePopovers();
-    const r = getSelectedRoute();
+    if (!editorActive) return;
 
-    if (mode === 'vertex' && r && mapLoaded) {
+    const r = getSelectedRoute();
+    if (!r) return;
+
+    if (editMode === 'vertex' && mapLoaded) {
       const hitVtx = map.queryRenderedFeatures(ev.point, { layers: ['route-vertices-circle'] });
       if (hitVtx && hitVtx.length > 0) {
         const idx = Number(hitVtx[0].properties.idx);
@@ -1137,9 +1237,8 @@
             openVertexModal(idx);
           } else {
             selectedVertexIdx = idx;
+            renderEditorUi();
             renderMapGeometry();
-            renderSubToolbar();
-            updateHint();
           }
         }
         return;
@@ -1179,31 +1278,19 @@
       return;
     }
 
-    if (mode === 'route') {
-      if (!r) return;
+    if (editMode === 'route') {
       appendWaypointToRoute(r, ev.lngLat.lat, ev.lngLat.lng);
     }
   });
 
   map.on('moveend', () => {
-    if (mode === 'vertex') {
+    if (editorActive && editMode === 'vertex') {
       const r = getSelectedRoute();
       if (r) updateVertexGpuLayers(r);
     }
   });
 
-  // --- Drawer & Modals ---
-  function openDrawer() {
-    closePopovers();
-    renderDrawerList();
-    el('drawerBackdrop').classList.add('open');
-    el('routesDrawer').classList.add('open');
-  }
-  function closeDrawer() {
-    el('drawerBackdrop').classList.remove('open');
-    el('routesDrawer').classList.remove('open');
-  }
-
+  // --- Modals & Popovers ---
   function openModal(id) {
     closePopovers();
     el(id).classList.add('open');
@@ -1217,7 +1304,7 @@
     el('btnLayerToggle').classList.remove('active-ring');
   }
 
-  // --- File Import Callbacks ---
+  // --- File Import / Export ---
   function triggerImportPicker() {
     if (hasBridge && typeof window.AndroidBridge.pickImportFile === 'function') {
       window.AndroidBridge.pickImportFile('auto');
@@ -1309,6 +1396,7 @@
       selectedVertexIdx = -1;
       undoStack = [];
       schedulePersist();
+      switchTab('map');
       renderAll(true);
       showToast(`${bundle.routes.length} marşrut yükləndi`);
     } else {
@@ -1335,27 +1423,10 @@
       }
       selectedVertexIdx = -1;
       schedulePersist();
+      switchTab('map');
       renderAll(true);
       showToast(`${added} marşrut əlavə olundu`);
     }
-  }
-
-  // --- Save / Export ---
-  function openSaveSheet() {
-    if (!workspace.routes.length) {
-      showToast('İxrac etmək üçün ən azı 1 marşrut yaradın');
-      return;
-    }
-    const owBtn = el('btnOverwriteBak');
-    if (workspace.lastBakUri && hasBridge) {
-      owBtn.style.display = 'flex';
-      owBtn.textContent = `"${workspace.lastBakName || 'data.bak'}" üzərinə yaz`;
-      el('saveTargetInfo').textContent = `Cəmi ${workspace.routes.length} marşrut (.bak JSON kimi saxlanılacaq).`;
-    } else {
-      owBtn.style.display = 'none';
-      el('saveTargetInfo').textContent = `Cəmi ${workspace.routes.length} marşrut hazırda yaddaşdadır.`;
-    }
-    openModal('saveModal');
   }
 
   function exportBytes(suggestedName, textContent, tryOverwriteUri) {
@@ -1376,7 +1447,6 @@
     a.download = suggestedName;
     a.click();
     URL.revokeObjectURL(a.href);
-    closeModal('saveModal');
     showToast(`${suggestedName} endirildi`);
   }
 
@@ -1387,9 +1457,8 @@
         workspace.lastBakName = fileName;
         workspace.lastBakUri = uriStr;
         schedulePersist();
-        renderDrawerList();
+        if (activeTab === 'settings') refreshSettingsPage();
       }
-      closeModal('saveModal');
       showToast(`Yadda saxlanıldı: ${fileName || 'Fayl'}`);
       return;
     }
@@ -1428,8 +1497,8 @@
     el('vtxLon').value = p.longitude;
     el('vtxStick').value = p.stickTime || 0;
     el('vtxName').value = p.name || '';
+    renderEditorUi();
     renderMapGeometry();
-    renderSubToolbar();
     openModal('vertexModal');
   }
 
@@ -1513,7 +1582,7 @@
         <div class="search-item-title">${escapeHtml(item.title)}</div>
         <div class="search-item-actions">
           <button class="mini-btn" data-sact="goto" data-lat="${item.lat}" data-lon="${item.lon}" data-name="${escapeHtml(item.shortName)}">${SVG.pin}Göstər</button>
-          <button class="mini-btn" data-sact="add" data-lat="${item.lat}" data-lon="${item.lon}" data-name="${escapeHtml(item.shortName)}">${SVG.plus}Marşruta əlavə et</button>
+          <button class="mini-btn primary" data-sact="add" data-lat="${item.lat}" data-lon="${item.lon}" data-name="${escapeHtml(item.shortName)}">${SVG.plus}Marşruta əlavə et</button>
         </div>
       </div>
     `;
@@ -1545,7 +1614,7 @@
             workspace.selectedRouteId = r.id;
             if (!workspace.activeRouteId) workspace.activeRouteId = r.id;
           }
-          setMode('route');
+          enterEditor('route');
           appendWaypointToRoute(r, lat, lon).then(() => {
             if (r.points.length && name) {
               r.points[r.points.length - 1].name = name;
@@ -1568,7 +1637,6 @@
     mergeOrder = [];
     el('mergeName').value = 'Birləşmiş marşrut';
     renderMergeList();
-    closeDrawer();
     openModal('mergeModal');
   }
 
@@ -1578,11 +1646,11 @@
       const orderIdx = mergeOrder.indexOf(r.id);
       return `
         <div class="merge-item" data-mrid="${r.id}">
-          <div class="merge-order" style="background:${orderIdx >= 0 ? 'var(--accent)' : 'var(--surface-solid)'};color:${orderIdx >= 0 ? '#fff' : 'var(--text-muted)'}">
+          <div class="merge-order" style="background:${orderIdx >= 0 ? 'var(--accent)' : 'var(--surface-3)'};color:${orderIdx >= 0 ? '#fff' : 'var(--text-muted)'}">
             ${orderIdx >= 0 ? orderIdx + 1 : '+'}
           </div>
           <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.name)}</div>
+            <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.name)}</div>
             <div class="muted-note">${C.formatDistance(C.routeDistanceMeters(r.points))} · ${r.points.length} nöqtə</div>
           </div>
         </div>
@@ -1609,7 +1677,7 @@
     const chosen = mergeOrder.map((id) => workspace.routes.find((r) => r.id === id)).filter(Boolean);
     const mergedPoints = [];
     isBusyRouting = true;
-    updateHint();
+    if (editorActive) renderEditorHint();
 
     try {
       for (let i = 0; i < chosen.length; i++) {
@@ -1627,16 +1695,14 @@
               bridge.slice(1, -1).forEach((c) => {
                 mergedPoints.push(C.normalizePoint({ latitude: c.latitude, longitude: c.longitude }, segId));
               });
-            } catch (e) {
-              // Straight bridge fallback
-            }
+            } catch (e) {}
           }
         }
         mergedPoints.push(...pts);
       }
     } finally {
       isBusyRouting = false;
-      updateHint();
+      if (editorActive) renderEditorHint();
     }
 
     if (!mergedPoints.length) {
@@ -1649,24 +1715,9 @@
     workspace.selectedRouteId = newRoute.id;
     schedulePersist();
     closeModal('mergeModal');
+    switchTab('map');
     renderAll(true);
     showToast(`Birləşdirildi (${mergedPoints.length} nöqtə)`);
-  }
-
-  // --- Settings Modal ---
-  function openSettingsModal() {
-    el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
-    const s = workspace.settings;
-    el('setSpeed').value = s.working_speed;
-    el('setStride').value = s.mock_stride_frequency;
-    el('setRepeatCount').value = s.mock_repeat_count;
-    el('setRepeatInterval').value = s.mock_repeat_interval;
-    el('setFloatingSpeed').checked = Boolean(s.mock_floating_speed);
-    el('setMockStep').checked = Boolean(s.is_mock_step);
-    const h = workspace.header || {};
-    el('headerInfoNote').textContent = `Başlıq: ${h.AppPackageName || 'com.lerist.fakelocation'} v${h.AppVersionName || '1.5.2'} (Format ${h.Version || '1.1'})`;
-    closeDrawer();
-    openModal('settingsModal');
   }
 
   // --- Native Location Callback ---
@@ -1695,34 +1746,37 @@
       closePopovers();
       return 'handled';
     }
-    if (el('routesDrawer').classList.contains('open')) {
-      closeDrawer();
+    if (editorActive) {
+      exitEditor();
       return 'handled';
     }
-    if (mode !== 'view') {
-      setMode('view');
+    if (activeTab !== 'map') {
+      switchTab('map');
       return 'handled';
     }
     return 'exit';
   };
 
   // --- Wire Events ---
-  el('btnDrawer').addEventListener('click', openDrawer);
-  el('routePill').addEventListener('click', openDrawer);
-  el('btnCloseDrawer').addEventListener('click', closeDrawer);
-  el('drawerBackdrop').addEventListener('click', closeDrawer);
-  el('drawerSearch').addEventListener('input', renderDrawerList);
-
-  el('btnSearchToggle').addEventListener('click', () => {
-    const isOpen = el('searchPanel').classList.toggle('open');
-    el('layerMenu').classList.remove('open');
-    if (isOpen) el('searchInput').focus();
+  // Bottom Nav Tabs
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+
+  // Search
+  el('searchBarTrigger').addEventListener('click', () => {
+    el('layerMenu').classList.remove('open');
+    el('btnLayerToggle').classList.remove('active-ring');
+    el('searchPanel').classList.add('open');
+    setTimeout(() => el('searchInput').focus(), 40);
+  });
+  el('btnCloseSearch').addEventListener('click', () => el('searchPanel').classList.remove('open'));
   el('btnRunSearch').addEventListener('click', runSearch);
   el('searchInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') runSearch();
   });
 
+  // Layer Menu
   el('btnLayerToggle').addEventListener('click', () => {
     const open = el('layerMenu').classList.toggle('open');
     el('btnLayerToggle').classList.toggle('active-ring', open);
@@ -1736,11 +1790,156 @@
     });
   });
   el('btnLayerOpenSettings').addEventListener('click', () => {
-    el('layerMenu').classList.remove('open');
-    el('btnLayerToggle').classList.remove('active-ring');
-    openSettingsModal();
+    closePopovers();
+    switchTab('settings');
   });
 
+  // Map FABs
+  el('btnFit').addEventListener('click', fitSelectedRoute);
+  el('btnMyLoc').addEventListener('click', () => {
+    if (hasBridge && typeof window.AndroidBridge.requestCurrentLocation === 'function') {
+      showToast('Məkan alınır...');
+      window.AndroidBridge.requestCurrentLocation();
+    } else if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (p) => window.__onNativeLocation(p.coords.latitude, p.coords.longitude, ''),
+        () => showToast('Məkan icazəsi yoxdur')
+      );
+    }
+  });
+
+  // Map Cards (Welcome + Route Summary)
+  el('btnWelcomeDraw').addEventListener('click', createNewRouteFlow);
+  el('btnWelcomeImport').addEventListener('click', triggerImportPicker);
+
+  el('btnCardCollapse').addEventListener('click', () => {
+    workspace.ui.cardCollapsed = !workspace.ui.cardCollapsed;
+    el('mapRouteCard').classList.toggle('collapsed', workspace.ui.cardCollapsed);
+    schedulePersist();
+  });
+  el('btnCollapseIcon').addEventListener('click', () => {
+    workspace.ui.cardCollapsed = !workspace.ui.cardCollapsed;
+    el('mapRouteCard').classList.toggle('collapsed', workspace.ui.cardCollapsed);
+    schedulePersist();
+  });
+  el('btnCardEdit').addEventListener('click', () => enterEditor('route'));
+  el('btnCardActivate').addEventListener('click', () => {
+    const r = getSelectedRoute();
+    if (!r) return;
+    workspace.activeRouteId = r.id;
+    schedulePersist();
+    renderAll(false);
+    showToast('Aktiv marşrut (current_route) təyin edildi');
+  });
+  el('btnCardTools').addEventListener('click', openToolsSheet);
+
+  // Focused Editor Controls
+  el('btnEditorDone').addEventListener('click', exitEditor);
+  el('btnEditorUndo').addEventListener('click', popUndo);
+  document.querySelectorAll('.ed-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editMode = btn.dataset.edmode === 'vertex' ? 'vertex' : 'route';
+      selectedVertexIdx = -1;
+      renderEditorUi();
+      renderMapGeometry();
+    });
+  });
+
+  // Draw Choice Modal
+  el('btnChoiceNewRoute').addEventListener('click', () => {
+    closeModal('drawChoiceModal');
+    createNewRouteFlow();
+  });
+  el('btnChoiceEditCurrent').addEventListener('click', () => {
+    closeModal('drawChoiceModal');
+    enterEditor('route');
+  });
+
+  // Routes Page
+  el('routesSearchInput').addEventListener('input', renderRoutesPage);
+  el('btnPageNew').addEventListener('click', createNewRouteFlow);
+  el('btnPageMerge').addEventListener('click', openMergeModal);
+
+  // Settings / File Page
+  el('btnPageImport').addEventListener('click', triggerImportPicker);
+  el('btnPageOverwriteBak').addEventListener('click', () => {
+    if (!workspace.routes.length) return;
+    const bakText = C.buildBakText(workspace, false);
+    exportBytes(workspace.lastBakName || 'data.bak', bakText, workspace.lastBakUri);
+  });
+  el('btnPageSaveAsBak').addEventListener('click', () => {
+    if (!workspace.routes.length) {
+      showToast('İxrac etmək üçün ən azı 1 marşrut yaradın');
+      return;
+    }
+    const bakText = C.buildBakText(workspace, false);
+    const sug = workspace.lastBakName && workspace.lastBakName.endsWith('.bak')
+      ? workspace.lastBakName
+      : 'data.bak';
+    exportBytes(sug, bakText, null);
+  });
+  el('btnPageExportGpx').addEventListener('click', () => {
+    const r = getSelectedRoute();
+    if (!r) {
+      showToast('Seçili marşrut yoxdur');
+      return;
+    }
+    const safeName = (r.name || 'marsrut').replace(/[^a-zA-Z0-9_\-\u00C0-\u024F]/g, '_') + '.gpx';
+    exportBytes(safeName, C.buildGpxText([r]), null);
+  });
+  el('btnPageExportGeoJson').addEventListener('click', () => {
+    if (!workspace.routes.length) {
+      showToast('İxrac etmək üçün marşrut yoxdur');
+      return;
+    }
+    exportBytes('marsrutlar.geojson', C.buildGeoJsonText(workspace.routes), null);
+  });
+
+  el('setMapProvider').addEventListener('change', () => {
+    applyMapLayerAndProvider(el('setMapProvider').value, workspace.ui.layer || 'street');
+    showToast('Xəritə provayderi dəyişdirildi');
+  });
+  el('btnThemeDark').addEventListener('click', () => applyTheme('dark'));
+  el('btnThemeLight').addEventListener('click', () => applyTheme('light'));
+
+  el('btnSaveSettings').addEventListener('click', () => {
+    const prov = el('setMapProvider').value;
+    workspace.settings.working_speed = Math.max(0.5, Number(el('setSpeed').value) || 30.0);
+    workspace.settings.mock_stride_frequency = Math.max(0.1, Number(el('setStride').value) || 2.5);
+    workspace.settings.mock_repeat_count = Math.trunc(Number(el('setRepeatCount').value));
+    if (!Number.isFinite(workspace.settings.mock_repeat_count)) workspace.settings.mock_repeat_count = -1;
+    workspace.settings.mock_repeat_interval = Math.max(0, Math.trunc(Number(el('setRepeatInterval').value) || 0));
+    workspace.settings.mock_floating_speed = el('setFloatingSpeed').checked;
+    workspace.settings.is_mock_step = el('setMockStep').checked;
+    applyMapLayerAndProvider(prov, workspace.ui.layer || 'street');
+    schedulePersist();
+    renderAll(false);
+    showToast('Parametrlər yadda saxlanıldı');
+  });
+
+  // Modals common close
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.close));
+  });
+  document.querySelectorAll('.modal').forEach((m) => {
+    m.addEventListener('click', (ev) => {
+      if (ev.target === m) m.classList.remove('open');
+    });
+  });
+
+  // Import Mode Choice
+  el('btnImportMerge').addEventListener('click', () => {
+    if (pendingImportData) applyImport(pendingImportData, 'merge');
+    pendingImportData = null;
+    closeModal('importModal');
+  });
+  el('btnImportReplace').addEventListener('click', () => {
+    if (pendingImportData) applyImport(pendingImportData, 'replace');
+    pendingImportData = null;
+    closeModal('importModal');
+  });
+
+  // Prompt & Confirm Modals
   el('btnPromptCancel').addEventListener('click', () => {
     pendingPromptCb = null;
     closeModal('promptModal');
@@ -1765,88 +1964,6 @@
     pendingConfirmCb = null;
     closeModal('confirmModal');
     if (cb) cb();
-  });
-
-  el('btnDockCollapse').addEventListener('click', () => {
-    applyDockCollapsed(!workspace.ui.dockCollapsed);
-  });
-
-  el('btnThemeToggle').addEventListener('click', () => {
-    applyTheme(workspace.ui.theme === 'dark' ? 'light' : 'dark');
-  });
-
-  el('btnFit').addEventListener('click', fitSelectedRoute);
-  el('btnMyLoc').addEventListener('click', () => {
-    if (hasBridge && typeof window.AndroidBridge.requestCurrentLocation === 'function') {
-      showToast('Məkan alınır...');
-      window.AndroidBridge.requestCurrentLocation();
-    } else if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (p) => window.__onNativeLocation(p.coords.latitude, p.coords.longitude, ''),
-        () => showToast('Məkan icazəsi yoxdur')
-      );
-    }
-  });
-  el('btnUndo').addEventListener('click', popUndo);
-
-  document.querySelectorAll('.seg-tab').forEach((tab) => {
-    tab.addEventListener('click', () => setMode(tab.dataset.mode));
-  });
-
-  el('btnImport').addEventListener('click', triggerImportPicker);
-  el('btnDrawerImport').addEventListener('click', () => {
-    closeDrawer();
-    triggerImportPicker();
-  });
-  el('btnExport').addEventListener('click', openSaveSheet);
-  el('btnNewRoute').addEventListener('click', createNewRouteFlow);
-  el('btnDrawerNew').addEventListener('click', () => {
-    closeDrawer();
-    createNewRouteFlow();
-  });
-  el('btnTools').addEventListener('click', openToolsSheet);
-  el('btnDrawerMerge').addEventListener('click', openMergeModal);
-  el('btnDrawerSettings').addEventListener('click', openSettingsModal);
-
-  document.querySelectorAll('[data-close]').forEach((btn) => {
-    btn.addEventListener('click', () => closeModal(btn.dataset.close));
-  });
-  document.querySelectorAll('.modal').forEach((m) => {
-    m.addEventListener('click', (ev) => {
-      if (ev.target === m) m.classList.remove('open');
-    });
-  });
-
-  el('btnImportMerge').addEventListener('click', () => {
-    if (pendingImportData) applyImport(pendingImportData, 'merge');
-    pendingImportData = null;
-    closeModal('importModal');
-  });
-  el('btnImportReplace').addEventListener('click', () => {
-    if (pendingImportData) applyImport(pendingImportData, 'replace');
-    pendingImportData = null;
-    closeModal('importModal');
-  });
-
-  el('btnOverwriteBak').addEventListener('click', () => {
-    const bakText = C.buildBakText(workspace, false);
-    exportBytes(workspace.lastBakName || 'data.bak', bakText, workspace.lastBakUri);
-  });
-  el('btnSaveAsBak').addEventListener('click', () => {
-    const bakText = C.buildBakText(workspace, false);
-    const sug = workspace.lastBakName && workspace.lastBakName.endsWith('.bak')
-      ? workspace.lastBakName
-      : 'data.bak';
-    exportBytes(sug, bakText, null);
-  });
-  el('btnExportGpx').addEventListener('click', () => {
-    const r = getSelectedRoute();
-    if (!r) return;
-    const safeName = (r.name || 'marsrut').replace(/[^a-zA-Z0-9_\-\u00C0-\u024F]/g, '_') + '.gpx';
-    exportBytes(safeName, C.buildGpxText([r]), null);
-  });
-  el('btnExportGeoJson').addEventListener('click', () => {
-    exportBytes('marsrutlar.geojson', C.buildGeoJsonText(workspace.routes), null);
   });
 
   // Tools actions
@@ -2014,23 +2131,8 @@
     showToast('Sonrakı hissə kəsildi');
   });
 
-  // Merge & Settings
+  // Merge
   el('btnDoMerge').addEventListener('click', executeMerge);
-  el('btnSaveSettings').addEventListener('click', () => {
-    const prov = el('setMapProvider').value;
-    workspace.settings.working_speed = Math.max(0.5, Number(el('setSpeed').value) || 30.0);
-    workspace.settings.mock_stride_frequency = Math.max(0.1, Number(el('setStride').value) || 2.5);
-    workspace.settings.mock_repeat_count = Math.trunc(Number(el('setRepeatCount').value));
-    if (!Number.isFinite(workspace.settings.mock_repeat_count)) workspace.settings.mock_repeat_count = -1;
-    workspace.settings.mock_repeat_interval = Math.max(0, Math.trunc(Number(el('setRepeatInterval').value) || 0));
-    workspace.settings.mock_floating_speed = el('setFloatingSpeed').checked;
-    workspace.settings.is_mock_step = el('setMockStep').checked;
-    applyMapLayerAndProvider(prov, workspace.ui.layer || 'street');
-    schedulePersist();
-    closeModal('settingsModal');
-    renderAll(false);
-    showToast('Ayarlar saxlanıldı');
-  });
 
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') persistWorkspaceNow();
@@ -2040,6 +2142,6 @@
   // --- Init ---
   applyTheme(workspace.ui.theme || 'dark');
   applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
-  applyDockCollapsed(Boolean(workspace.ui.dockCollapsed));
+  updateChromeVisibility();
   renderAll(false);
 })();

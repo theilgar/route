@@ -10,190 +10,323 @@
 <body>
   <div id="map"></div>
 
-  <!-- Compact Top Bar: Menu + Wide Route Pill + Search -->
-  <div class="top-bar">
-    <button id="btnDrawer" class="icon-btn" title="Marşrutlar">
-      <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
-      <span id="routeCountBadge" class="count-badge">0</span>
-    </button>
-    <div id="routePill" class="route-pill">
-      <div class="route-pill-title">
-        <span id="pillStar" class="active-star" style="display:none">
-          <svg class="ico ico-xs ico-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        </span>
-        <span id="pillName">Marşrut yoxdur</span>
-      </div>
-      <div id="pillMeta" class="route-pill-sub">Fayl açın və ya yeni marşrut yaradın</div>
-    </div>
-    <button id="btnSearchToggle" class="icon-btn" title="Axtarış">
+  <!-- ========== MAP SCREEN OVERLAYS ========== -->
+  <div id="mapTopBar" class="map-top-bar">
+    <div id="searchBarTrigger" class="search-pill">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span id="searchPillText" class="search-pill-text">Ünvan, koordinat və ya link axtar...</span>
+    </div>
+    <button id="btnLayerToggle" class="circle-btn" title="Xəritə qatları" aria-label="Xəritə qatları">
+      <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
     </button>
   </div>
 
-  <!-- Search Panel -->
+  <!-- Expanded Search Panel -->
   <div id="searchPanel" class="search-panel">
-    <div class="search-row">
-      <input id="searchInput" type="text" placeholder="Ünvan, yer adı, koordinat (40.45, 49.73) və ya Maps linki" />
-      <button id="btnRunSearch" class="icon-btn primary" style="height:36px;padding:0 12px">Tap</button>
+    <div class="search-input-wrap">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="searchInput" type="text" placeholder="Yer adı, 40.45, 49.73 və ya Maps linki" />
+      <button id="btnRunSearch" class="btn btn-primary btn-sm">Tap</button>
+      <button id="btnCloseSearch" class="icon-close" aria-label="Bağla">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
     </div>
     <div id="searchResults" class="search-results"></div>
   </div>
 
-  <!-- Mode Hint -->
-  <div id="modeHint" class="mode-hint"></div>
-
-  <!-- Right Compact Mini Helpers (36x36) -->
-  <div class="map-helpers">
-    <button id="btnLayerToggle" class="mini-fab" title="Xəritə qatı">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
-    </button>
-    <button id="btnThemeToggle" class="mini-fab" title="Mövzu"></button>
-    <button id="btnFit" class="mini-fab" title="Marşrutu mərkəzlə" style="display:none">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-    </button>
-    <button id="btnMyLoc" class="mini-fab" title="Mənim yerim">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
-    </button>
-    <button id="btnUndo" class="mini-fab" title="Geri al" style="display:none">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-    </button>
-  </div>
-
-  <!-- Map Layer Menu: 3 clean modes + Provider shortcut -->
+  <!-- Simple 3-Layer Menu -->
   <div id="layerMenu" class="layer-menu">
+    <div class="layer-menu-title">Xəritə görünüşü</div>
     <button class="layer-opt" data-layer="street">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
       Küçə
     </button>
     <button class="layer-opt" data-layer="sat">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
       Peyk (Hibrid)
     </button>
     <button class="layer-opt" data-layer="dark">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       Qaranlıq
     </button>
     <div class="layer-sep"></div>
     <button id="btnLayerOpenSettings" class="layer-opt layer-provider-link">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span id="layerProviderLabel">Provayder: Google HD</span>
     </button>
   </div>
 
-  <!-- Bottom Floating Area: Context Chips + Slim Collapsible Dock -->
-  <div class="bottom-wrap">
-    <div id="subToolbar" class="sub-toolbar" style="display:none"></div>
+  <!-- Right Floating Map FABs -->
+  <div id="mapFabs" class="map-fabs">
+    <button id="btnFit" class="fab-btn" title="Marşruta fokuslan" style="display:none">
+      <svg class="ico" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
+    <button id="btnMyLoc" class="fab-btn" title="Mənim yerim">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
+    </button>
+  </div>
 
-    <div id="bottomDock" class="bottom-dock">
-      <div class="dock-top-row">
-        <div class="seg-tabs">
-          <button class="seg-tab active" data-mode="view">
-            <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            Baxış
-          </button>
-          <button class="seg-tab" data-mode="route">
-            <svg class="ico ico-xs" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-            Yol çək
-          </button>
-          <button class="seg-tab" data-mode="vertex">
-            <svg class="ico ico-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.4" x2="10" y2="10.2"/><line x1="14" y1="13.8" x2="17.3" y2="16.6"/></svg>
-            Nöqtələr
-          </button>
+  <!-- Bottom Route Card OR Welcome Card (visible in Map View mode) -->
+  <div id="mapBottomArea" class="map-bottom-area">
+    <!-- Welcome Card (Empty state) -->
+    <div id="mapWelcomeCard" class="sheet-card" style="display:none">
+      <div class="card-title">Başlamağa hazırsınız</div>
+      <div class="card-sub">Fake Location <code>.bak</code> faylını yükləyin və ya xəritədə sıfırdan yeni marşrut çəkin.</div>
+      <div class="grid-2" style="margin-top:12px">
+        <button id="btnWelcomeDraw" class="btn btn-primary btn-lg">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Yeni Çək
+        </button>
+        <button id="btnWelcomeImport" class="btn btn-secondary btn-lg">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          .bak Faylı Aç
+        </button>
+      </div>
+    </div>
+
+    <!-- Selected Route Summary Card -->
+    <div id="mapRouteCard" class="sheet-card" style="display:none">
+      <div class="route-card-head">
+        <div class="route-card-info" id="btnCardCollapse">
+          <div class="route-card-title-line">
+            <span id="cardStar" class="active-star" style="display:none">
+              <svg class="ico ico-sm ico-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </span>
+            <span id="cardRouteName" class="card-title">Marşrut</span>
+          </div>
+          <div id="cardRouteMeta" class="card-sub">0 m · 0 nöqtə</div>
         </div>
-        <button id="btnDockCollapse" class="collapse-btn" title="Paneli yığ/aç" aria-label="Paneli yığ/aç">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        <button id="btnCollapseIcon" class="icon-close" title="Kartı yığ/aç" aria-label="Kartı yığ/aç">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
       </div>
 
-      <div id="dockActionRow" class="action-row">
-        <button id="btnImport" class="dock-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          Aç
+      <div id="cardActionRow" class="card-actions-grid">
+        <button id="btnCardEdit" class="btn btn-primary">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          Redaktə et
         </button>
-        <button id="btnExport" class="dock-btn primary">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          Saxla
+        <button id="btnCardActivate" class="btn btn-secondary">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          Aktiv et
         </button>
-        <button id="btnNewRoute" class="dock-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Yeni
-        </button>
-        <button id="btnTools" class="dock-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <button id="btnCardTools" class="btn btn-secondary">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
           Alətlər
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Drawer Backdrop & Routes Drawer -->
-  <div id="drawerBackdrop" class="backdrop"></div>
-  <aside id="routesDrawer" class="drawer">
-    <div class="drawer-header">
-      <div class="drawer-title-row">
-        <h2>Marşrutlar</h2>
-        <button id="btnCloseDrawer" class="close-x" aria-label="Bağla">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+  <!-- ========== FOCUSED EDITOR OVERLAY (replaces Bottom Nav when editing) ========== -->
+  <div id="editorTopBar" class="editor-top-bar" style="display:none">
+    <div class="editor-header-pill">
+      <div class="editor-title-block">
+        <div id="editorRouteName" class="editor-title">Marşrut</div>
+        <div id="editorRouteStats" class="editor-stats">0 m · 0 nöqtə</div>
       </div>
-      <div id="drawerFileMeta" class="drawer-file-meta">Yüklənmiş fayl: yoxdur</div>
-      <div class="drawer-actions">
-        <button id="btnDrawerNew" class="mini-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Yeni
-        </button>
-        <button id="btnDrawerImport" class="mini-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          Aç
-        </button>
-        <button id="btnDrawerMerge" class="mini-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+      <button id="btnEditorUndo" class="btn btn-secondary btn-sm" disabled>
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        Geri al
+      </button>
+      <button id="btnEditorDone" class="btn btn-primary btn-sm">
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+        Bitir
+      </button>
+    </div>
+    <div id="editorHint" class="editor-hint"></div>
+  </div>
+
+  <div id="editorDock" class="editor-dock" style="display:none">
+    <div class="editor-mode-switch">
+      <button class="ed-mode-btn active" data-edmode="route">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+        Avtomatik Yol
+      </button>
+      <button class="ed-mode-btn" data-edmode="vertex">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.4" x2="10" y2="10.2"/><line x1="14" y1="13.8" x2="17.3" y2="16.6"/></svg>
+        Nöqtə-Nöqtə
+      </button>
+    </div>
+    <div id="editorSubControls" class="editor-sub-controls"></div>
+  </div>
+
+  <!-- ========== FULL-SCREEN PAGE: MARŞRUTLAR ========== -->
+  <section id="pageRoutes" class="full-page" style="display:none">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Marşrutlar</h1>
+        <div id="routesPageSub" class="page-subtitle">0 marşrut</div>
+      </div>
+      <div class="page-header-actions">
+        <button id="btnPageMerge" class="btn btn-secondary btn-sm">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
           Birləşdir
         </button>
-        <button id="btnDrawerSettings" class="mini-btn">
-          <svg class="ico ico-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          Ayarlar
+        <button id="btnPageNew" class="btn btn-primary btn-sm">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Yeni
         </button>
       </div>
-      <input id="drawerSearch" class="drawer-search" type="text" placeholder="Marşrut adı ilə axtar..." />
     </div>
-    <div id="routeList" class="route-list"></div>
-  </aside>
+
+    <div class="page-search-box">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="routesSearchInput" type="text" placeholder="Marşrut adı ilə axtar..." />
+    </div>
+
+    <div id="routesListContainer" class="page-scroll-list"></div>
+  </section>
+
+  <!-- ========== FULL-SCREEN PAGE: FAYL & AYARLAR ========== -->
+  <section id="pageSettings" class="full-page" style="display:none">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Fayl və Ayarlar</h1>
+        <div id="settingsFileMeta" class="page-subtitle">Yüklənmiş fayl yoxdur</div>
+      </div>
+    </div>
+
+    <div class="page-scroll-list">
+      <!-- File Operations Card -->
+      <div class="settings-card">
+        <div class="settings-card-title">Fayl İdarəetməsi (.bak / GPX / GeoJSON)</div>
+        <button id="btnPageImport" class="btn btn-primary btn-lg">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          .bak / GPX / GeoJSON Faylı Aç
+        </button>
+        <button id="btnPageOverwriteBak" class="btn btn-secondary btn-lg" style="display:none">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          Açılmış .bak üzərinə yaz
+        </button>
+        <button id="btnPageSaveAsBak" class="btn btn-secondary btn-lg">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          Yeni .bak faylı kimi saxla
+        </button>
+        <div class="grid-2">
+          <button id="btnPageExportGpx" class="btn btn-secondary">GPX İxrac (Seçili)</button>
+          <button id="btnPageExportGeoJson" class="btn btn-secondary">GeoJSON (Hamısı)</button>
+        </div>
+        <div class="muted-note">Fake Location tətbiqində "Restore" seçib saxladığınız <code>.bak</code> faylını yükləyə bilərsiniz.</div>
+      </div>
+
+      <!-- Map & Appearance Card -->
+      <div class="settings-card">
+        <div class="settings-card-title">Xəritə və Görünüş</div>
+        <div class="field-group">
+          <label>Xəritə Provayderi</label>
+          <select id="setMapProvider">
+            <option value="google">Google Maps HD (512px)</option>
+            <option value="carto">CARTO Voyager HD (512px)</option>
+            <option value="osm">OpenStreetMap + Esri Peyk</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label>Tətbiq Mövzusu</label>
+          <div class="theme-switch">
+            <button id="btnThemeDark" class="theme-opt active" data-theme-val="dark">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              Qaranlıq
+            </button>
+            <button id="btnThemeLight" class="theme-opt" data-theme-val="light">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+              Açıq
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fake Location Parameters Card -->
+      <div class="settings-card">
+        <div class="settings-card-title">Fake Location Parametrləri (.bak)</div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label>İşləmə sürəti (working_speed)</label>
+            <input id="setSpeed" type="number" step="0.5" min="0.5" />
+          </div>
+          <div class="field-group">
+            <label>Addım tezliyi (stride_freq)</label>
+            <input id="setStride" type="number" step="0.1" min="0.1" />
+          </div>
+          <div class="field-group">
+            <label>Təkrar sayı (-1 = sonsuz)</label>
+            <input id="setRepeatCount" type="number" step="1" />
+          </div>
+          <div class="field-group">
+            <label>Təkrar fasiləsi (ms)</label>
+            <input id="setRepeatInterval" type="number" step="100" min="0" />
+          </div>
+        </div>
+        <label class="switch-row">
+          <span>Dəyişkən sürət (mock_floating_speed)</span>
+          <input id="setFloatingSpeed" type="checkbox" />
+        </label>
+        <label class="switch-row">
+          <span>Addım simulyasiyası (is_mock_step)</span>
+          <input id="setMockStep" type="checkbox" />
+        </label>
+        <div id="headerInfoNote" class="muted-note"></div>
+        <button id="btnSaveSettings" class="btn btn-primary btn-lg">Parametrləri Yadda Saxla</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 4-TAB BOTTOM NAVIGATION BAR ========== -->
+  <nav id="bottomNav" class="bottom-nav">
+    <button class="nav-tab active" data-tab="map">
+      <svg class="ico ico-nav" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+      <span>Xəritə</span>
+    </button>
+    <button class="nav-tab" data-tab="routes">
+      <div class="nav-icon-wrap">
+        <svg class="ico ico-nav" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <span id="navRoutesBadge" class="nav-badge" style="display:none">0</span>
+      </div>
+      <span>Marşrutlar</span>
+    </button>
+    <button class="nav-tab" data-tab="draw">
+      <svg class="ico ico-nav" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      <span>Çək</span>
+    </button>
+    <button class="nav-tab" data-tab="settings">
+      <svg class="ico ico-nav" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Fayl &amp; Ayarlar</span>
+    </button>
+  </nav>
+
+  <!-- ========== MODALS & BOTTOM SHEETS ========== -->
+  <!-- Draw Action Choice Modal -->
+  <div id="drawChoiceModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h3>Çəkmə / Redaktə</h3>
+        <button class="icon-close" data-close="drawChoiceModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <button id="btnChoiceNewRoute" class="btn btn-primary btn-lg">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Sıfırdan yeni marşrut çək
+      </button>
+      <button id="btnChoiceEditCurrent" class="btn btn-secondary btn-lg">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+        <span id="choiceEditLabel">Seçilmiş marşrutu redaktə et</span>
+      </button>
+    </div>
+  </div>
 
   <!-- Import Mode Choice Modal -->
   <div id="importModal" class="modal">
     <div class="sheet">
       <div class="sheet-header">
         <h3 id="importModalTitle">Fayl idxalı</h3>
-        <button class="close-x" data-close="importModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="importModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div id="importSummary" class="muted-note"></div>
-      <button id="btnImportMerge" class="btn-full primary">Mövcud marşrutların üzərinə əlavə et</button>
-      <button id="btnImportReplace" class="btn-full">Mövcud siyahını bu faylla əvəz et</button>
-    </div>
-  </div>
-
-  <!-- Save / Export Modal -->
-  <div id="saveModal" class="modal">
-    <div class="sheet">
-      <div class="sheet-header">
-        <h3>Yadda saxla / İxrac et</h3>
-        <button class="close-x" data-close="saveModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div id="saveTargetInfo" class="muted-note"></div>
-      <button id="btnOverwriteBak" class="btn-full primary" style="display:none">Açılmış .bak faylının üzərinə yaz</button>
-      <button id="btnSaveAsBak" class="btn-full primary">Yeni .bak faylı kimi saxla</button>
-      <div class="grid-2">
-        <button id="btnExportGpx" class="btn-full">GPX (Seçili)</button>
-        <button id="btnExportGeoJson" class="btn-full">GeoJSON (Hamısı)</button>
-      </div>
-      <div class="muted-note">
-        Qeyd: Fake Location tətbiqində "Restore" seçib yaratdığınız .bak faylını yükləyə bilərsiniz.
-      </div>
+      <button id="btnImportMerge" class="btn btn-primary btn-lg">Mövcud marşrutların üzərinə əlavə et</button>
+      <button id="btnImportReplace" class="btn btn-secondary btn-lg">Mövcud siyahını bu faylla əvəz et</button>
     </div>
   </div>
 
@@ -202,40 +335,40 @@
     <div class="sheet">
       <div class="sheet-header">
         <h3>Marşrut alətləri</h3>
-        <button class="close-x" data-close="toolsModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="toolsModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="field-group">
         <label>Marşrutun adı</label>
-        <div class="search-row">
+        <div class="inline-row">
           <input id="toolRouteName" type="text" />
-          <button id="btnSaveRename" class="icon-btn primary" style="height:36px;padding:0 12px">Saxla</button>
+          <button id="btnSaveRename" class="btn btn-primary">Saxla</button>
         </div>
       </div>
       <div class="grid-2">
-        <button id="btnSetActive" class="btn-full primary">Aktiv et (current)</button>
-        <button id="btnReverseRoute" class="btn-full">Tərsinə çevir</button>
-        <button id="btnDuplicateRoute" class="btn-full">Dublikat yarat</button>
-        <button id="btnRerouteAll" class="btn-full">Yolla yenidən çək</button>
+        <button id="btnSetActive" class="btn btn-primary">Aktiv et (current)</button>
+        <button id="btnReverseRoute" class="btn btn-secondary">Tərsinə çevir</button>
+        <button id="btnDuplicateRoute" class="btn btn-secondary">Dublikat yarat</button>
+        <button id="btnRerouteAll" class="btn btn-secondary">Yolla yenidən çək</button>
       </div>
       <div class="grid-2">
         <div class="field-group">
-          <label>Sıxlaşdır (metr intervalla)</label>
-          <div class="search-row">
+          <label>Sıxlaşdır (metr)</label>
+          <div class="inline-row">
             <input id="densifyMeters" type="number" value="15" min="3" max="500" />
-            <button id="btnDensify" class="icon-btn" style="height:36px;padding:0 12px">Et</button>
+            <button id="btnDensify" class="btn btn-secondary">Et</button>
           </div>
         </div>
         <div class="field-group">
           <label>Sadələşdir (tolerans m)</label>
-          <div class="search-row">
+          <div class="inline-row">
             <input id="simplifyMeters" type="number" value="8" min="1" max="200" />
-            <button id="btnSimplify" class="icon-btn" style="height:36px;padding:0 12px">Et</button>
+            <button id="btnSimplify" class="btn btn-secondary">Et</button>
           </div>
         </div>
       </div>
-      <button id="btnDeleteCurrentRoute" class="btn-full danger">Bu marşrutu sil</button>
+      <button id="btnDeleteCurrentRoute" class="btn btn-danger btn-lg">Bu marşrutu sil</button>
     </div>
   </div>
 
@@ -244,8 +377,8 @@
     <div class="sheet">
       <div class="sheet-header">
         <h3 id="vertexModalTitle">Nöqtə redaktəsi</h3>
-        <button class="close-x" data-close="vertexModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="vertexModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="grid-2">
@@ -268,12 +401,12 @@
           <input id="vtxName" type="text" placeholder="məs. Dayanacaq 1" />
         </div>
       </div>
-      <button id="btnSaveVertex" class="btn-full primary">Nöqtəni yenilə</button>
+      <button id="btnSaveVertex" class="btn btn-primary btn-lg">Nöqtəni yenilə</button>
       <div class="grid-2">
-        <button id="btnInsertAfterVtx" class="btn-full">Sonraya nöqtə əlavə et</button>
-        <button id="btnDeleteVertex" class="btn-full danger">Nöqtəni sil</button>
-        <button id="btnTrimBefore" class="btn-full">Bundan əvvəlini kəs</button>
-        <button id="btnTrimAfter" class="btn-full">Bundan sonrasını kəs</button>
+        <button id="btnInsertAfterVtx" class="btn btn-secondary">Sonraya nöqtə əlavə et</button>
+        <button id="btnDeleteVertex" class="btn btn-danger">Nöqtəni sil</button>
+        <button id="btnTrimBefore" class="btn btn-secondary">Bundan əvvəlini kəs</button>
+        <button id="btnTrimAfter" class="btn btn-secondary">Bundan sonrasını kəs</button>
       </div>
     </div>
   </div>
@@ -283,8 +416,8 @@
     <div class="sheet">
       <div class="sheet-header">
         <h3>Marşrutları birləşdir</h3>
-        <button class="close-x" data-close="mergeModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="mergeModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="muted-note">Birləşdirmək istədiyiniz marşrutları ardıcıllıqla seçin (1, 2, ...):</div>
@@ -297,66 +430,17 @@
         <span>Aralıq boşluqları küçə yolu ilə bağla (OSRM)</span>
         <input id="mergeBridgeRoad" type="checkbox" checked />
       </label>
-      <button id="btnDoMerge" class="btn-full primary">Seçilənləri birləşdir</button>
+      <button id="btnDoMerge" class="btn btn-primary btn-lg">Seçilənləri birləşdir</button>
     </div>
   </div>
 
-  <!-- Settings Modal -->
-  <div id="settingsModal" class="modal">
-    <div class="sheet">
-      <div class="sheet-header">
-        <h3>Ayarlar</h3>
-        <button class="close-x" data-close="settingsModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="field-group">
-        <label>Xəritə Provayderi</label>
-        <select id="setMapProvider">
-          <option value="google">Google Maps HD (512px)</option>
-          <option value="carto">CARTO Voyager HD (512px)</option>
-          <option value="osm">OpenStreetMap + Esri Peyk</option>
-        </select>
-      </div>
-      <div class="section-label">Fake Location Parametrləri (.bak)</div>
-      <div class="grid-2">
-        <div class="field-group">
-          <label>İşləmə sürəti (working_speed)</label>
-          <input id="setSpeed" type="number" step="0.5" min="0.5" />
-        </div>
-        <div class="field-group">
-          <label>Addım tezliyi (stride_freq)</label>
-          <input id="setStride" type="number" step="0.1" min="0.1" />
-        </div>
-        <div class="field-group">
-          <label>Təkrar sayı (-1 = sonsuz)</label>
-          <input id="setRepeatCount" type="number" step="1" />
-        </div>
-        <div class="field-group">
-          <label>Təkrar fasiləsi (ms)</label>
-          <input id="setRepeatInterval" type="number" step="100" min="0" />
-        </div>
-      </div>
-      <label class="switch-row">
-        <span>Dəyişkən sürət (mock_floating_speed)</span>
-        <input id="setFloatingSpeed" type="checkbox" />
-      </label>
-      <label class="switch-row">
-        <span>Addım simulyasiyası (is_mock_step)</span>
-        <input id="setMockStep" type="checkbox" />
-      </label>
-      <div id="headerInfoNote" class="muted-note"></div>
-      <button id="btnSaveSettings" class="btn-full primary">Ayarları saxla</button>
-    </div>
-  </div>
-
-  <!-- In-app New Route / Prompt Modal -->
+  <!-- Prompt Modal -->
   <div id="promptModal" class="modal">
     <div class="sheet">
       <div class="sheet-header">
         <h3 id="promptTitle">Yeni marşrut</h3>
-        <button class="close-x" data-close="promptModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="promptModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="field-group">
@@ -364,25 +448,25 @@
         <input id="promptInput" type="text" />
       </div>
       <div class="grid-2">
-        <button id="btnPromptCancel" class="btn-full">Ləğv et</button>
-        <button id="btnPromptOk" class="btn-full primary">Yarat</button>
+        <button id="btnPromptCancel" class="btn btn-secondary btn-lg">Ləğv et</button>
+        <button id="btnPromptOk" class="btn btn-primary btn-lg">Yarat</button>
       </div>
     </div>
   </div>
 
-  <!-- In-app Confirm Modal -->
+  <!-- Confirm Modal -->
   <div id="confirmModal" class="modal">
     <div class="sheet">
       <div class="sheet-header">
         <h3 id="confirmTitle">Təsdiq</h3>
-        <button class="close-x" data-close="confirmModal">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-close" data-close="confirmModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
-      <div id="confirmMessage" class="muted-note"></div>
+      <div id="confirmMessage" class="muted-note" style="font-size:14px"></div>
       <div class="grid-2">
-        <button id="btnConfirmCancel" class="btn-full">Ləğv et</button>
-        <button id="btnConfirmOk" class="btn-full danger">Təsdiqlə</button>
+        <button id="btnConfirmCancel" class="btn btn-secondary btn-lg">Ləğv et</button>
+        <button id="btnConfirmOk" class="btn btn-danger btn-lg">Təsdiqlə</button>
       </div>
     </div>
   </div>
