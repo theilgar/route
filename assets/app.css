@@ -372,6 +372,23 @@ html, body {
   color: var(--accent);
   font-weight: 700;
 }
+.layer-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 4px;
+}
+.layer-provider-link {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.section-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-top: 2px;
+}
 
 /* Mode Hint Banner */
 .mode-hint {

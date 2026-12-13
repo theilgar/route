@@ -59,39 +59,24 @@
     </button>
   </div>
 
-  <!-- Map Layer Menu (anchored near right controls) -->
+  <!-- Map Layer Menu: 3 clean modes + Provider shortcut -->
   <div id="layerMenu" class="layer-menu">
-    <button class="layer-opt" data-layer="vec-liberty">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
-      Vektor Rəngli
-    </button>
-    <button class="layer-opt" data-layer="vec-fiord">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-      Vektor Qaranlıq
-    </button>
-    <button class="layer-opt" data-layer="gm">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-      Google Küçə HD
-    </button>
-    <button class="layer-opt" data-layer="gy">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-      Google Hibrid HD
-    </button>
-    <button class="layer-opt" data-layer="gs">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-      Google Peyk HD
-    </button>
-    <button class="layer-opt" data-layer="osm">
+    <button class="layer-opt" data-layer="street">
       <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-      Standart (OSM)
+      Küçə
+    </button>
+    <button class="layer-opt" data-layer="sat">
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      Peyk (Hibrid)
     </button>
     <button class="layer-opt" data-layer="dark">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>
-      CARTO Qaranlıq HD
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      Qaranlıq
     </button>
-    <button class="layer-opt" data-layer="light">
-      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-      CARTO Açıq HD
+    <div class="layer-sep"></div>
+    <button id="btnLayerOpenSettings" class="layer-opt layer-provider-link">
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span id="layerProviderLabel">Provayder: Google HD</span>
     </button>
   </div>
 
@@ -316,15 +301,24 @@
     </div>
   </div>
 
-  <!-- Fake Location Settings Modal -->
+  <!-- Settings Modal -->
   <div id="settingsModal" class="modal">
     <div class="sheet">
       <div class="sheet-header">
-        <h3>Fake Location Ayarları (.bak)</h3>
+        <h3>Ayarlar</h3>
         <button class="close-x" data-close="settingsModal">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
+      <div class="field-group">
+        <label>Xəritə Provayderi</label>
+        <select id="setMapProvider">
+          <option value="google">Google Maps HD (512px)</option>
+          <option value="carto">CARTO Voyager HD (512px)</option>
+          <option value="osm">OpenStreetMap + Esri Peyk</option>
+        </select>
+      </div>
+      <div class="section-label">Fake Location Parametrləri (.bak)</div>
       <div class="grid-2">
         <div class="field-group">
           <label>İşləmə sürəti (working_speed)</label>
@@ -353,6 +347,43 @@
       </label>
       <div id="headerInfoNote" class="muted-note"></div>
       <button id="btnSaveSettings" class="btn-full primary">Ayarları saxla</button>
+    </div>
+  </div>
+
+  <!-- In-app New Route / Prompt Modal -->
+  <div id="promptModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h3 id="promptTitle">Yeni marşrut</h3>
+        <button class="close-x" data-close="promptModal">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="field-group">
+        <label id="promptLabel">Marşrutun adı</label>
+        <input id="promptInput" type="text" />
+      </div>
+      <div class="grid-2">
+        <button id="btnPromptCancel" class="btn-full">Ləğv et</button>
+        <button id="btnPromptOk" class="btn-full primary">Yarat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-app Confirm Modal -->
+  <div id="confirmModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h3 id="confirmTitle">Təsdiq</h3>
+        <button class="close-x" data-close="confirmModal">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="confirmMessage" class="muted-note"></div>
+      <div class="grid-2">
+        <button id="btnConfirmCancel" class="btn-full">Ləğv et</button>
+        <button id="btnConfirmOk" class="btn-full danger">Təsdiqlə</button>
+      </div>
     </div>
   </div>
 

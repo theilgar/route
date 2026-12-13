@@ -8,7 +8,7 @@ Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbi
 ## Xüsusiyyətlər
 
 - **`.bak` Fayl İdarəetməsi:** İstənilən Fake Location `.bak` faylını açmaq, mövcud siyahıya birləşdirmək və ya əvəz etmək, açılmış faylın üzərinə yazmaq və ya yeni `.bak` kimi saxlamaq (`header`, `current_route`, `history_route`, `working_speed` və s. sahələr qorunur).
-- **WebGL Xəritə (MapLibre GL JS):** Sabit 2D rejimdə hamar sürüşdürmə və böyütmə; tam ekran kəskinliyinə uyğun OpenFreeMap **Vektor Rəngli / Qaranlıq** və HiDPI (`2x`) **Google Küçə, Google Hibrid, Google Peyk**, **CARTO**, **OSM** qatları.
+- **WebGL Xəritə (MapLibre GL JS):** Sabit 2D rejimdə hamar sürüşdürmə və böyütmə; Ayarlardan seçilən provayderlər (**Google Maps HD 512px**, **CARTO Voyager HD 512px**, **OpenStreetMap + Esri Peyk**) və 3 sadə qat (**Küçə**, **Peyk**, **Qaranlıq**).
 - **Hibrid Çəkmə və Redaktə:**
   - **Yol çək:** Maşın, Piyada, Velosiped (OSRM küçə marşrutlaması) və internet olmadıqda Düz xətt rejimi; dayancaq nöqtələrini sürükləyərək yolu yenidən hesablama.
   - **Nöqtələr:** GPU üzərində fərdi nöqtələri seçib sürükləmə, koordinat (`latitude` / `longitude`), gözləmə müddəti (`stickTime`) və ad redaktəsi, araya nöqtə əlavə etmə, əvvəldən/sondan kəsmə, 15m sıxlaşdırma və Douglas-Peucker sadələşdirmə.

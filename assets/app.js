@@ -97,8 +97,9 @@
     lastBakUri: '',
     ui: {
       theme: 'dark',
-      layer: 'vec-liberty',
-      layerVersion: 3,
+      provider: 'google',
+      layer: 'street',
+      layerVersion: 4,
     },
   };
 
@@ -111,21 +112,37 @@
   let mergeOrder = [];
   let isBusyRouting = false;
 
-  // --- MapLibre GL WebGL Map Setup ---
+  // --- MapLibre GL Static High-DPI Raster Style (rock-solid in Android WebView) ---
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
-  const RASTER_LAYER_IDS = ['gm', 'gy', 'gs', 'osm', 'dark', 'light'];
-  const VECTOR_STYLES = {
-    'vec-liberty': 'https://tiles.openfreemap.org/styles/liberty',
-    'vec-fiord': 'https://tiles.openfreemap.org/styles/fiord',
+  const PROVIDER_LABELS = {
+    google: 'Google HD',
+    carto: 'CARTO HD',
+    osm: 'OSM + Esri',
   };
-  const ALL_LAYER_IDS = ['vec-liberty', 'vec-fiord', ...RASTER_LAYER_IDS];
+  const ALL_TILE_LAYERS = [
+    'prov-google-street',
+    'prov-google-sat',
+    'prov-carto-street',
+    'prov-osm-street',
+    'prov-esri-sat',
+    'prov-dark',
+  ];
 
-  function buildRasterStyle(visibleKey) {
-    const active = RASTER_LAYER_IDS.includes(visibleKey) ? visibleKey : 'gm';
+  function resolveTileLayerId(provider, layerMode) {
+    if (layerMode === 'dark') return 'prov-dark';
+    if (layerMode === 'sat') {
+      return provider === 'google' ? 'prov-google-sat' : 'prov-esri-sat';
+    }
+    if (provider === 'carto') return 'prov-carto-street';
+    if (provider === 'osm') return 'prov-osm-street';
+    return 'prov-google-street';
+  }
+
+  function buildStaticMapStyle(activeTileId) {
     return {
       version: 8,
       sources: {
-        gm: {
+        'prov-google-street': {
           type: 'raster',
           tiles: [
             'https://mt0.google.com/vt/lyrs=m&hl=az&scale=2&x={x}&y={y}&z={z}',
@@ -137,7 +154,7 @@
           maxzoom: 20,
           attribution: '© Google Maps',
         },
-        gy: {
+        'prov-google-sat': {
           type: 'raster',
           tiles: [
             'https://mt0.google.com/vt/lyrs=y&hl=az&scale=2&x={x}&y={y}&z={z}',
@@ -149,26 +166,32 @@
           maxzoom: 20,
           attribution: '© Google Maps',
         },
-        gs: {
+        'prov-carto-street': {
           type: 'raster',
           tiles: [
-            'https://mt0.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
-            'https://mt1.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
-            'https://mt2.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
-            'https://mt3.google.com/vt/lyrs=s&hl=az&scale=2&x={x}&y={y}&z={z}',
+            'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+            'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+            'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
           ],
           tileSize: 256,
-          maxzoom: 20,
-          attribution: '© Google Maps',
+          maxzoom: 19,
+          attribution: '© CARTO / OSM',
         },
-        osm: {
+        'prov-osm-street': {
           type: 'raster',
           tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
           tileSize: 256,
           maxzoom: 19,
           attribution: '© OpenStreetMap',
         },
-        dark: {
+        'prov-esri-sat': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© Esri World Imagery',
+        },
+        'prov-dark': {
           type: 'raster',
           tiles: [
             'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
@@ -179,146 +202,89 @@
           maxzoom: 19,
           attribution: '© CARTO / OSM',
         },
-        light: {
-          type: 'raster',
-          tiles: [
-            'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-            'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-            'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-          ],
-          tileSize: 256,
-          maxzoom: 19,
-          attribution: '© CARTO / OSM',
-        },
+        'route-line': { type: 'geojson', data: EMPTY_FC },
+        'route-vertices': { type: 'geojson', data: EMPTY_FC },
+        'route-midpoints': { type: 'geojson', data: EMPTY_FC },
       },
-      layers: RASTER_LAYER_IDS.map((id) => ({
-        id: 'tile-' + id,
-        type: 'raster',
-        source: id,
-        layout: { visibility: id === active ? 'visible' : 'none' },
-      })),
+      layers: [
+        ...ALL_TILE_LAYERS.map((id) => ({
+          id: 'tile-' + id,
+          type: 'raster',
+          source: id,
+          layout: { visibility: id === activeTileId ? 'visible' : 'none' },
+        })),
+        {
+          id: 'route-line-casing',
+          type: 'line',
+          source: 'route-line',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#064e3b', 'line-width': 8, 'line-opacity': 0.55 },
+        },
+        {
+          id: 'route-line-main',
+          type: 'line',
+          source: 'route-line',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#10b981', 'line-width': 4.5, 'line-opacity': 0.96 },
+        },
+        {
+          id: 'route-midpoints-circle',
+          type: 'circle',
+          source: 'route-midpoints',
+          paint: {
+            'circle-radius': 6,
+            'circle-color': '#10b981',
+            'circle-opacity': 0.9,
+            'circle-stroke-width': 1.5,
+            'circle-stroke-color': '#ffffff',
+          },
+        },
+        {
+          id: 'route-vertices-circle',
+          type: 'circle',
+          source: 'route-vertices',
+          paint: {
+            'circle-radius': [
+              'match',
+              ['get', 'kind'],
+              'selected', 8.5,
+              'endpoint', 7.5,
+              5.5,
+            ],
+            'circle-color': [
+              'match',
+              ['get', 'kind'],
+              'selected', '#ef4444',
+              'endpoint', '#10b981',
+              'stick', '#f59e0b',
+              '#38bdf8',
+            ],
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#ffffff',
+          },
+        },
+      ],
     };
   }
 
-  function ensureRouteLayers() {
-    if (!map.getSource('route-line')) {
-      map.addSource('route-line', { type: 'geojson', data: EMPTY_FC });
-    }
-    if (!map.getSource('route-midpoints')) {
-      map.addSource('route-midpoints', { type: 'geojson', data: EMPTY_FC });
-    }
-    if (!map.getSource('route-vertices')) {
-      map.addSource('route-vertices', { type: 'geojson', data: EMPTY_FC });
-    }
-
-    if (!map.getLayer('route-line-casing')) {
-      map.addLayer({
-        id: 'route-line-casing',
-        type: 'line',
-        source: 'route-line',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#064e3b', 'line-width': 8, 'line-opacity': 0.55 },
-      });
-    }
-    if (!map.getLayer('route-line-main')) {
-      map.addLayer({
-        id: 'route-line-main',
-        type: 'line',
-        source: 'route-line',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#10b981', 'line-width': 4.5, 'line-opacity': 0.96 },
-      });
-    }
-    if (!map.getLayer('route-midpoints-circle')) {
-      map.addLayer({
-        id: 'route-midpoints-circle',
-        type: 'circle',
-        source: 'route-midpoints',
-        paint: {
-          'circle-radius': 6,
-          'circle-color': '#10b981',
-          'circle-opacity': 0.9,
-          'circle-stroke-width': 1.5,
-          'circle-stroke-color': '#ffffff',
-        },
-      });
-    }
-    if (!map.getLayer('route-vertices-circle')) {
-      map.addLayer({
-        id: 'route-vertices-circle',
-        type: 'circle',
-        source: 'route-vertices',
-        paint: {
-          'circle-radius': [
-            'match',
-            ['get', 'kind'],
-            'selected', 8.5,
-            'endpoint', 7.5,
-            5.5,
-          ],
-          'circle-color': [
-            'match',
-            ['get', 'kind'],
-            'selected', '#ef4444',
-            'endpoint', '#10b981',
-            'stick', '#f59e0b',
-            '#38bdf8',
-          ],
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#ffffff',
-        },
-      });
-    }
-  }
-
-  function getCachedVectorStyle(vecKey) {
-    try {
-      const raw = localStorage.getItem('ofm_style_v1_' + vecKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.version === 8 && Array.isArray(parsed.layers)) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      // Ignore invalid cache
-    }
-    return null;
-  }
-
-  async function fetchAndCacheVectorStyle(vecKey) {
-    const url = VECTOR_STYLES[vecKey];
-    if (!url) return null;
-    const res = await httpGetText(url);
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error('Vektor xəritə stili yüklənmədi');
-    }
-    const parsed = JSON.parse(res.body);
-    if (!parsed || parsed.version !== 8 || !Array.isArray(parsed.layers)) {
-      throw new Error('Etibarsız vektor stili');
-    }
-    try {
-      localStorage.setItem('ofm_style_v1_' + vecKey, JSON.stringify(parsed));
-    } catch (e) {
-      // Ignore quota
-    }
-    return parsed;
-  }
+  // Clean up old OpenFreeMap style cache if present
+  try {
+    localStorage.removeItem('ofm_style_v1_vec-liberty');
+    localStorage.removeItem('ofm_style_v1_vec-fiord');
+  } catch (e) {}
 
   loadStoredWorkspace();
-  if (workspace.ui.layerVersion !== 3) {
-    workspace.ui.layer = 'vec-liberty';
-    workspace.ui.layerVersion = 3;
+  if (workspace.ui.layerVersion !== 4) {
+    workspace.ui.provider = 'google';
+    workspace.ui.layer = 'street';
+    workspace.ui.layerVersion = 4;
   }
-
-  const initLayerKey = ALL_LAYER_IDS.includes(workspace.ui.layer) ? workspace.ui.layer : 'vec-liberty';
-  const initCachedVec = VECTOR_STYLES[initLayerKey] ? getCachedVectorStyle(initLayerKey) : null;
-  let activeStyleKind = initCachedVec ? initLayerKey : 'raster';
-  let didInitialFit = false;
+  if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
+  if (!['street', 'sat', 'dark'].includes(workspace.ui.layer)) workspace.ui.layer = 'street';
 
   const map = new maplibregl.Map({
     container: 'map',
-    style: initCachedVec || buildRasterStyle(RASTER_LAYER_IDS.includes(initLayerKey) ? initLayerKey : 'gm'),
+    style: buildStaticMapStyle(resolveTileLayerId(workspace.ui.provider, workspace.ui.layer)),
     center: [49.82, 40.425],
     zoom: 12,
     dragRotate: false,
@@ -462,54 +428,29 @@
     schedulePersist();
   }
 
-  async function applyLayer(layerKey) {
-    const key = ALL_LAYER_IDS.includes(layerKey) ? layerKey : 'vec-liberty';
-    workspace.ui.layer = key;
-    document.querySelectorAll('.layer-opt').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.layer === key);
+  function applyMapLayerAndProvider(providerKey, layerMode) {
+    const prov = PROVIDER_LABELS[providerKey] ? providerKey : 'google';
+    const lmode = ['street', 'sat', 'dark'].includes(layerMode) ? layerMode : 'street';
+    workspace.ui.provider = prov;
+    workspace.ui.layer = lmode;
+
+    document.querySelectorAll('.layer-opt[data-layer]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.layer === lmode);
     });
-    schedulePersist();
-
-    if (VECTOR_STYLES[key]) {
-      const cached = getCachedVectorStyle(key);
-      if (cached) {
-        if (activeStyleKind !== key) {
-          activeStyleKind = key;
-          mapLoaded = false;
-          map.setStyle(cached);
-        }
-        // Silently refresh cached style in background
-        fetchAndCacheVectorStyle(key).catch(() => {});
-        return;
-      }
-      try {
-        const fresh = await fetchAndCacheVectorStyle(key);
-        if (workspace.ui.layer === key && fresh) {
-          activeStyleKind = key;
-          mapLoaded = false;
-          map.setStyle(fresh);
-        }
-      } catch (e) {
-        showToast('Vektor xəritə yüklənmədi — internet bağlantısını yoxlayın');
-      }
-      return;
+    const provLabel = el('layerProviderLabel');
+    if (provLabel) {
+      provLabel.textContent = 'Provayder: ' + PROVIDER_LABELS[prov];
     }
 
-    // Raster layer requested
-    if (activeStyleKind !== 'raster') {
-      activeStyleKind = 'raster';
-      mapLoaded = false;
-      map.setStyle(buildRasterStyle(key));
-      return;
-    }
-
+    const activeTileId = resolveTileLayerId(prov, lmode);
     if (mapLoaded) {
-      RASTER_LAYER_IDS.forEach((id) => {
+      ALL_TILE_LAYERS.forEach((id) => {
         if (map.getLayer('tile-' + id)) {
-          map.setLayoutProperty('tile-' + id, 'visibility', id === key ? 'visible' : 'none');
+          map.setLayoutProperty('tile-' + id, 'visibility', id === activeTileId ? 'visible' : 'none');
         }
       });
     }
+    schedulePersist();
   }
 
   // --- OSRM Routing ---
@@ -796,6 +737,10 @@
           .setLngLat([wp.longitude, wp.latitude])
           .addTo(map);
 
+        let wasDragged = false;
+        marker.on('dragstart', () => {
+          wasDragged = true;
+        });
         marker.on('dragend', async () => {
           const pos = marker.getLngLat();
           pushUndo();
@@ -804,16 +749,20 @@
           await rerouteFromWaypoints(r, wps, routingProfile);
           schedulePersist();
           renderAll(false);
+          setTimeout(() => { wasDragged = false; }, 120);
         });
 
         pin.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          if (wps.length > 1 && confirm(`${label} nöqtəsini silib yolu yenidən çəkək?`)) {
-            pushUndo();
-            wps.splice(idx, 1);
-            rerouteFromWaypoints(r, wps, routingProfile).then(() => {
-              schedulePersist();
-              renderAll(false);
+          if (wasDragged) return;
+          if (wps.length > 1) {
+            openConfirmModal(`${label} nöqtəsi silinsin?`, 'Bu dayancaq silinəcək və marşrut yenidən hesablanacaq.', () => {
+              pushUndo();
+              wps.splice(idx, 1);
+              rerouteFromWaypoints(r, wps, routingProfile).then(() => {
+                schedulePersist();
+                renderAll(false);
+              });
             });
           }
         });
@@ -887,13 +836,13 @@
       el('btnClearPoints').addEventListener('click', () => {
         const r = getSelectedRoute();
         if (!r || !r.points.length) return;
-        if (confirm('Bu marşrutun bütün nöqtələri silinsin?')) {
+        openConfirmModal('Nöqtələri təmizlə', 'Bu marşrutun bütün nöqtələri silinsin?', () => {
           pushUndo();
           r.points = [];
           r._waypoints = [];
           schedulePersist();
           renderAll(false);
-        }
+        });
       });
     } else if (mode === 'vertex') {
       const r = getSelectedRoute();
@@ -1046,16 +995,17 @@
       renderAll(true);
       showToast('Tərs marşrut kopyası yaradıldı');
     } else if (act === 'del') {
-      if (!confirm(`"${workspace.routes[idx].name}" silinsin?`)) return;
-      workspace.routes.splice(idx, 1);
-      if (workspace.activeRouteId === rid) {
-        workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
-      }
-      if (workspace.selectedRouteId === rid) {
-        workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
-      }
-      schedulePersist();
-      renderAll(true);
+      openConfirmModal('Marşrutu sil', `"${workspace.routes[idx].name}" silinsin?`, () => {
+        workspace.routes.splice(idx, 1);
+        if (workspace.activeRouteId === rid) {
+          workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+        }
+        if (workspace.selectedRouteId === rid) {
+          workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+        }
+        schedulePersist();
+        renderAll(true);
+      });
     }
   }
 
@@ -1116,41 +1066,58 @@
     updateHint();
   }
 
+  // --- In-app Prompt / Confirm Modals ---
+  let pendingPromptCb = null;
+  let pendingConfirmCb = null;
+
+  function openPromptModal(title, label, defaultValue, okText, cb) {
+    el('promptTitle').textContent = title || 'Daxil edin';
+    el('promptLabel').textContent = label || '';
+    el('promptInput').value = defaultValue || '';
+    el('btnPromptOk').textContent = okText || 'Təsdiq';
+    pendingPromptCb = cb;
+    openModal('promptModal');
+    setTimeout(() => {
+      el('promptInput').focus();
+      el('promptInput').select();
+    }, 60);
+  }
+
+  function openConfirmModal(title, message, cb) {
+    el('confirmTitle').textContent = title || 'Təsdiq';
+    el('confirmMessage').textContent = message || '';
+    pendingConfirmCb = cb;
+    openModal('confirmModal');
+  }
+
   function createNewRouteFlow() {
     const num = workspace.routes.length + 1;
-    const name = prompt('Yeni marşrutun adı:', `Marşrut ${num}`);
-    if (name === null) return;
-    const r = C.createEmptyRoute(name.trim() || `Marşrut ${num}`, []);
-    workspace.routes.unshift(r);
-    workspace.selectedRouteId = r.id;
-    if (!workspace.activeRouteId) workspace.activeRouteId = r.id;
-    schedulePersist();
-    setMode('route');
-    renderAll(false);
-    showToast('Xəritəyə toxunaraq nöqtələr əlavə edin');
+    openPromptModal('Yeni marşrut', 'Marşrutun adı', `Marşrut ${num}`, 'Yarat', (val) => {
+      const r = C.createEmptyRoute(val.trim() || `Marşrut ${num}`, []);
+      workspace.routes.unshift(r);
+      workspace.selectedRouteId = r.id;
+      if (!workspace.activeRouteId) workspace.activeRouteId = r.id;
+      schedulePersist();
+      setMode('route');
+      renderAll(false);
+      showToast('Xəritəyə toxunaraq nöqtələr əlavə edin');
+    });
   }
 
   // --- MapLibre Events ---
-  map.on('style.load', () => {
+  let lastTileWarnAt = 0;
+  map.on('load', () => {
     mapLoaded = true;
-    ensureRouteLayers();
-    if (activeStyleKind === 'raster' && RASTER_LAYER_IDS.includes(workspace.ui.layer)) {
-      RASTER_LAYER_IDS.forEach((id) => {
-        if (map.getLayer('tile-' + id)) {
-          map.setLayoutProperty('tile-' + id, 'visibility', id === workspace.ui.layer ? 'visible' : 'none');
-        }
-      });
-    }
+    applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
     renderMapGeometry();
-    if (!didInitialFit) {
-      didInitialFit = true;
-      fitSelectedRoute();
-    }
+    fitSelectedRoute();
   });
 
-  map.on('load', () => {
-    if (VECTOR_STYLES[workspace.ui.layer] && activeStyleKind !== workspace.ui.layer) {
-      applyLayer(workspace.ui.layer);
+  map.on('error', () => {
+    const now = Date.now();
+    if (now - lastTileWarnAt > 8000) {
+      lastTileWarnAt = now;
+      showToast('Xəritə kadrı yüklənmədi — şəbəkəni və ya provayderi yoxlayın');
     }
   });
 
@@ -1688,6 +1655,7 @@
 
   // --- Settings Modal ---
   function openSettingsModal() {
+    el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
     const s = workspace.settings;
     el('setSpeed').value = s.working_speed;
     el('setStride').value = s.mock_stride_frequency;
@@ -1760,12 +1728,43 @@
     el('btnLayerToggle').classList.toggle('active-ring', open);
     el('searchPanel').classList.remove('open');
   });
-  document.querySelectorAll('.layer-opt').forEach((btn) => {
+  document.querySelectorAll('.layer-opt[data-layer]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      applyLayer(btn.dataset.layer);
+      applyMapLayerAndProvider(workspace.ui.provider, btn.dataset.layer);
       el('layerMenu').classList.remove('open');
       el('btnLayerToggle').classList.remove('active-ring');
     });
+  });
+  el('btnLayerOpenSettings').addEventListener('click', () => {
+    el('layerMenu').classList.remove('open');
+    el('btnLayerToggle').classList.remove('active-ring');
+    openSettingsModal();
+  });
+
+  el('btnPromptCancel').addEventListener('click', () => {
+    pendingPromptCb = null;
+    closeModal('promptModal');
+  });
+  el('btnPromptOk').addEventListener('click', () => {
+    const cb = pendingPromptCb;
+    const val = el('promptInput').value;
+    pendingPromptCb = null;
+    closeModal('promptModal');
+    if (cb) cb(val);
+  });
+  el('promptInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') el('btnPromptOk').click();
+  });
+
+  el('btnConfirmCancel').addEventListener('click', () => {
+    pendingConfirmCb = null;
+    closeModal('confirmModal');
+  });
+  el('btnConfirmOk').addEventListener('click', () => {
+    const cb = pendingConfirmCb;
+    pendingConfirmCb = null;
+    closeModal('confirmModal');
+    if (cb) cb();
   });
 
   el('btnDockCollapse').addEventListener('click', () => {
@@ -1936,16 +1935,17 @@
   el('btnDeleteCurrentRoute').addEventListener('click', () => {
     const r = getSelectedRoute();
     if (!r) return;
-    if (!confirm(`"${r.name}" silinsin?`)) return;
-    const idx = workspace.routes.findIndex((x) => x.id === r.id);
-    if (idx !== -1) workspace.routes.splice(idx, 1);
-    if (workspace.activeRouteId === r.id) workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
-    workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
-    selectedVertexIdx = -1;
-    schedulePersist();
-    closeModal('toolsModal');
-    renderAll(true);
-    showToast('Marşrut silindi');
+    openConfirmModal('Marşrutu sil', `"${r.name}" silinsin?`, () => {
+      const idx = workspace.routes.findIndex((x) => x.id === r.id);
+      if (idx !== -1) workspace.routes.splice(idx, 1);
+      if (workspace.activeRouteId === r.id) workspace.activeRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+      workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+      selectedVertexIdx = -1;
+      schedulePersist();
+      closeModal('toolsModal');
+      renderAll(true);
+      showToast('Marşrut silindi');
+    });
   });
 
   // Vertex modal actions
@@ -2017,6 +2017,7 @@
   // Merge & Settings
   el('btnDoMerge').addEventListener('click', executeMerge);
   el('btnSaveSettings').addEventListener('click', () => {
+    const prov = el('setMapProvider').value;
     workspace.settings.working_speed = Math.max(0.5, Number(el('setSpeed').value) || 30.0);
     workspace.settings.mock_stride_frequency = Math.max(0.1, Number(el('setStride').value) || 2.5);
     workspace.settings.mock_repeat_count = Math.trunc(Number(el('setRepeatCount').value));
@@ -2024,6 +2025,7 @@
     workspace.settings.mock_repeat_interval = Math.max(0, Math.trunc(Number(el('setRepeatInterval').value) || 0));
     workspace.settings.mock_floating_speed = el('setFloatingSpeed').checked;
     workspace.settings.is_mock_step = el('setMockStep').checked;
+    applyMapLayerAndProvider(prov, workspace.ui.layer || 'street');
     schedulePersist();
     closeModal('settingsModal');
     renderAll(false);
@@ -2037,9 +2039,7 @@
 
   // --- Init ---
   applyTheme(workspace.ui.theme || 'dark');
+  applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
   applyDockCollapsed(Boolean(workspace.ui.dockCollapsed));
-  document.querySelectorAll('.layer-opt').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.layer === (workspace.ui.layer || 'vec-liberty'));
-  });
   renderAll(false);
 })();
