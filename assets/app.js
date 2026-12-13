@@ -117,29 +117,61 @@
     }));
   }
 
-  // --- App State ---
-  let workspace = {
-    header: C.cloneJson(C.DEFAULT_HEADER),
-    settings: C.cloneJson(C.DEFAULT_ROUTE_SETTINGS),
-    extraData: {},
-    extraRouteKeys: {},
-    routes: [],
-    activeRouteId: null,
-    selectedRouteId: null,
-    lastBakName: '',
-    lastBakUri: '',
-    ui: {
-      theme: 'dark',
-      provider: 'google',
-      layer: 'dark',
-      layerVersion: 5,
-      cardCollapsed: false,
-      geminiKey: '',
-      geminiModel: 'gemini-2.5-flash',
-      routeEngine: 'auto',
-      googleRoutesKey: '',
-    },
+  // --- App State & Multi-Profile Store ---
+  const DEFAULT_UI = {
+    theme: 'dark',
+    provider: 'google',
+    layer: 'dark',
+    layerVersion: 5,
+    cardCollapsed: false,
+    geminiKey: '',
+    geminiModel: 'gemini-2.5-flash',
+    routeEngine: 'auto',
+    googleRoutesKey: '',
   };
+
+  function suggestedBakFilename(profileName) {
+    const mapAz = {
+      'ə': 'e', 'Ə': 'E', 'ö': 'o', 'Ö': 'O', 'ü': 'u', 'Ü': 'U',
+      'ğ': 'g', 'Ğ': 'G', 'ç': 'c', 'Ç': 'C', 'ş': 's', 'Ş': 'S',
+      'ı': 'i', 'İ': 'I',
+    };
+    const clean = String(profileName || '')
+      .trim()
+      .replace(/[əƏöÖüÜğĞçÇşŞıİ]/g, (ch) => mapAz[ch] || ch)
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .replace(/\.bak$/i, '');
+    return (clean || 'data') + '.bak';
+  }
+
+  function createProfileObject(name, seed, idx) {
+    const s = seed || {};
+    const pName = (name || s.name || 'Əsas Profil').trim();
+    const defBak = pName === 'Əsas Profil' ? 'data.bak' : suggestedBakFilename(pName);
+    return {
+      id: s.id || C.generateId((idx || 0) + 1),
+      name: pName,
+      header: C.cloneJson(s.header || C.DEFAULT_HEADER),
+      settings: C.cloneJson(s.settings || C.DEFAULT_ROUTE_SETTINGS),
+      extraData: C.cloneJson(s.extraData || {}),
+      extraRouteKeys: C.cloneJson(s.extraRouteKeys || {}),
+      routes: Array.isArray(s.routes) ? s.routes : [],
+      activeRouteId: s.activeRouteId || null,
+      selectedRouteId: s.selectedRouteId || null,
+      lastBakName: s.lastBakName || defBak,
+      lastBakUri: s.lastBakUri || '',
+    };
+  }
+
+  let appState = {
+    version: 2,
+    activeProfileId: null,
+    profiles: [createProfileObject('Əsas Profil', { lastBakName: 'data.bak' }, 0)],
+    ui: C.cloneJson(DEFAULT_UI),
+  };
+  appState.activeProfileId = appState.profiles[0].id;
+  let workspace = appState.profiles[0];
 
   let activeTab = 'routes'; // 'routes' | 'settings' | 'map'
   let editorActive = false;
@@ -154,6 +186,7 @@
   let isBusyAi = false;
   let batchMode = false;
   let selectedBatchIds = new Set();
+  let transferMode = 'copy';
 
   const optPreview = {
     active: false,
@@ -359,7 +392,7 @@
   let saveTimer = null;
   function persistWorkspaceNow() {
     try {
-      const json = JSON.stringify(workspace);
+      const json = JSON.stringify(appState);
       if (hasBridge && typeof window.AndroidBridge.saveWorkspace === 'function') {
         window.AndroidBridge.saveWorkspace(strToB64(json));
       } else {
@@ -382,34 +415,43 @@
       } else {
         json = localStorage.getItem('marsrut_studio_ws') || '';
       }
-      if (json) {
-        const parsed = JSON.parse(json);
-        if (parsed && Array.isArray(parsed.routes)) {
-          workspace = Object.assign(workspace, parsed);
-          if (!workspace.ui) workspace.ui = {};
-          if (!workspace.header) workspace.header = C.cloneJson(C.DEFAULT_HEADER);
-          if (!workspace.settings) workspace.settings = C.cloneJson(C.DEFAULT_ROUTE_SETTINGS);
-        }
+      if (!json) return;
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object') return;
+
+      if (parsed.version === 2 && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
+        appState.profiles = parsed.profiles.map((p, idx) => createProfileObject(p.name, p, idx));
+        appState.ui = Object.assign(C.cloneJson(DEFAULT_UI), parsed.ui || {});
+        const found = appState.profiles.find((p) => p.id === parsed.activeProfileId) || appState.profiles[0];
+        appState.activeProfileId = found.id;
+        workspace = found;
+      } else if (Array.isArray(parsed.routes)) {
+        const legacyName = (parsed.lastBakName || '').replace(/\.bak$/i, '').trim() || 'Əsas Profil';
+        const migrated = createProfileObject(legacyName, parsed, 0);
+        appState.profiles = [migrated];
+        appState.activeProfileId = migrated.id;
+        appState.ui = Object.assign(C.cloneJson(DEFAULT_UI), parsed.ui || {});
+        workspace = migrated;
       }
     } catch (e) {}
   }
 
   loadStoredWorkspace();
-  if (workspace.ui.layerVersion !== 5) {
-    if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
-    if (workspace.ui.layer !== 'sat') {
-      workspace.ui.layer = (workspace.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
+  if (appState.ui.layerVersion !== 5) {
+    if (!PROVIDER_LABELS[appState.ui.provider]) appState.ui.provider = 'google';
+    if (appState.ui.layer !== 'sat') {
+      appState.ui.layer = (appState.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
     }
-    workspace.ui.layerVersion = 5;
+    appState.ui.layerVersion = 5;
   }
-  if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
-  if (!['street', 'sat', 'dark'].includes(workspace.ui.layer)) {
-    workspace.ui.layer = (workspace.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
+  if (!PROVIDER_LABELS[appState.ui.provider]) appState.ui.provider = 'google';
+  if (!['street', 'sat', 'dark'].includes(appState.ui.layer)) {
+    appState.ui.layer = (appState.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
   }
-  if (typeof workspace.ui.geminiKey !== 'string') workspace.ui.geminiKey = '';
-  if (!workspace.ui.geminiModel) workspace.ui.geminiModel = 'gemini-2.5-flash';
-  if (!['auto', 'valhalla', 'google'].includes(workspace.ui.routeEngine)) workspace.ui.routeEngine = 'auto';
-  if (typeof workspace.ui.googleRoutesKey !== 'string') workspace.ui.googleRoutesKey = '';
+  if (typeof appState.ui.geminiKey !== 'string') appState.ui.geminiKey = '';
+  if (!appState.ui.geminiModel) appState.ui.geminiModel = 'gemini-2.5-flash';
+  if (!['auto', 'valhalla', 'google'].includes(appState.ui.routeEngine)) appState.ui.routeEngine = 'auto';
+  if (typeof appState.ui.googleRoutesKey !== 'string') appState.ui.googleRoutesKey = '';
 
   let map = null;
   let mapLoaded = false;
@@ -445,7 +487,7 @@
 
     map = new maplibregl.Map({
       container: 'map',
-      style: buildStaticMapStyle(resolveTileLayerId(workspace.ui.provider, workspace.ui.layer)),
+      style: buildStaticMapStyle(resolveTileLayerId(appState.ui.provider, appState.ui.layer)),
       center: getInitialMapCenter(),
       zoom: 12,
       dragRotate: false,
@@ -459,7 +501,7 @@
 
     map.on('load', () => {
       mapLoaded = true;
-      applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
+      applyMapLayerAndProvider(appState.ui.provider || 'google', appState.ui.layer || 'street');
       renderMapGeometry();
       if (pendingFitAfterLoad) {
         pendingFitAfterLoad = false;
@@ -614,15 +656,15 @@
   // --- Theme & Map Provider/Layer ---
   function applyTheme(theme, syncMapLayer) {
     const t = theme === 'light' ? 'light' : 'dark';
-    workspace.ui.theme = t;
+    appState.ui.theme = t;
     document.documentElement.setAttribute('data-theme', t);
     el('btnThemeDark').classList.toggle('active', t === 'dark');
     el('btnThemeLight').classList.toggle('active', t === 'light');
     if (hasBridge && typeof window.AndroidBridge.setThemeMode === 'function') {
       window.AndroidBridge.setThemeMode(t === 'dark');
     }
-    if (syncMapLayer && workspace.ui.layer !== 'sat') {
-      applyMapLayerAndProvider(workspace.ui.provider || 'google', t === 'dark' ? 'dark' : 'street');
+    if (syncMapLayer && appState.ui.layer !== 'sat') {
+      applyMapLayerAndProvider(appState.ui.provider || 'google', t === 'dark' ? 'dark' : 'street');
     } else {
       schedulePersist();
     }
@@ -631,8 +673,8 @@
   function applyMapLayerAndProvider(providerKey, layerMode) {
     const prov = PROVIDER_LABELS[providerKey] ? providerKey : 'google';
     const lmode = ['street', 'sat', 'dark'].includes(layerMode) ? layerMode : 'street';
-    workspace.ui.provider = prov;
-    workspace.ui.layer = lmode;
+    appState.ui.provider = prov;
+    appState.ui.layer = lmode;
 
     document.querySelectorAll('.layer-opt[data-layer]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === lmode);
@@ -972,8 +1014,8 @@
     }
 
     const strat = strategy || 'fastest';
-    const engine = workspace.ui.routeEngine || 'auto';
-    const googleKey = (workspace.ui.googleRoutesKey || '').trim();
+    const engine = appState.ui.routeEngine || 'auto';
+    const googleKey = (appState.ui.googleRoutesKey || '').trim();
 
     if (engine === 'google' && googleKey) {
       try {
@@ -1434,8 +1476,8 @@
       showToast('Marşrut məsafəsi 0 m-dir');
       return;
     }
-    if (workspace.ui.cardCollapsed) {
-      workspace.ui.cardCollapsed = false;
+    if (appState.ui.cardCollapsed) {
+      appState.ui.cardCollapsed = false;
       el('mapRouteCard').classList.remove('collapsed');
       schedulePersist();
     }
@@ -1647,7 +1689,7 @@
     }
 
     el('mapRouteCard').style.display = 'block';
-    el('mapRouteCard').classList.toggle('collapsed', Boolean(workspace.ui.cardCollapsed));
+    el('mapRouteCard').classList.toggle('collapsed', Boolean(appState.ui.cardCollapsed));
 
     el('cardRouteName').textContent = r.name;
 
@@ -1758,9 +1800,9 @@
   }
 
   function renderRoutesPage() {
-    el('routesPageSub').textContent = workspace.lastBakName
-      ? `${workspace.routes.length} marşrut · ${workspace.lastBakName}`
-      : `${workspace.routes.length} marşrut`;
+    el('activeProfileName').textContent = workspace.name || 'Əsas Profil';
+    el('activeProfileFile').textContent = workspace.lastBakName || suggestedBakFilename(workspace.name);
+    el('routesPageSub').textContent = `${workspace.routes.length} marşrut`;
 
     const validIds = new Set(workspace.routes.map((r) => r.id));
     Array.from(selectedBatchIds).forEach((id) => {
@@ -1908,9 +1950,7 @@
   }
 
   function refreshSettingsPage() {
-    el('settingsFileMeta').textContent = workspace.lastBakName
-      ? `Son fayl: ${workspace.lastBakName} · ${workspace.routes.length} marşrut`
-      : `İş sahəsi: ${workspace.routes.length} marşrut`;
+    el('settingsFileMeta').textContent = `${workspace.name} · ${workspace.lastBakName || 'data.bak'} · ${workspace.routes.length} marşrut`;
 
     const owBtn = el('btnPageOverwriteBak');
     if (workspace.lastBakUri && hasBridge && workspace.routes.length > 0) {
@@ -1920,11 +1960,11 @@
       owBtn.style.display = 'none';
     }
 
-    el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
-    el('setGeminiKey').value = workspace.ui.geminiKey || '';
-    el('setGeminiModel').value = workspace.ui.geminiModel || 'gemini-2.5-flash';
-    el('setRouteEngine').value = workspace.ui.routeEngine || 'auto';
-    el('setGoogleRoutesKey').value = workspace.ui.googleRoutesKey || '';
+    el('setMapProvider').value = PROVIDER_LABELS[appState.ui.provider] ? appState.ui.provider : 'google';
+    el('setGeminiKey').value = appState.ui.geminiKey || '';
+    el('setGeminiModel').value = appState.ui.geminiModel || 'gemini-2.5-flash';
+    el('setRouteEngine').value = appState.ui.routeEngine || 'auto';
+    el('setGoogleRoutesKey').value = appState.ui.googleRoutesKey || '';
     const s = workspace.settings;
     el('setSpeed').value = s.working_speed;
     el('setStride').value = s.mock_stride_frequency;
@@ -2109,8 +2149,232 @@
     openModal('importModal');
   }
 
+  // --- Multi-Profile Switcher & Transfer ---
+  function switchProfile(profileId) {
+    const next = appState.profiles.find((p) => p.id === profileId);
+    if (!next) return;
+    stopPlayback();
+    closeOptPreview(false);
+    editorActive = false;
+    batchMode = false;
+    selectedBatchIds.clear();
+    selectedVertexIdx = -1;
+    undoStack = [];
+    appState.activeProfileId = next.id;
+    workspace = next;
+    el('routesSearchInput').value = '';
+    schedulePersist();
+    renderAll(false);
+  }
+
+  function createNewProfileFlow() {
+    const num = appState.profiles.length + 1;
+    openPromptModal('Yeni profil yarat', 'Profilin adı (öz .bak faylı olacaq)', `Profil ${num}`, 'Yarat', (val) => {
+      const name = val.trim() || `Profil ${num}`;
+      const p = createProfileObject(name, { lastBakName: suggestedBakFilename(name) }, appState.profiles.length);
+      appState.profiles.push(p);
+      closeModal('profilesModal');
+      switchProfile(p.id);
+      showToast(`Profil yaradıldı: ${p.name} (${p.lastBakName})`);
+    });
+  }
+
+  function renderProfilesModal() {
+    const list = el('profilesList');
+    const canDel = appState.profiles.length > 1;
+    list.innerHTML = appState.profiles.map((p) => {
+      const isAct = p.id === appState.activeProfileId;
+      const fname = p.lastBakName || suggestedBakFilename(p.name);
+      return `
+        <div class="profile-card ${isAct ? 'active' : ''}" data-pid="${p.id}">
+          <div class="route-card-top">
+            <div class="route-card-name">${escapeHtml(p.name)}</div>
+            ${isAct ? '<span class="badge">Aktiv</span>' : ''}
+          </div>
+          <div class="route-card-meta">
+            <span>${escapeHtml(fname)}</span>
+            <span>${p.routes.length} marşrut</span>
+          </div>
+          <div class="route-card-btns">
+            <button class="mini-btn" data-pact="rename" data-pid="${p.id}">Adını dəyiş</button>
+            <button class="mini-btn" data-pact="dup" data-pid="${p.id}">Kopyala</button>
+            ${canDel ? `<button class="mini-btn danger" data-pact="del" data-pid="${p.id}">Sil</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    list.querySelectorAll('.profile-card').forEach((card) => {
+      card.addEventListener('click', (ev) => {
+        const pid = card.dataset.pid;
+        const btn = ev.target.closest('button[data-pact]');
+        if (btn) {
+          ev.stopPropagation();
+          handleProfileAction(btn.dataset.pact, pid);
+          return;
+        }
+        if (pid !== appState.activeProfileId) {
+          switchProfile(pid);
+          showToast(`Profil: ${workspace.name}`);
+        }
+        closeModal('profilesModal');
+      });
+    });
+  }
+
+  function handleProfileAction(act, pid) {
+    const idx = appState.profiles.findIndex((p) => p.id === pid);
+    if (idx === -1) return;
+    const p = appState.profiles[idx];
+    if (act === 'rename') {
+      openPromptModal('Profilin adını dəyiş', 'Yeni profil adı', p.name, 'Saxla', (val) => {
+        const nv = val.trim();
+        if (!nv) return;
+        p.name = nv;
+        if (!p.lastBakUri) p.lastBakName = suggestedBakFilename(nv);
+        schedulePersist();
+        renderProfilesModal();
+        if (p.id === appState.activeProfileId) renderAll(false);
+        showToast('Profil adı yeniləndi');
+      });
+    } else if (act === 'dup') {
+      const copyName = `${p.name} (Kopya)`;
+      const clonedRoutes = C.cloneJson(p.routes).map((r, i) => {
+        r.id = C.generateId(i + 20);
+        return r;
+      });
+      const firstId = clonedRoutes[0] ? clonedRoutes[0].id : null;
+      const copyProf = createProfileObject(copyName, {
+        header: p.header,
+        settings: p.settings,
+        extraData: p.extraData,
+        extraRouteKeys: p.extraRouteKeys,
+        routes: clonedRoutes,
+        activeRouteId: firstId,
+        selectedRouteId: firstId,
+        lastBakName: suggestedBakFilename(copyName),
+        lastBakUri: '',
+      }, appState.profiles.length);
+      appState.profiles.push(copyProf);
+      schedulePersist();
+      renderProfilesModal();
+      showToast(`Profil kopyalandı: ${copyProf.name}`);
+    } else if (act === 'del') {
+      if (appState.profiles.length <= 1) {
+        showToast('Ən azı 1 profil qalmalıdır');
+        return;
+      }
+      openConfirmModal('Profili sil', `"${p.name}" profili və içindəki ${p.routes.length} marşrut silinsin?`, () => {
+        appState.profiles.splice(idx, 1);
+        if (appState.activeProfileId === pid) {
+          switchProfile(appState.profiles[0].id);
+        } else {
+          schedulePersist();
+        }
+        if (el('profilesModal').classList.contains('open')) renderProfilesModal();
+        showToast('Profil silindi');
+      });
+    }
+  }
+
+  function openProfilesModal() {
+    renderProfilesModal();
+    openModal('profilesModal');
+  }
+
+  function syncTransferModeUi() {
+    el('btnTransferModeCopy').classList.toggle('active', transferMode === 'copy');
+    el('btnTransferModeMove').classList.toggle('active', transferMode === 'move');
+  }
+
+  function executeTransferToProfile(targetProf) {
+    const chosen = workspace.routes.filter((r) => selectedBatchIds.has(r.id));
+    if (!chosen.length) return;
+    const existingIds = new Set(targetProf.routes.map((r) => r.id));
+    chosen.forEach((r, idx) => {
+      const copy = C.cloneJson(r);
+      if (existingIds.has(copy.id)) {
+        copy.id = C.generateId(idx + 80);
+      }
+      existingIds.add(copy.id);
+      targetProf.routes.unshift(copy);
+    });
+    if (!targetProf.selectedRouteId && targetProf.routes[0]) {
+      targetProf.selectedRouteId = targetProf.routes[0].id;
+    }
+    if (!targetProf.activeRouteId && targetProf.routes[0]) {
+      targetProf.activeRouteId = targetProf.routes[0].id;
+    }
+    if (transferMode === 'move') {
+      workspace.routes = workspace.routes.filter((r) => !selectedBatchIds.has(r.id));
+      if (!workspace.routes.some((r) => r.id === workspace.selectedRouteId)) {
+        workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
+      }
+      workspace.activeRouteId = workspace.selectedRouteId;
+    }
+    batchMode = false;
+    selectedBatchIds.clear();
+    closeModal('transferModal');
+    schedulePersist();
+    renderAll(false);
+    const verb = transferMode === 'move' ? 'köçürüldü' : 'kopyalandı';
+    showToast(`${chosen.length} marşrut "${targetProf.name}" profilinə ${verb}`);
+  }
+
+  function openTransferModal() {
+    const count = selectedBatchIds.size;
+    if (!count) {
+      showToast('Göndərmək üçün ən azı 1 marşrut seçin');
+      return;
+    }
+    transferMode = 'copy';
+    syncTransferModeUi();
+    el('transferModalTitle').textContent = `${count} marşrut başqa profilə`;
+    const others = appState.profiles.filter((p) => p.id !== workspace.id);
+    const list = el('transferTargetsList');
+    if (!others.length) {
+      list.innerHTML = '<div class="muted-note">Başqa profil hələ yoxdur — aşağıdan yeni profil yaradın.</div>';
+    } else {
+      list.innerHTML = others.map((p) => `
+        <div class="merge-item" data-tpid="${p.id}">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(p.name)}</div>
+            <div class="muted-note">${escapeHtml(p.lastBakName || suggestedBakFilename(p.name))} · ${p.routes.length} marşrut</div>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-tpid]').forEach((item) => {
+        item.addEventListener('click', () => {
+          const target = appState.profiles.find((p) => p.id === item.dataset.tpid);
+          if (target) executeTransferToProfile(target);
+        });
+      });
+    }
+    openModal('transferModal');
+  }
+
   function applyImport(bundle, action) {
     stopPlayback();
+    if (action === 'profile') {
+      const baseName = (bundle.fileName || '').replace(/\.[^.]+$/, '').trim() || `Profil ${appState.profiles.length + 1}`;
+      const firstId = bundle.activeRouteId || (bundle.routes[0] ? bundle.routes[0].id : null);
+      const newProf = createProfileObject(baseName, {
+        header: bundle.kind === 'bak' ? bundle.header : C.cloneJson(C.DEFAULT_HEADER),
+        settings: bundle.kind === 'bak' ? bundle.settings : C.cloneJson(C.DEFAULT_ROUTE_SETTINGS),
+        extraData: bundle.extraData || {},
+        extraRouteKeys: bundle.extraRouteKeys || {},
+        routes: bundle.routes,
+        activeRouteId: firstId,
+        selectedRouteId: firstId,
+        lastBakName: (bundle.kind === 'bak' && bundle.fileName) ? bundle.fileName : suggestedBakFilename(baseName),
+        lastBakUri: (bundle.kind === 'bak' && bundle.uriStr) ? bundle.uriStr : '',
+      }, appState.profiles.length);
+      appState.profiles.push(newProf);
+      switchProfile(newProf.id);
+      switchTab('routes');
+      showToast(`Yeni profil "${newProf.name}" (${newProf.routes.length} marşrut)`);
+      return;
+    }
     if (action === 'replace') {
       batchMode = false;
       selectedBatchIds.clear();
@@ -2119,7 +2383,7 @@
         workspace.settings = bundle.settings;
         workspace.extraData = bundle.extraData || {};
         workspace.extraRouteKeys = bundle.extraRouteKeys || {};
-        workspace.lastBakName = bundle.fileName || 'data.bak';
+        workspace.lastBakName = bundle.fileName || suggestedBakFilename(workspace.name);
         workspace.lastBakUri = bundle.uriStr || '';
       }
       workspace.routes = bundle.routes;
@@ -2148,6 +2412,7 @@
       }
       if (bundle.routes[0]) {
         workspace.selectedRouteId = workspace.routes[workspace.routes.length - added].id;
+        workspace.activeRouteId = workspace.selectedRouteId;
       }
       if (bundle.kind === 'bak' && !workspace.lastBakUri && bundle.uriStr) {
         workspace.lastBakName = bundle.fileName;
@@ -2468,7 +2733,7 @@
     workspace.routes = [];
     workspace.activeRouteId = null;
     workspace.selectedRouteId = null;
-    workspace.lastBakName = 'yeni_marsrut.bak';
+    workspace.lastBakName = suggestedBakFilename(workspace.name);
     workspace.lastBakUri = '';
     selectedVertexIdx = -1;
     undoStack = [];
@@ -2476,7 +2741,7 @@
     selectedBatchIds.clear();
     schedulePersist();
     renderAll(false);
-    showToast('Yeni boş .bak iş sahəsi yaradıldı');
+    showToast(`"${workspace.name}" profili üçün yeni boş .bak yaradıldı`);
   }
 
   // --- Gemini AI Route Assistant ---
@@ -2498,7 +2763,7 @@
   }
 
   function openAiModal() {
-    const hasKey = Boolean((workspace.ui.geminiKey || '').trim());
+    const hasKey = Boolean((appState.ui.geminiKey || '').trim());
     el('aiMissingKeyBox').style.display = hasKey ? 'none' : 'block';
     setAiStatus('', false);
     openModal('aiModal');
@@ -2576,7 +2841,7 @@
 
   async function runGeminiRouteGenerator() {
     if (isBusyAi) return;
-    const apiKey = (workspace.ui.geminiKey || el('setGeminiKey').value || '').trim();
+    const apiKey = (appState.ui.geminiKey || el('setGeminiKey').value || '').trim();
     if (!apiKey) {
       el('aiMissingKeyBox').style.display = 'block';
       setAiStatus('Əvvəlcə Fayl & Ayarlar bölməsindən Gemini API açarını daxil edin.', true);
@@ -2588,7 +2853,7 @@
       return;
     }
 
-    const model = workspace.ui.geminiModel || el('setGeminiModel').value || 'gemini-2.5-flash';
+    const model = appState.ui.geminiModel || el('setGeminiModel').value || 'gemini-2.5-flash';
     const includeCtx = el('aiIncludeCtx').checked;
     const initCenter = getInitialMapCenter();
     const center = map ? map.getCenter() : { lat: initCenter[1], lng: initCenter[0] };
@@ -2860,7 +3125,7 @@
   });
   document.querySelectorAll('.layer-opt[data-layer]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      applyMapLayerAndProvider(workspace.ui.provider, btn.dataset.layer);
+      applyMapLayerAndProvider(appState.ui.provider, btn.dataset.layer);
       el('layerMenu').classList.remove('open');
       el('btnLayerToggle').classList.remove('active-ring');
     });
@@ -2889,13 +3154,13 @@
   el('btnMapBack').addEventListener('click', exitMapToRoutes);
 
   el('btnCardCollapse').addEventListener('click', () => {
-    workspace.ui.cardCollapsed = !workspace.ui.cardCollapsed;
-    el('mapRouteCard').classList.toggle('collapsed', workspace.ui.cardCollapsed);
+    appState.ui.cardCollapsed = !appState.ui.cardCollapsed;
+    el('mapRouteCard').classList.toggle('collapsed', appState.ui.cardCollapsed);
     schedulePersist();
   });
   el('btnCollapseIcon').addEventListener('click', () => {
-    workspace.ui.cardCollapsed = !workspace.ui.cardCollapsed;
-    el('mapRouteCard').classList.toggle('collapsed', workspace.ui.cardCollapsed);
+    appState.ui.cardCollapsed = !appState.ui.cardCollapsed;
+    el('mapRouteCard').classList.toggle('collapsed', appState.ui.cardCollapsed);
     schedulePersist();
   });
   el('btnCardPlay').addEventListener('click', startOrTogglePlayback);
@@ -2986,6 +3251,30 @@
     }
     openMergeModal(chosenIds);
   });
+  // Profiles Switcher & Transfer Modal Controls
+  el('btnProfileSwitcher').addEventListener('click', openProfilesModal);
+  el('btnQuickNewProfile').addEventListener('click', createNewProfileFlow);
+  el('btnModalNewProfile').addEventListener('click', createNewProfileFlow);
+
+  el('btnBatchTransfer').addEventListener('click', openTransferModal);
+  el('btnTransferModeCopy').addEventListener('click', () => {
+    transferMode = 'copy';
+    syncTransferModeUi();
+  });
+  el('btnTransferModeMove').addEventListener('click', () => {
+    transferMode = 'move';
+    syncTransferModeUi();
+  });
+  el('btnTransferNewProfile').addEventListener('click', () => {
+    const num = appState.profiles.length + 1;
+    openPromptModal('Yeni profil yarat', 'Marşrutların göndəriləcəyi profil adı', `Profil ${num}`, 'Yarat və Göndər', (val) => {
+      const name = val.trim() || `Profil ${num}`;
+      const newProf = createProfileObject(name, { lastBakName: suggestedBakFilename(name) }, appState.profiles.length);
+      appState.profiles.push(newProf);
+      executeTransferToProfile(newProf);
+    });
+  });
+
   el('btnBatchExportBak').addEventListener('click', () => {
     const chosen = workspace.routes.filter((r) => selectedBatchIds.has(r.id));
     if (!chosen.length) {
@@ -3000,7 +3289,7 @@
       routes: chosen,
       activeRouteId: chosen[0].id,
     };
-    exportBytes('secilmis_marsrutlar.bak', C.buildBakText(subWs, false), null);
+    exportBytes(suggestedBakFilename(workspace.name + '_secilmis'), C.buildBakText(subWs, false), null);
   });
   el('btnBatchDelete').addEventListener('click', () => {
     const count = selectedBatchIds.size;
@@ -3037,7 +3326,7 @@
     }
     openConfirmModal(
       'Yeni boş .bak yarat',
-      'Mövcud marşrutlar təmizlənəcək və sıfırdan boş .bak iş sahəsi açılacaq. Davam edilsin?',
+      `"${workspace.name}" profilindəki marşrutlar təmizlənəcək və sıfırdan boş .bak iş sahəsi açılacaq. Davam edilsin?`,
       resetToNewBakWorkspace
     );
   });
@@ -3048,7 +3337,7 @@
     }
     openConfirmModal(
       'Bütün marşrutları sil',
-      `Proqramdakı bütün (${workspace.routes.length}) marşrut silinsin?`,
+      `"${workspace.name}" profilindəki bütün (${workspace.routes.length}) marşrut silinsin?`,
       () => {
         stopPlayback();
         workspace.routes = [];
@@ -3094,7 +3383,7 @@
   });
 
   el('setMapProvider').addEventListener('change', () => {
-    applyMapLayerAndProvider(el('setMapProvider').value, workspace.ui.layer || 'street');
+    applyMapLayerAndProvider(el('setMapProvider').value, appState.ui.layer || 'street');
     showToast('Xəritə provayderi dəyişdirildi');
   });
   el('btnThemeDark').addEventListener('click', () => applyTheme('dark', true));
@@ -3114,24 +3403,24 @@
   bindSecretToggle('setGoogleRoutesKey', 'btnToggleGoogleKey');
 
   el('setRouteEngine').addEventListener('change', () => {
-    workspace.ui.routeEngine = el('setRouteEngine').value || 'auto';
+    appState.ui.routeEngine = el('setRouteEngine').value || 'auto';
     schedulePersist();
     showToast('Marşrut mühərriki yeniləndi');
   });
   el('btnSaveRouteEngine').addEventListener('click', () => {
-    workspace.ui.routeEngine = el('setRouteEngine').value || 'auto';
-    workspace.ui.googleRoutesKey = el('setGoogleRoutesKey').value.trim();
+    appState.ui.routeEngine = el('setRouteEngine').value || 'auto';
+    appState.ui.googleRoutesKey = el('setGoogleRoutesKey').value.trim();
     schedulePersist();
     showToast('Mühərrik və Google Routes açarı saxlanıldı');
   });
   el('setGeminiModel').addEventListener('change', () => {
-    workspace.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
+    appState.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
     schedulePersist();
     showToast('Gemini modeli seçildi');
   });
   el('btnSaveGeminiSettings').addEventListener('click', () => {
-    workspace.ui.geminiKey = el('setGeminiKey').value.trim();
-    workspace.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
+    appState.ui.geminiKey = el('setGeminiKey').value.trim();
+    appState.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
     schedulePersist();
     showToast('Gemini API açarı yadda saxlanıldı');
   });
@@ -3175,6 +3464,11 @@
   });
 
   // Import Mode Choice
+  el('btnImportAsProfile').addEventListener('click', () => {
+    if (pendingImportData) applyImport(pendingImportData, 'profile');
+    pendingImportData = null;
+    closeModal('importModal');
+  });
   el('btnImportMerge').addEventListener('click', () => {
     if (pendingImportData) applyImport(pendingImportData, 'merge');
     pendingImportData = null;
@@ -3421,8 +3715,8 @@
   window.addEventListener('pagehide', persistWorkspaceNow);
 
   // --- Init ---
-  applyTheme(workspace.ui.theme || 'dark', false);
-  applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'dark');
+  applyTheme(appState.ui.theme || 'dark', false);
+  applyMapLayerAndProvider(appState.ui.provider || 'google', appState.ui.layer || 'dark');
   renderRoutesPage();
   renderMapViewCard();
   updateChromeVisibility();

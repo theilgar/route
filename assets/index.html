@@ -189,6 +189,19 @@
       </div>
     </div>
 
+    <div class="profile-strip">
+      <button id="btnProfileSwitcher" class="profile-pill">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span id="activeProfileName" class="profile-pill-name">Əsas Profil</span>
+        <span id="activeProfileFile" class="profile-pill-file">data.bak</span>
+        <svg class="ico ico-sm profile-pill-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <button id="btnQuickNewProfile" class="btn btn-secondary btn-sm" title="Yeni profil yarat">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Profil
+      </button>
+    </div>
+
     <div class="page-search-box">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input id="routesSearchInput" type="text" placeholder="Marşrut adı ilə axtar..." />
@@ -205,8 +218,9 @@
           <button id="btnBatchClearAll" class="mini-btn">Seçimi sıfırla</button>
         </div>
       </div>
-      <div class="grid-3">
+      <div class="grid-2">
         <button id="btnBatchMerge" class="btn btn-secondary btn-sm">Birləşdir</button>
+        <button id="btnBatchTransfer" class="btn btn-secondary btn-sm">Profilə köçür</button>
         <button id="btnBatchExportBak" class="btn btn-primary btn-sm">.bak İxrac</button>
         <button id="btnBatchDelete" class="btn btn-danger btn-sm">Sil</button>
       </div>
@@ -456,8 +470,9 @@
         </button>
       </div>
       <div id="importSummary" class="muted-note"></div>
-      <button id="btnImportMerge" class="btn btn-primary btn-lg">Mövcud marşrutların üzərinə əlavə et</button>
-      <button id="btnImportReplace" class="btn btn-secondary btn-lg">Mövcud siyahını bu faylla əvəz et</button>
+      <button id="btnImportAsProfile" class="btn btn-primary btn-lg">Yeni profil kimi yarat</button>
+      <button id="btnImportMerge" class="btn btn-secondary btn-lg">Aktiv profilə əlavə et</button>
+      <button id="btnImportReplace" class="btn btn-secondary btn-lg">Aktiv profili bu faylla əvəz et</button>
     </div>
   </div>
 
@@ -622,6 +637,43 @@
         <button id="btnPromptCancel" class="btn btn-secondary btn-lg">Ləğv et</button>
         <button id="btnPromptOk" class="btn btn-primary btn-lg">Yarat</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Profiles Manager Modal -->
+  <div id="profilesModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h3>Profillər (.bak iş sahələri)</h3>
+        <button class="icon-close" data-close="profilesModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="muted-note">Hər profilin öz <code>.bak</code> faylı, sürət ayarları və marşrut siyahısı var.</div>
+      <div id="profilesList" class="merge-list"></div>
+      <button id="btnModalNewProfile" class="btn btn-primary btn-lg">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Yeni Boş Profil Yarat
+      </button>
+    </div>
+  </div>
+
+  <!-- Cross-Profile Route Transfer Modal -->
+  <div id="transferModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h3 id="transferModalTitle">Başqa profilə göndər</h3>
+        <button class="icon-close" data-close="transferModal">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="seg-tabs">
+        <button id="btnTransferModeCopy" class="seg-tab active" data-tmode="copy">Kopyala</button>
+        <button id="btnTransferModeMove" class="seg-tab" data-tmode="move">Köçür (buradan sil)</button>
+      </div>
+      <div class="muted-note">Hədəf profili seçin:</div>
+      <div id="transferTargetsList" class="merge-list"></div>
+      <button id="btnTransferNewProfile" class="btn btn-secondary btn-lg">Yeni profil yaradıb ora göndər</button>
     </div>
   </div>
 

@@ -7,6 +7,7 @@ Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbi
 
 ## Xüsusiyyətlər
 
+- **Çoxlu Profillər (Ayrı `.bak` iş sahələri):** Hər profilin öz `.bak` faylı (`data.bak`, `Kuryer.bak` və s.), sürət parametrləri və marşrut siyahısı var; yeni profil yaratmaq, mövcud `.bak` faylını birbaşa **yeni profil kimi açmaq**, profil adını dəyişmək, dublikat etmək və **`Seç -> Profilə köçür`** ilə marşrutları profillər arasında kopyalamaq və ya köçürmək.
 - **Sürətli Marşrut Mərkəzi (2 Tab + Tam Ekran Xəritə):** Tətbiq birbaşa `Marşrutlar` ekranında açılır; xəritə yalnız yeni (AI / əl ilə) marşrut yaradıldıqda və ya siyahıdan marşrut seçildikdə tam ekran (yuxarı solda `Geri` düyməsi ilə) açılır.
 - **`.bak` Fayl İdarəetməsi:** `Fayl və Ayarlar` bölməsində ayrılmış `Fayl` | `Ayarlar` keçidi; Fake Location `.bak` faylını açmaq, birləşdirmək/əvəz etmək, açılmış faylın üzərinə yazmaq, **yeni boş `.bak` yaratmaq**, **bütün marşrutları silmək** və ya GPX/GeoJSON ixrac etmək (`header`, `current_route`, `history_route`, `working_speed` və s. qorunur).
 - **Gemini AI Marşrut Köməkçisi:** Şəxsi Google Gemini API açarı (`gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash`) ilə sərbəst mətndən bir və ya bir neçə fərqli B nöqtəsinə gediş/dönüş marşrutlarını avtomatik planlaşdırmaq, Nominatim və OSRM küçə yolları ilə xəritədə yaratmaq.
