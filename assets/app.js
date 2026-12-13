@@ -1649,17 +1649,12 @@
     el('mapRouteCard').style.display = 'block';
     el('mapRouteCard').classList.toggle('collapsed', Boolean(workspace.ui.cardCollapsed));
 
-    const isActive = r.id === workspace.activeRouteId;
     el('cardRouteName').textContent = r.name;
 
     const dist = C.routeDistanceMeters(r.points);
     const speed = Number(workspace.settings.working_speed) || 30;
     const secs = dist > 0 ? (dist / (speed * 1000 / 3600)) : 0;
     el('cardRouteMeta').textContent = `${C.formatDistance(dist)} · ${r.points.length} nöqtə · ~${C.formatDuration(secs)}`;
-
-    const actBtn = el('btnCardActivate');
-    actBtn.classList.toggle('is-active', isActive);
-    el('cardActivateLabel').textContent = isActive ? 'Aktiv' : 'Aktiv et';
 
     el('btnCardPlay').style.display = r.points.length >= 2 ? 'inline-flex' : 'none';
     if (playback.active && (playback.routeId !== r.id || r.points.length < 2)) {
@@ -1819,7 +1814,6 @@
 
     container.innerHTML = filtered.map((r) => {
       const isSelected = r.id === workspace.selectedRouteId;
-      const isActive = r.id === workspace.activeRouteId;
       const isChecked = selectedBatchIds.has(r.id);
       const rawDist = C.routeDistanceMeters(r.points);
       const dist = C.formatDistance(rawDist);
@@ -1832,7 +1826,6 @@
               ${batchMode ? `<input type="checkbox" class="route-check" ${isChecked ? 'checked' : ''} />` : ''}
               <div class="route-card-name">${escapeHtml(r.name)}</div>
             </div>
-            ${isActive ? `<span class="badge">${SVG.star}Aktiv</span>` : ''}
           </div>
           <div class="route-card-meta">
             <span class="meta-item">${SVG.ruler}${dist}</span>
@@ -1953,6 +1946,7 @@
 
   function selectRoute(rid, fit) {
     workspace.selectedRouteId = rid;
+    workspace.activeRouteId = rid;
     selectedVertexIdx = -1;
     schedulePersist();
     renderAll(fit);
@@ -2017,7 +2011,7 @@
       const r = C.createEmptyRoute(val.trim() || `Marşrut ${num}`, []);
       workspace.routes.unshift(r);
       workspace.selectedRouteId = r.id;
-      if (!workspace.activeRouteId) workspace.activeRouteId = r.id;
+      workspace.activeRouteId = r.id;
       schedulePersist();
       enterEditor('route');
       renderAll(false);
@@ -2455,6 +2449,7 @@
     const newRoute = C.createEmptyRoute(name, mergedPoints);
     workspace.routes.unshift(newRoute);
     workspace.selectedRouteId = newRoute.id;
+    workspace.activeRouteId = newRoute.id;
     batchMode = false;
     selectedBatchIds.clear();
     schedulePersist();
@@ -2773,7 +2768,7 @@
         workspace.routes.unshift(created[k]);
       }
       workspace.selectedRouteId = created[0].id;
-      if (!workspace.activeRouteId) workspace.activeRouteId = created[0].id;
+      workspace.activeRouteId = created[0].id;
       schedulePersist();
       closeModal('aiModal');
       openMapView(true);
@@ -2939,18 +2934,6 @@
     placePlaybackMarkerAtDist(r, playback.dist);
   });
   el('btnCardEdit').addEventListener('click', () => enterEditor('route'));
-  el('btnCardActivate').addEventListener('click', () => {
-    const r = getSelectedRoute();
-    if (!r) return;
-    if (workspace.activeRouteId === r.id) {
-      showToast('Bu marşrut artıq aktivdir');
-      return;
-    }
-    workspace.activeRouteId = r.id;
-    schedulePersist();
-    renderAll(false);
-    showToast('Aktiv marşrut (current_route) təyin edildi');
-  });
   el('btnCardTools').addEventListener('click', openToolsSheet);
 
   // Focused Editor Controls
@@ -3283,6 +3266,7 @@
     copy.name = r.name + ' (Kopya)';
     workspace.routes.unshift(copy);
     workspace.selectedRouteId = copy.id;
+    workspace.activeRouteId = copy.id;
     schedulePersist();
     renderAll(false);
     closeModal('toolsModal');
