@@ -89,13 +89,14 @@
       <div class="route-card-head">
         <div class="route-card-info" id="btnCardCollapse">
           <div class="route-card-title-line">
-            <span id="cardStar" class="active-star" style="display:none">
-              <svg class="ico ico-sm ico-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            </span>
             <span id="cardRouteName" class="card-title">Marşrut</span>
           </div>
           <div id="cardRouteMeta" class="card-sub">0 m · 0 nöqtə</div>
         </div>
+        <button id="btnCardActivate" class="star-pill" title="Aktiv marşrut təyin et">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span id="cardActivateLabel">Aktiv et</span>
+        </button>
         <button id="btnCollapseIcon" class="icon-close" title="Kartı yığ/aç" aria-label="Kartı yığ/aç">
           <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
@@ -120,10 +121,6 @@
         <button id="btnCardPlay" class="btn btn-secondary">
           <svg class="ico" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           Oynat
-        </button>
-        <button id="btnCardActivate" class="btn btn-secondary">
-          <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          Aktiv
         </button>
         <button id="btnCardTools" class="btn btn-secondary">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
@@ -174,27 +171,16 @@
         <div id="routesPageSub" class="page-subtitle">0 marşrut</div>
       </div>
       <div class="page-header-actions">
-        <button id="btnPageAi" class="btn btn-secondary btn-sm">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          AI
-        </button>
         <button id="btnPageBatch" class="btn btn-secondary btn-sm">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           Seç
         </button>
-        <button id="btnPageNew" class="btn btn-primary btn-sm">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Yeni
-        </button>
       </div>
     </div>
 
-    <div class="routes-tools-strip">
-      <div class="page-search-box" style="margin:0;flex:1">
-        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="routesSearchInput" type="text" placeholder="Marşrut adı ilə axtar..." />
-      </div>
-      <button id="btnPageMerge" class="btn btn-secondary" title="Birləşdir">Birləşdir</button>
+    <div class="page-search-box">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="routesSearchInput" type="text" placeholder="Marşrut adı ilə axtar..." />
     </div>
 
     <div id="routesListContainer" class="page-scroll-list"></div>
@@ -205,13 +191,13 @@
         <span id="batchCountLabel" style="font-weight:700;font-size:13.5px">0 seçilib</span>
         <div class="inline-row">
           <button id="btnBatchSelectAll" class="mini-btn">Hamısını seç</button>
-          <button id="btnBatchClearAll" class="mini-btn danger">Hamısını sil</button>
+          <button id="btnBatchClearAll" class="mini-btn">Seçimi sıfırla</button>
         </div>
       </div>
       <div class="grid-3">
         <button id="btnBatchMerge" class="btn btn-secondary btn-sm">Birləşdir</button>
         <button id="btnBatchExportBak" class="btn btn-primary btn-sm">.bak İxrac</button>
-        <button id="btnBatchDelete" class="btn btn-danger btn-sm">Seçiləni sil</button>
+        <button id="btnBatchDelete" class="btn btn-danger btn-sm">Sil</button>
       </div>
     </div>
   </section>
@@ -225,56 +211,89 @@
       </div>
     </div>
 
-    <div class="page-scroll-list">
-      <!-- File Operations Card -->
+    <div class="seg-tabs-wrap">
+      <div class="seg-tabs">
+        <button id="btnTabFile" class="seg-tab active" data-stab="file">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          Fayl
+        </button>
+        <button id="btnTabSettings" class="seg-tab" data-stab="settings">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Ayarlar
+        </button>
+      </div>
+    </div>
+
+    <div id="settingsPaneFile" class="page-scroll-list settings-pane active">
       <div class="settings-card">
-        <div class="settings-card-title">Fayl İdarəetməsi (.bak / GPX / GeoJSON)</div>
-        <button id="btnPageImport" class="btn btn-primary btn-lg">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          .bak / GPX / GeoJSON Faylı Aç
-        </button>
-        <button id="btnPageOverwriteBak" class="btn btn-secondary btn-lg" style="display:none">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          Açılmış .bak üzərinə yaz
-        </button>
-        <button id="btnPageSaveAsBak" class="btn btn-secondary btn-lg">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          Yeni .bak faylı kimi saxla
-        </button>
-        <div class="grid-2">
-          <button id="btnPageExportGpx" class="btn btn-secondary">GPX İxrac (Seçili)</button>
-          <button id="btnPageExportGeoJson" class="btn btn-secondary">GeoJSON (Hamısı)</button>
+        <div class="settings-card-title">Fake Location (.bak) İş Sahəsi</div>
+        <div class="action-list">
+          <button id="btnPageImport" class="action-row primary">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">Fayl aç (.bak / GPX / GeoJSON)</span>
+              <span class="action-sub">Cihazdan mövcud marşrut faylını yüklə</span>
+            </span>
+          </button>
+          <button id="btnPageOverwriteBak" class="action-row" style="display:none">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">Açılmış .bak üzərinə yaz</span>
+              <span id="overwriteBakSub" class="action-sub">data.bak</span>
+            </span>
+          </button>
+          <button id="btnPageSaveAsBak" class="action-row">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">Yeni .bak faylı kimi saxla</span>
+              <span class="action-sub">Bütün marşrutları Fake Location formatında yaz</span>
+            </span>
+          </button>
+          <button id="btnPageNewBak" class="action-row">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">Yeni boş .bak yarat</span>
+              <span class="action-sub">Sıfırdan təmiz iş sahəsi aç</span>
+            </span>
+          </button>
         </div>
-        <div class="grid-2">
-          <button id="btnPageNewBak" class="btn btn-secondary">Yeni Boş .bak Yarat</button>
-          <button id="btnPageClearAll" class="btn btn-danger">Bütün Marşrutları Sil</button>
-        </div>
-        <div class="muted-note">Fake Location tətbiqində "Restore" seçib saxladığınız <code>.bak</code> faylını yükləyə bilərsiniz.</div>
       </div>
 
-      <!-- Gemini AI Card -->
       <div class="settings-card">
-        <div class="settings-card-title">Google Gemini AI Köməkçisi</div>
-        <div class="field-group">
-          <label>Gemini API Açarı (Google AI Studio)</label>
-          <div class="inline-row">
-            <input id="setGeminiKey" type="password" placeholder="AIza..." />
-            <button id="btnToggleGeminiKey" class="btn btn-secondary btn-sm">Göstər</button>
-          </div>
+        <div class="settings-card-title">Digər İxrac Formatları</div>
+        <div class="action-list">
+          <button id="btnPageExportGpx" class="action-row">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">GPX kimi ixrac et</span>
+              <span class="action-sub">Yalnız xəritədə seçilmiş marşrut</span>
+            </span>
+          </button>
+          <button id="btnPageExportGeoJson" class="action-row">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">GeoJSON kimi ixrac et</span>
+              <span class="action-sub">Bütün marşrutlar standart xəritə formatında</span>
+            </span>
+          </button>
         </div>
-        <div class="field-group">
-          <label>Gemini Modeli</label>
-          <select id="setGeminiModel">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Sürətli)</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro (Güclü)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          </select>
-        </div>
-        <button id="btnSaveGeminiSettings" class="btn btn-primary">AI Ayarlarını Saxla</button>
-        <div class="muted-note">Açar yalnız cihazın öz daxili yaddaşında saxlanılır və yalnız Google Gemini API-yə göndərilir.</div>
       </div>
 
-      <!-- Map & Appearance Card -->
+      <div class="settings-card">
+        <div class="settings-card-title">Sıfırlama</div>
+        <div class="action-list">
+          <button id="btnPageClearAll" class="action-row danger">
+            <span class="action-ico"><svg class="ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span>
+            <span class="action-body">
+              <span class="action-title">Bütün marşrutları sil</span>
+              <span class="action-sub">Yalnız proqramdakı siyahını təmizləyir</span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="settingsPanePrefs" class="page-scroll-list settings-pane">
       <div class="settings-card">
         <div class="settings-card-title">Xəritə və Görünüş</div>
         <div class="field-group">
@@ -300,38 +319,62 @@
         </div>
       </div>
 
-      <!-- Fake Location Parameters Card -->
       <div class="settings-card">
-        <div class="settings-card-title">Fake Location Parametrləri (.bak)</div>
-        <div class="grid-2">
-          <div class="field-group">
-            <label>İşləmə sürəti (working_speed)</label>
-            <input id="setSpeed" type="number" step="0.5" min="0.5" />
-          </div>
-          <div class="field-group">
-            <label>Addım tezliyi (stride_freq)</label>
-            <input id="setStride" type="number" step="0.1" min="0.1" />
-          </div>
-          <div class="field-group">
-            <label>Təkrar sayı (-1 = sonsuz)</label>
-            <input id="setRepeatCount" type="number" step="1" />
-          </div>
-          <div class="field-group">
-            <label>Təkrar fasiləsi (ms)</label>
-            <input id="setRepeatInterval" type="number" step="100" min="0" />
+        <div class="settings-card-title">Google Gemini AI</div>
+        <div class="field-group">
+          <label>Gemini API Açarı</label>
+          <div class="inline-row">
+            <input id="setGeminiKey" type="password" placeholder="AIza..." />
+            <button id="btnToggleGeminiKey" class="btn btn-secondary btn-sm">Göstər</button>
           </div>
         </div>
-        <label class="switch-row">
-          <span>Dəyişkən sürət (mock_floating_speed)</span>
-          <input id="setFloatingSpeed" type="checkbox" />
-        </label>
-        <label class="switch-row">
-          <span>Addım simulyasiyası (is_mock_step)</span>
-          <input id="setMockStep" type="checkbox" />
-        </label>
-        <div id="headerInfoNote" class="muted-note"></div>
-        <button id="btnSaveSettings" class="btn btn-primary btn-lg">Parametrləri Yadda Saxla</button>
+        <div class="field-group">
+          <label>Model</label>
+          <select id="setGeminiModel">
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Sürətli)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Güclü)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </div>
+        <button id="btnSaveGeminiSettings" class="btn btn-primary">API Açarını Saxla</button>
+        <div class="muted-note">Açar yalnız cihazda saxlanılır və birbaşa Google Gemini-yə göndərilir.</div>
       </div>
+
+      <details class="settings-card adv-details">
+        <summary class="adv-summary">
+          <span>Qabaqcıl: Fake Location (.bak) parametrləri</span>
+          <svg class="ico ico-sm adv-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        </summary>
+        <div class="adv-body">
+          <div class="grid-2">
+            <div class="field-group">
+              <label>Marşrut sürəti (km/s)</label>
+              <input id="setSpeed" type="number" step="0.5" min="0.5" />
+            </div>
+            <div class="field-group">
+              <label>Addım tezliyi</label>
+              <input id="setStride" type="number" step="0.1" min="0.1" />
+            </div>
+            <div class="field-group">
+              <label>Təkrar (-1 = sonsuz)</label>
+              <input id="setRepeatCount" type="number" step="1" />
+            </div>
+            <div class="field-group">
+              <label>Fasilə (ms)</label>
+              <input id="setRepeatInterval" type="number" step="100" min="0" />
+            </div>
+          </div>
+          <label class="switch-row">
+            <span>Dəyişkən sürət</span>
+            <input id="setFloatingSpeed" type="checkbox" />
+          </label>
+          <label class="switch-row">
+            <span>Addım simulyasiyası</span>
+            <input id="setMockStep" type="checkbox" />
+          </label>
+          <div id="headerInfoNote" class="muted-note"></div>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -415,26 +458,23 @@
         </div>
       </div>
       <div class="grid-2">
-        <button id="btnSetActive" class="btn btn-primary">Aktiv et (current)</button>
         <button id="btnReverseRoute" class="btn btn-secondary">Tərsinə çevir</button>
         <button id="btnDuplicateRoute" class="btn btn-secondary">Dublikat yarat</button>
         <button id="btnRerouteAll" class="btn btn-secondary">Yolla yenidən çək</button>
+        <button id="btnJitterRoute" class="btn btn-secondary">GPS titrəmə ±2.5m</button>
       </div>
-      <button id="btnJitterRoute" class="btn btn-secondary btn-lg">Realistik GPS Titrəmə (±2.5m)</button>
-      <div class="grid-2">
-        <div class="field-group">
-          <label>Sıxlaşdır (metr)</label>
-          <div class="inline-row">
-            <input id="densifyMeters" type="number" value="15" min="3" max="500" />
-            <button id="btnDensify" class="btn btn-secondary">Et</button>
-          </div>
+      <div class="field-group">
+        <label>Nöqtələri sıxlaşdır (metr)</label>
+        <div class="inline-row">
+          <input id="densifyMeters" type="number" value="15" min="3" max="500" />
+          <button id="btnDensify" class="btn btn-secondary">Sıxlaşdır</button>
         </div>
-        <div class="field-group">
-          <label>Sadələşdir (tolerans m)</label>
-          <div class="inline-row">
-            <input id="simplifyMeters" type="number" value="8" min="1" max="200" />
-            <button id="btnSimplify" class="btn btn-secondary">Et</button>
-          </div>
+      </div>
+      <div class="field-group">
+        <label>Nöqtələri sadələşdir (tolerans metr)</label>
+        <div class="inline-row">
+          <input id="simplifyMeters" type="number" value="8" min="1" max="200" />
+          <button id="btnSimplify" class="btn btn-secondary">Sadələşdir</button>
         </div>
       </div>
       <button id="btnDeleteCurrentRoute" class="btn btn-danger btn-lg">Bu marşrutu sil</button>
