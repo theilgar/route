@@ -97,7 +97,8 @@
     lastBakUri: '',
     ui: {
       theme: 'dark',
-      layer: 'osm',
+      layer: 'gm',
+      layerVersion: 2,
     },
   };
 
@@ -112,24 +113,53 @@
 
   // --- MapLibre GL WebGL Map Setup ---
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
-  const LAYER_IDS = ['osm', 'sat', 'dark', 'light'];
+  const LAYER_IDS = ['gm', 'gy', 'gs', 'osm', 'dark', 'light'];
 
   const mapStyle = {
     version: 8,
     sources: {
+      gm: {
+        type: 'raster',
+        tiles: [
+          'https://mt0.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
+          'https://mt1.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
+          'https://mt2.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
+          'https://mt3.google.com/vt/lyrs=m&hl=az&x={x}&y={y}&z={z}',
+        ],
+        tileSize: 256,
+        maxzoom: 20,
+        attribution: '© Google Maps',
+      },
+      gy: {
+        type: 'raster',
+        tiles: [
+          'https://mt0.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+          'https://mt1.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+          'https://mt2.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+          'https://mt3.google.com/vt/lyrs=y&hl=az&x={x}&y={y}&z={z}',
+        ],
+        tileSize: 256,
+        maxzoom: 20,
+        attribution: '© Google Maps',
+      },
+      gs: {
+        type: 'raster',
+        tiles: [
+          'https://mt0.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
+          'https://mt1.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
+          'https://mt2.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
+          'https://mt3.google.com/vt/lyrs=s&hl=az&x={x}&y={y}&z={z}',
+        ],
+        tileSize: 256,
+        maxzoom: 20,
+        attribution: '© Google Maps',
+      },
       osm: {
         type: 'raster',
         tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
         tileSize: 256,
         maxzoom: 19,
         attribution: '© OpenStreetMap',
-      },
-      sat: {
-        type: 'raster',
-        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© Esri World Imagery',
       },
       dark: {
         type: 'raster',
@@ -158,8 +188,10 @@
       'route-midpoints': { type: 'geojson', data: EMPTY_FC },
     },
     layers: [
-      { id: 'tile-osm', type: 'raster', source: 'osm', layout: { visibility: 'visible' } },
-      { id: 'tile-sat', type: 'raster', source: 'sat', layout: { visibility: 'none' } },
+      { id: 'tile-gm', type: 'raster', source: 'gm', layout: { visibility: 'visible' } },
+      { id: 'tile-gy', type: 'raster', source: 'gy', layout: { visibility: 'none' } },
+      { id: 'tile-gs', type: 'raster', source: 'gs', layout: { visibility: 'none' } },
+      { id: 'tile-osm', type: 'raster', source: 'osm', layout: { visibility: 'none' } },
       { id: 'tile-dark', type: 'raster', source: 'dark', layout: { visibility: 'none' } },
       { id: 'tile-light', type: 'raster', source: 'light', layout: { visibility: 'none' } },
       {
@@ -362,7 +394,7 @@
   }
 
   function applyLayer(layerKey) {
-    const key = LAYER_IDS.includes(layerKey) ? layerKey : 'osm';
+    const key = LAYER_IDS.includes(layerKey) ? layerKey : 'gm';
     workspace.ui.layer = key;
     document.querySelectorAll('.layer-opt').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === key);
@@ -998,7 +1030,7 @@
   // --- MapLibre Events ---
   map.on('load', () => {
     mapLoaded = true;
-    applyLayer(workspace.ui.layer || 'osm');
+    applyLayer(workspace.ui.layer || 'gm');
     renderMapGeometry();
     fitSelectedRoute();
   });
@@ -1886,8 +1918,12 @@
 
   // --- Init ---
   loadStoredWorkspace();
+  if (workspace.ui.layerVersion !== 2) {
+    workspace.ui.layer = 'gm';
+    workspace.ui.layerVersion = 2;
+  }
   applyTheme(workspace.ui.theme || 'dark');
-  applyLayer(workspace.ui.layer || 'osm');
+  applyLayer(workspace.ui.layer || 'gm');
   applyDockCollapsed(Boolean(workspace.ui.dockCollapsed));
   renderAll(false);
 })();
