@@ -1261,8 +1261,11 @@
     const isPrefs = sub === 'settings';
     el('btnTabFile').classList.toggle('active', !isPrefs);
     el('btnTabSettings').classList.toggle('active', isPrefs);
-    el('settingsPaneFile').classList.toggle('active', !isPrefs);
-    el('settingsPanePrefs').classList.toggle('active', isPrefs);
+    const fPane = el('settingsPaneFile');
+    const pPane = el('settingsPanePrefs');
+    fPane.classList.toggle('active', !isPrefs);
+    pPane.classList.toggle('active', isPrefs);
+    (isPrefs ? pPane : fPane).scrollTop = 0;
   }
 
   function saveFakeLocationSettings() {
@@ -1975,14 +1978,26 @@
       return { latitude: directCoord.latitude, longitude: directCoord.longitude, name: label };
     }
 
-    const candidates = [rawQuery];
+    const candidates = [];
+    const addCand = (s) => {
+      const v = String(s || '').trim();
+      if (v && !candidates.includes(v)) candidates.push(v);
+    };
     const lowerQ = rawQuery.toLowerCase();
+    addCand(rawQuery);
     if (!lowerQ.includes('azərbaycan') && !lowerQ.includes('azerbaijan')) {
-      candidates.push(rawQuery + ', Azərbaycan');
+      addCand(rawQuery + ', Azərbaycan');
     }
     if (wp && wp.label && wp.label.trim() && wp.label.trim() !== rawQuery) {
       const lbl = wp.label.trim();
-      candidates.push(lbl.toLowerCase().includes('azərbaycan') ? lbl : (lbl + ', Azərbaycan'));
+      addCand(lbl);
+      if (!lbl.toLowerCase().includes('azərbaycan') && !lbl.toLowerCase().includes('azerbaijan')) {
+        addCand(lbl + ', Azərbaycan');
+      }
+    }
+    const words = rawQuery.replace(/[,.;]+/g, ' ').trim().split(/\s+/);
+    if (words.length >= 2) {
+      addCand(words[0] + ', Azərbaycan');
     }
 
     for (const cand of candidates) {
@@ -2122,9 +2137,14 @@
       }
 
       const data = JSON.parse(res.body);
-      const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && Array.isArray(data.candidates[0].content.parts))
-        ? data.candidates[0].content.parts.map((p) => p.text || '').join('').trim()
-        : '';
+      const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && Array.isArray(data.candidates[0].content.parts))
+        ? data.candidates[0].content.parts
+        : [];
+      const rawText = parts
+        .filter((p) => p && !p.thought && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('')
+        .trim();
       if (!rawText) throw new Error('AI boş cavab qaytardı');
 
       const cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();

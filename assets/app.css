@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #090e1a;
   --surface: #111827;
   --surface-2: #1e293b;
@@ -20,6 +21,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f1f5f9;
   --surface: #ffffff;
   --surface-2: #f1f5f9;
@@ -233,6 +235,9 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+.grid-2 > * {
+  min-width: 0;
 }
 
 .inline-row {
@@ -493,7 +498,8 @@ body.is-editing .map-fabs {
   box-shadow: var(--shadow);
   padding: 14px 16px;
 }
-.sheet-card.collapsed .card-actions-grid {
+.sheet-card.collapsed .card-actions-grid,
+.sheet-card.collapsed .playback-bar {
   display: none;
 }
 .sheet-card.collapsed #btnCollapseIcon svg {
@@ -750,6 +756,7 @@ body.is-editing .map-fabs {
 .seg-tabs-wrap {
   padding: 10px 16px 2px;
   background: var(--bg);
+  flex-shrink: 0;
 }
 .seg-tabs {
   display: grid;
@@ -778,12 +785,6 @@ body.is-editing .map-fabs {
 .seg-tab.active {
   background: var(--accent);
   color: #ffffff;
-}
-.settings-pane {
-  display: none;
-}
-.settings-pane.active {
-  display: flex;
 }
 
 .action-list {
@@ -898,6 +899,7 @@ body.is-editing .map-fabs {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
 }
 .batch-top {
   display: flex;
@@ -919,6 +921,7 @@ body.is-editing .map-fabs {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-shrink: 0;
 }
 .page-title {
   margin: 0;
@@ -946,6 +949,7 @@ body.is-editing .map-fabs {
   align-items: center;
   gap: 10px;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 .page-search-box input {
   flex: 1;
@@ -959,12 +963,19 @@ body.is-editing .map-fabs {
 
 .page-scroll-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 12px 16px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.page-scroll-list.settings-pane {
+  display: none;
+}
+.page-scroll-list.settings-pane.active {
+  display: flex;
 }
 
 /* Route List Cards */
@@ -976,6 +987,7 @@ body.is-editing .map-fabs {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 .route-card.selected {
   border-color: var(--accent);
@@ -1050,6 +1062,7 @@ body.is-editing .map-fabs {
 
 /* Settings Cards */
 .settings-card {
+  width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -1057,6 +1070,7 @@ body.is-editing .map-fabs {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex-shrink: 0;
 }
 .settings-card-title {
   font-size: 15px;
@@ -1186,6 +1200,9 @@ body.is-editing .map-fabs {
 .modal.open .sheet {
   transform: translate3d(0, 0, 0);
 }
+.sheet > * {
+  flex-shrink: 0;
+}
 .sheet-header {
   display: flex;
   align-items: center;
@@ -1201,6 +1218,7 @@ body.is-editing .map-fabs {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 .field-group label {
   font-size: 13px;
@@ -1211,6 +1229,8 @@ body.is-editing .map-fabs {
 .field-group input[type="number"],
 .field-group input[type="password"],
 .field-group select {
+  width: 100%;
+  min-width: 0;
   height: 44px;
   border-radius: 11px;
   border: 1px solid var(--border);
@@ -1220,6 +1240,8 @@ body.is-editing .map-fabs {
   font-size: 14.5px;
 }
 .field-group textarea {
+  width: 100%;
+  min-width: 0;
   border-radius: 11px;
   border: 1px solid var(--border);
   background: var(--surface-2);
