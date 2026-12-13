@@ -7,7 +7,8 @@ Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbi
 
 ## Xüsusiyyətlər
 
-- **`.bak` Fayl İdarəetməsi:** İstənilən Fake Location `.bak` faylını açmaq, mövcud siyahıya birləşdirmək və ya əvəz etmək, açılmış faylın üzərinə yazmaq, **yeni boş `.bak` iş sahəsi yaratmaq**, **bütün marşrutları silmək** və ya yeni `.bak` kimi saxlamaq (`header`, `current_route`, `history_route`, `working_speed` və s. sahələr qorunur).
+- **Sürətli Marşrut Mərkəzi (2 Tab + Tam Ekran Xəritə):** Tətbiq birbaşa `Marşrutlar` ekranında açılır; xəritə yalnız yeni (AI / əl ilə) marşrut yaradıldıqda və ya siyahıdan marşrut seçildikdə tam ekran (yuxarı solda `Geri` düyməsi ilə) açılır.
+- **`.bak` Fayl İdarəetməsi:** `Fayl və Ayarlar` bölməsində ayrılmış `Fayl` | `Ayarlar` keçidi; Fake Location `.bak` faylını açmaq, birləşdirmək/əvəz etmək, açılmış faylın üzərinə yazmaq, **yeni boş `.bak` yaratmaq**, **bütün marşrutları silmək** və ya GPX/GeoJSON ixrac etmək (`header`, `current_route`, `history_route`, `working_speed` və s. qorunur).
 - **Gemini AI Marşrut Köməkçisi:** Şəxsi Google Gemini API açarı (`gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash`) ilə sərbəst mətndən bir və ya bir neçə fərqli B nöqtəsinə gediş/dönüş marşrutlarını avtomatik planlaşdırmaq, Nominatim və OSRM küçə yolları ilə xəritədə yaratmaq.
 - **WebGL Xəritə (MapLibre GL JS):** Sabit 2D rejimdə hamar sürüşdürmə və böyütmə; Ayarlardan seçilən provayderlər (**Google Maps HD 512px**, **CARTO Voyager HD 512px**, **OpenStreetMap + Esri Peyk**) və 3 sadə qat (**Küçə**, **Peyk**, **Qaranlıq**).
 - **Marşrut Önizləmə Simulyasiyası (`Oynat`):** Seçilmiş marşrut boyunca `1x / 3x / 10x / 25x` sürət tənzimləməsi və slayder ilə hərəkət önizləməsi.

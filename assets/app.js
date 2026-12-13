@@ -139,7 +139,7 @@
     },
   };
 
-  let activeTab = 'map'; // 'map' | 'routes' | 'settings'
+  let activeTab = 'routes'; // 'routes' | 'settings' | 'map'
   let editorActive = false;
   let editMode = 'route'; // 'route' | 'vertex'
   let routingProfile = 'car'; // 'car' | 'foot' | 'bike' | 'straight'
@@ -379,26 +379,144 @@
   if (typeof workspace.ui.geminiKey !== 'string') workspace.ui.geminiKey = '';
   if (!workspace.ui.geminiModel) workspace.ui.geminiModel = 'gemini-2.5-flash';
 
-  const map = new maplibregl.Map({
-    container: 'map',
-    style: buildStaticMapStyle(resolveTileLayerId(workspace.ui.provider, workspace.ui.layer)),
-    center: [49.82, 40.425],
-    zoom: 12,
-    dragRotate: false,
-    touchPitch: false,
-    pitchWithRotate: false,
-    attributionControl: false,
-    fadeDuration: 80,
-  });
-
-  map.touchZoomRotate.disableRotation();
-  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-
+  let map = null;
   let mapLoaded = false;
+  let pendingFitAfterLoad = false;
+  let lastTileWarnAt = 0;
   let activeDomMarkers = [];
   let selectedVertexDragMarker = null;
   let searchMarker = null;
   let myLocMarker = null;
+
+  function getInitialMapCenter() {
+    const r = getSelectedRoute();
+    if (r && r.points && r.points.length > 0) {
+      return [r.points[0].longitude, r.points[0].latitude];
+    }
+    const any = workspace.routes.find((x) => x.points && x.points.length > 0);
+    if (any) {
+      return [any.points[0].longitude, any.points[0].latitude];
+    }
+    return [49.82, 40.425];
+  }
+
+  function ensureMap(shouldFit) {
+    if (shouldFit) pendingFitAfterLoad = true;
+    if (map) {
+      if (mapLoaded) {
+        requestAnimationFrame(() => {
+          if (map) map.resize();
+        });
+      }
+      return map;
+    }
+
+    map = new maplibregl.Map({
+      container: 'map',
+      style: buildStaticMapStyle(resolveTileLayerId(workspace.ui.provider, workspace.ui.layer)),
+      center: getInitialMapCenter(),
+      zoom: 12,
+      dragRotate: false,
+      touchPitch: false,
+      pitchWithRotate: false,
+      attributionControl: false,
+      fadeDuration: 80,
+    });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+
+    map.on('load', () => {
+      mapLoaded = true;
+      applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
+      renderMapGeometry();
+      if (pendingFitAfterLoad) {
+        pendingFitAfterLoad = false;
+        fitSelectedRoute();
+      }
+    });
+
+    map.on('error', () => {
+      const now = Date.now();
+      if (now - lastTileWarnAt > 8000) {
+        lastTileWarnAt = now;
+        showToast('Xəritə kadrı yüklənmədi — şəbəkəni və ya provayderi yoxlayın');
+      }
+    });
+
+    map.on('click', (ev) => {
+      if (ev.originalEvent && ev.originalEvent.target && ev.originalEvent.target.closest('.maplibregl-marker')) {
+        return;
+      }
+      closePopovers();
+      if (!editorActive) return;
+
+      const r = getSelectedRoute();
+      if (!r) return;
+
+      if (editMode === 'vertex' && mapLoaded) {
+        const hitVtx = map.queryRenderedFeatures(ev.point, { layers: ['route-vertices-circle'] });
+        if (hitVtx && hitVtx.length > 0) {
+          const idx = Number(hitVtx[0].properties.idx);
+          if (Number.isInteger(idx)) {
+            if (selectedVertexIdx === idx) {
+              openVertexModal(idx);
+            } else {
+              selectedVertexIdx = idx;
+              renderEditorUi();
+              renderMapGeometry();
+            }
+          }
+          return;
+        }
+
+        const hitMid = map.queryRenderedFeatures(ev.point, { layers: ['route-midpoints-circle'] });
+        if (hitMid && hitMid.length > 0) {
+          const afterIdx = Number(hitMid[0].properties.afterIdx);
+          if (Number.isInteger(afterIdx) && r.points[afterIdx] && r.points[afterIdx + 1]) {
+            pushUndo();
+            const a = r.points[afterIdx];
+            const b = r.points[afterIdx + 1];
+            const np = C.normalizePoint({
+              latitude: (a.latitude + b.latitude) / 2,
+              longitude: (a.longitude + b.longitude) / 2,
+            }, a.id);
+            r.points.splice(afterIdx + 1, 0, np);
+            selectedVertexIdx = afterIdx + 1;
+            r._waypoints = null;
+            C.syncRouteEndpoints(r);
+            schedulePersist();
+            renderAll(false);
+            showToast('Araya yeni nöqtə əlavə olundu');
+          }
+          return;
+        }
+
+        pushUndo();
+        const segId = r.points.length ? r.points[r.points.length - 1].id : r.id;
+        r.points.push(C.normalizePoint({ latitude: ev.lngLat.lat, longitude: ev.lngLat.lng }, segId));
+        selectedVertexIdx = r.points.length - 1;
+        r._waypoints = null;
+        C.syncRouteEndpoints(r);
+        schedulePersist();
+        renderAll(false);
+        showToast('Sonuna yeni nöqtə əlavə olundu');
+        return;
+      }
+
+      if (editMode === 'route') {
+        appendWaypointToRoute(r, ev.lngLat.lat, ev.lngLat.lng);
+      }
+    });
+
+    map.on('moveend', () => {
+      if (editorActive && editMode === 'vertex') {
+        const r = getSelectedRoute();
+        if (r) updateVertexGpuLayers(r);
+      }
+    });
+
+    return map;
+  }
 
   // --- Toast ---
   let toastTimer = null;
@@ -487,7 +605,7 @@
     el('setMapProvider').value = prov;
 
     const activeTileId = resolveTileLayerId(prov, lmode);
-    if (mapLoaded) {
+    if (map && mapLoaded) {
       ALL_TILE_LAYERS.forEach((id) => {
         if (map.getLayer('tile-' + id)) {
           map.setLayoutProperty('tile-' + id, 'visibility', id === activeTileId ? 'visible' : 'none');
@@ -502,6 +620,7 @@
     const onMap = !editorActive && activeTab === 'map';
     const onRoutes = !editorActive && activeTab === 'routes';
     const onSettings = !editorActive && activeTab === 'settings';
+    const showNav = onRoutes || onSettings;
 
     el('mapTopBar').style.display = onMap ? 'flex' : 'none';
     el('mapBottomArea').style.display = onMap ? 'block' : 'none';
@@ -509,7 +628,7 @@
 
     el('editorTopBar').style.display = editorActive ? 'flex' : 'none';
     el('editorDock').style.display = editorActive ? 'flex' : 'none';
-    el('bottomNav').style.display = editorActive ? 'none' : 'grid';
+    el('bottomNav').style.display = showNav ? 'grid' : 'none';
     document.body.classList.toggle('is-editing', editorActive);
 
     el('pageRoutes').classList.toggle('open', onRoutes);
@@ -522,12 +641,31 @@
     });
   }
 
+  function openMapView(shouldFit) {
+    editorActive = false;
+    activeTab = 'map';
+    ensureMap(shouldFit);
+    updateChromeVisibility();
+    renderMapViewCard();
+    renderMapGeometry();
+    if (shouldFit) fitSelectedRoute();
+  }
+
+  function exitMapToRoutes() {
+    stopPlayback();
+    editorActive = false;
+    selectedVertexIdx = -1;
+    activeTab = 'routes';
+    renderRoutesPage();
+    updateChromeVisibility();
+  }
+
   function switchTab(tab) {
-    if (tab === 'draw') {
-      openDrawEntry();
+    if (tab === 'map') {
+      openMapView(true);
       return;
     }
-    if (tab !== 'map') stopPlayback();
+    stopPlayback();
     editorActive = false;
     activeTab = tab;
     if (tab === 'routes') {
@@ -536,19 +674,13 @@
       refreshSettingsPage();
     }
     updateChromeVisibility();
-    renderMapGeometry();
   }
 
   function openDrawEntry() {
-    const r = getSelectedRoute();
-    el('btnChoiceEditCurrent').style.display = r ? '' : 'none';
-    if (r) {
-      el('choiceEditLabel').textContent = `Redaktə et: ${r.name}`;
-    }
     openModal('drawChoiceModal');
   }
 
-  function enterEditor(subMode) {
+  function enterEditor(subMode, shouldFit) {
     if (!getSelectedRoute()) {
       createNewRouteFlow();
       return;
@@ -558,9 +690,11 @@
     editorActive = true;
     editMode = subMode === 'vertex' ? 'vertex' : 'route';
     selectedVertexIdx = -1;
+    ensureMap(Boolean(shouldFit));
     updateChromeVisibility();
     renderEditorUi();
     renderMapGeometry();
+    if (shouldFit) fitSelectedRoute();
   }
 
   function exitEditor() {
@@ -715,7 +849,7 @@
   }
 
   function updateLineSourceOnly(r) {
-    if (!mapLoaded) return;
+    if (!map || !mapLoaded) return;
     const lineSrc = map.getSource('route-line');
     if (!lineSrc) return;
     if (!r || !r.points || r.points.length < 2) {
@@ -736,7 +870,7 @@
   }
 
   function updateVertexGpuLayers(r) {
-    if (!mapLoaded) return;
+    if (!map || !mapLoaded) return;
     const vtxSrc = map.getSource('route-vertices');
     const midSrc = map.getSource('route-midpoints');
     if (!vtxSrc || !midSrc) return;
@@ -783,7 +917,7 @@
   }
 
   function renderMapGeometry() {
-    if (!mapLoaded) return;
+    if (!map || !mapLoaded) return;
     clearDomMarkers();
 
     const r = getSelectedRoute();
@@ -924,7 +1058,7 @@
   }
 
   function placePlaybackMarkerAtDist(r, targetDist) {
-    if (!r || !r.points || r.points.length < 2 || !playback.cumDists) return;
+    if (!map || !r || !r.points || r.points.length < 2 || !playback.cumDists) return;
     const pos = C.sampleAtDistance(r.points, playback.cumDists, targetDist);
     if (!playback.marker) {
       const pEl = document.createElement('div');
@@ -1038,12 +1172,10 @@
 
     if (!r) {
       stopPlayback();
-      el('mapWelcomeCard').style.display = 'block';
       el('mapRouteCard').style.display = 'none';
       return;
     }
 
-    el('mapWelcomeCard').style.display = 'none';
     el('mapRouteCard').style.display = 'block';
     el('mapRouteCard').classList.toggle('collapsed', Boolean(workspace.ui.cardCollapsed));
 
@@ -1171,6 +1303,7 @@
     });
     if (!workspace.routes.length) batchMode = false;
 
+    el('btnPageBatch').style.display = workspace.routes.length > 0 ? 'inline-flex' : 'none';
     el('btnPageBatch').classList.toggle('active', batchMode);
     el('batchActionBar').style.display = batchMode ? 'flex' : 'none';
     el('batchCountLabel').textContent = `${selectedBatchIds.size} seçilib`;
@@ -1178,11 +1311,38 @@
     const container = el('routesListContainer');
     const filtered = getFilteredRoutes();
 
+    if (!workspace.routes.length) {
+      container.innerHTML = `
+        <div class="settings-card" style="padding:20px 16px">
+          <div class="card-title">Hələ marşrut yoxdur</div>
+          <div class="muted-note" style="margin-bottom:4px">Yeni marşrut yaradın (AI və ya əl ilə) və ya cihazdakı <code>.bak</code> / GPX faylını açın.</div>
+          <div class="action-list">
+            <button id="btnEmptyNew" class="action-row primary">
+              <span class="action-ico">${SVG.plus}</span>
+              <span class="action-body">
+                <span class="action-title">Yeni marşrut yarat (AI / Xəritə)</span>
+                <span class="action-sub">Gemini AI planlayıcısı və ya əl ilə çəkmək</span>
+              </span>
+            </button>
+            <button id="btnEmptyImport" class="action-row">
+              <span class="action-ico">${SVG.map}</span>
+              <span class="action-body">
+                <span class="action-title">.bak / GPX / GeoJSON faylı aç</span>
+                <span class="action-sub">Fake Location backup fayllarını yüklə</span>
+              </span>
+            </button>
+          </div>
+        </div>`;
+      el('btnEmptyNew').addEventListener('click', openDrawEntry);
+      el('btnEmptyImport').addEventListener('click', triggerImportPicker);
+      return;
+    }
+
     if (!filtered.length) {
       container.innerHTML = `
         <div class="settings-card" style="text-align:center;padding:24px">
-          <div class="card-title">${workspace.routes.length ? 'Nəticə tapılmadı' : 'Hələ marşrut yoxdur'}</div>
-          <div class="muted-note">${workspace.routes.length ? 'Başqa ad ilə axtarın.' : 'Fayl bölməsindən fayl açın və ya alt paneldən "Çək" düyməsi ilə yaradın.'}</div>
+          <div class="card-title">Nəticə tapılmadı</div>
+          <div class="muted-note">Başqa ad ilə axtarın.</div>
         </div>`;
       return;
     }
@@ -1191,7 +1351,10 @@
       const isSelected = r.id === workspace.selectedRouteId;
       const isActive = r.id === workspace.activeRouteId;
       const isChecked = selectedBatchIds.has(r.id);
-      const dist = C.formatDistance(C.routeDistanceMeters(r.points));
+      const rawDist = C.routeDistanceMeters(r.points);
+      const dist = C.formatDistance(rawDist);
+      const speed = Number(workspace.settings.working_speed) || 30;
+      const secs = rawDist > 0 ? (rawDist / (speed * 1000 / 3600)) : 0;
       return `
         <div class="route-card ${isSelected ? 'selected' : ''}" data-rid="${r.id}">
           <div class="route-card-top">
@@ -1204,6 +1367,7 @@
           <div class="route-card-meta">
             <span class="meta-item">${SVG.ruler}${dist}</span>
             <span class="meta-item">${SVG.pin}${r.points.length} nöqtə</span>
+            <span class="meta-item">~${C.formatDuration(secs)}</span>
           </div>
           ${batchMode ? '' : `
           <div class="route-card-btns">
@@ -1229,8 +1393,8 @@
           handleCardAction(btn.dataset.act, rid);
           return;
         }
-        selectRoute(rid, true);
-        switchTab('map');
+        selectRoute(rid, false);
+        openMapView(true);
       });
     });
   }
@@ -1239,8 +1403,8 @@
     const idx = workspace.routes.findIndex((r) => r.id === rid);
     if (idx === -1) return;
     if (act === 'edit') {
-      selectRoute(rid, true);
-      enterEditor('route');
+      selectRoute(rid, false);
+      enterEditor('route', true);
     } else if (act === 'del') {
       openConfirmModal('Marşrutu sil', `"${workspace.routes[idx].name}" silinsin?`, () => {
         stopPlayback();
@@ -1323,6 +1487,10 @@
   }
 
   function fitSelectedRoute() {
+    if (!map || !mapLoaded) {
+      pendingFitAfterLoad = true;
+      return;
+    }
     const r = getSelectedRoute();
     if (!r || !r.points || r.points.length === 0) return;
     if (r.points.length === 1) {
@@ -1332,7 +1500,7 @@
     const bounds = new maplibregl.LngLatBounds();
     r.points.forEach((p) => bounds.extend([p.longitude, p.latitude]));
     map.fitBounds(bounds, {
-      padding: { top: 90, bottom: editorActive ? 160 : 220, left: 45, right: 65 },
+      padding: { top: 90, bottom: editorActive ? 160 : 155, left: 45, right: 65 },
       duration: 420,
       maxZoom: 17,
     });
@@ -1344,7 +1512,7 @@
     if (activeTab === 'routes') renderRoutesPage();
     if (activeTab === 'settings') refreshSettingsPage();
     renderMapGeometry();
-    if (shouldFit) fitSelectedRoute();
+    if (shouldFit && activeTab === 'map') fitSelectedRoute();
   }
 
   // --- In-app Prompt / Confirm Modals ---
@@ -1384,95 +1552,6 @@
       showToast('Xəritəyə toxunaraq nöqtələr əlavə edin');
     });
   }
-
-  // --- MapLibre Events ---
-  let lastTileWarnAt = 0;
-  map.on('load', () => {
-    mapLoaded = true;
-    applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
-    renderMapGeometry();
-    fitSelectedRoute();
-  });
-
-  map.on('error', () => {
-    const now = Date.now();
-    if (now - lastTileWarnAt > 8000) {
-      lastTileWarnAt = now;
-      showToast('Xəritə kadrı yüklənmədi — şəbəkəni və ya provayderi yoxlayın');
-    }
-  });
-
-  map.on('click', (ev) => {
-    if (ev.originalEvent && ev.originalEvent.target && ev.originalEvent.target.closest('.maplibregl-marker')) {
-      return;
-    }
-    closePopovers();
-    if (!editorActive) return;
-
-    const r = getSelectedRoute();
-    if (!r) return;
-
-    if (editMode === 'vertex' && mapLoaded) {
-      const hitVtx = map.queryRenderedFeatures(ev.point, { layers: ['route-vertices-circle'] });
-      if (hitVtx && hitVtx.length > 0) {
-        const idx = Number(hitVtx[0].properties.idx);
-        if (Number.isInteger(idx)) {
-          if (selectedVertexIdx === idx) {
-            openVertexModal(idx);
-          } else {
-            selectedVertexIdx = idx;
-            renderEditorUi();
-            renderMapGeometry();
-          }
-        }
-        return;
-      }
-
-      const hitMid = map.queryRenderedFeatures(ev.point, { layers: ['route-midpoints-circle'] });
-      if (hitMid && hitMid.length > 0) {
-        const afterIdx = Number(hitMid[0].properties.afterIdx);
-        if (Number.isInteger(afterIdx) && r.points[afterIdx] && r.points[afterIdx + 1]) {
-          pushUndo();
-          const a = r.points[afterIdx];
-          const b = r.points[afterIdx + 1];
-          const np = C.normalizePoint({
-            latitude: (a.latitude + b.latitude) / 2,
-            longitude: (a.longitude + b.longitude) / 2,
-          }, a.id);
-          r.points.splice(afterIdx + 1, 0, np);
-          selectedVertexIdx = afterIdx + 1;
-          r._waypoints = null;
-          C.syncRouteEndpoints(r);
-          schedulePersist();
-          renderAll(false);
-          showToast('Araya yeni nöqtə əlavə olundu');
-        }
-        return;
-      }
-
-      pushUndo();
-      const segId = r.points.length ? r.points[r.points.length - 1].id : r.id;
-      r.points.push(C.normalizePoint({ latitude: ev.lngLat.lat, longitude: ev.lngLat.lng }, segId));
-      selectedVertexIdx = r.points.length - 1;
-      r._waypoints = null;
-      C.syncRouteEndpoints(r);
-      schedulePersist();
-      renderAll(false);
-      showToast('Sonuna yeni nöqtə əlavə olundu');
-      return;
-    }
-
-    if (editMode === 'route') {
-      appendWaypointToRoute(r, ev.lngLat.lat, ev.lngLat.lng);
-    }
-  });
-
-  map.on('moveend', () => {
-    if (editorActive && editMode === 'vertex') {
-      const r = getSelectedRoute();
-      if (r) updateVertexGpuLayers(r);
-    }
-  });
 
   // --- Modals & Popovers ---
   function openModal(id) {
@@ -1583,8 +1662,8 @@
       selectedVertexIdx = -1;
       undoStack = [];
       schedulePersist();
-      switchTab('map');
-      renderAll(true);
+      switchTab('routes');
+      renderAll(false);
       showToast(`${bundle.routes.length} marşrut yükləndi`);
     } else {
       const existingIds = new Set(workspace.routes.map((r) => r.id));
@@ -1610,8 +1689,8 @@
       }
       selectedVertexIdx = -1;
       schedulePersist();
-      switchTab('map');
-      renderAll(true);
+      switchTab('routes');
+      renderAll(false);
       showToast(`${added} marşrut əlavə olundu`);
     }
   }
@@ -1908,8 +1987,7 @@
     selectedBatchIds.clear();
     schedulePersist();
     closeModal('mergeModal');
-    switchTab('map');
-    renderAll(true);
+    openMapView(true);
     showToast(`Birləşdirildi (${mergedPoints.length} nöqtə)`);
   }
 
@@ -2045,7 +2123,8 @@
 
     const model = workspace.ui.geminiModel || el('setGeminiModel').value || 'gemini-2.5-flash';
     const includeCtx = el('aiIncludeCtx').checked;
-    const center = map.getCenter();
+    const initCenter = getInitialMapCenter();
+    const center = map ? map.getCenter() : { lat: initCenter[1], lng: initCenter[0] };
     const viewboxParam = includeCtx
       ? `&viewbox=${(center.lng - 0.8).toFixed(3)},${(center.lat + 0.6).toFixed(3)},${(center.lng + 0.8).toFixed(3)},${(center.lat - 0.6).toFixed(3)}`
       : '';
@@ -2219,8 +2298,7 @@
       if (!workspace.activeRouteId) workspace.activeRouteId = created[0].id;
       schedulePersist();
       closeModal('aiModal');
-      switchTab('map');
-      renderAll(true);
+      openMapView(true);
       const warnSuffix = warnings.length ? ` (${warnings.length} atlandı)` : '';
       showToast(`${created.length} AI marşrutu yaradıldı${warnSuffix}`, 3400);
     } catch (e) {
@@ -2238,6 +2316,7 @@
       showToast(err || 'Məkan tapılmadı');
       return;
     }
+    ensureMap(false);
     if (myLocMarker) myLocMarker.remove();
     const locEl = document.createElement('div');
     locEl.className = 'my-loc-pin';
@@ -2266,8 +2345,12 @@
       stopPlayback();
       return 'handled';
     }
-    if (activeTab !== 'map') {
-      switchTab('map');
+    if (activeTab === 'map') {
+      exitMapToRoutes();
+      return 'handled';
+    }
+    if (activeTab === 'settings') {
+      switchTab('routes');
       return 'handled';
     }
     return 'exit';
@@ -2325,9 +2408,8 @@
     }
   });
 
-  // Map Cards (Welcome + Route Summary)
-  el('btnWelcomeDraw').addEventListener('click', openDrawEntry);
-  el('btnWelcomeImport').addEventListener('click', triggerImportPicker);
+  // Map Top Back & Card Controls
+  el('btnMapBack').addEventListener('click', exitMapToRoutes);
 
   el('btnCardCollapse').addEventListener('click', () => {
     workspace.ui.cardCollapsed = !workspace.ui.cardCollapsed;
@@ -2401,14 +2483,11 @@
     });
   });
 
-  // Draw Choice Modal
+  // New Route Choice Modal & Routes New Button
+  el('btnPageNew').addEventListener('click', openDrawEntry);
   el('btnChoiceNewRoute').addEventListener('click', () => {
     closeModal('drawChoiceModal');
     createNewRouteFlow();
-  });
-  el('btnChoiceEditCurrent').addEventListener('click', () => {
-    closeModal('drawChoiceModal');
-    enterEditor('route');
   });
   el('btnChoiceAi').addEventListener('click', () => {
     closeModal('drawChoiceModal');
@@ -2759,7 +2838,7 @@
       selectedVertexIdx = -1;
       schedulePersist();
       closeModal('toolsModal');
-      renderAll(true);
+      exitMapToRoutes();
       showToast('Marşrut silindi');
     });
   });
@@ -2841,6 +2920,7 @@
   // --- Init ---
   applyTheme(workspace.ui.theme || 'dark');
   applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
+  renderRoutesPage();
+  renderMapViewCard();
   updateChromeVisibility();
-  renderAll(false);
 })();

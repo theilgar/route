@@ -481,12 +481,12 @@ body.is-editing .map-fabs {
   bottom: calc(146px + var(--safe-bottom));
 }
 
-/* ========== BOTTOM ROUTE / WELCOME CARD ========== */
+/* ========== BOTTOM ROUTE CARD (Full-screen Map mode) ========== */
 .map-bottom-area {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--nav-h) + var(--safe-bottom) + 10px);
+  bottom: calc(12px + var(--safe-bottom));
   z-index: 400;
   transform: translate3d(0, 0, 0);
 }
@@ -1105,7 +1105,7 @@ body.is-editing .map-fabs {
   color: #ffffff;
 }
 
-/* ========== 4-TAB BOTTOM NAVIGATION BAR (62px + safe-bottom) ========== */
+/* ========== 2-TAB BOTTOM NAVIGATION BAR (62px + safe-bottom) ========== */
 .bottom-nav {
   position: fixed;
   left: 0;
@@ -1117,7 +1117,7 @@ body.is-editing .map-fabs {
   background: var(--surface);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   transform: translate3d(0, 0, 0);
 }
 

@@ -11,7 +11,10 @@
   <div id="map"></div>
 
   <!-- ========== MAP SCREEN OVERLAYS ========== -->
-  <div id="mapTopBar" class="map-top-bar">
+  <div id="mapTopBar" class="map-top-bar" style="display:none">
+    <button id="btnMapBack" class="circle-btn" title="Marşrutlara qayıt" aria-label="Marşrutlara qayıt">
+      <svg class="ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+    </button>
     <div id="searchBarTrigger" class="search-pill">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span id="searchPillText" class="search-pill-text">Ünvan, koordinat və ya link axtar...</span>
@@ -66,24 +69,8 @@
     </button>
   </div>
 
-  <!-- Bottom Route Card OR Welcome Card (visible in Map View mode) -->
-  <div id="mapBottomArea" class="map-bottom-area">
-    <!-- Welcome Card (Empty state) -->
-    <div id="mapWelcomeCard" class="sheet-card" style="display:none">
-      <div class="card-title">Başlamağa hazırsınız</div>
-      <div class="card-sub">Fake Location <code>.bak</code> faylını yükləyin və ya xəritədə sıfırdan yeni marşrut çəkin.</div>
-      <div class="grid-2" style="margin-top:12px">
-        <button id="btnWelcomeDraw" class="btn btn-primary btn-lg">
-          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Yeni Çək
-        </button>
-        <button id="btnWelcomeImport" class="btn btn-secondary btn-lg">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          .bak Faylı Aç
-        </button>
-      </div>
-    </div>
-
+  <!-- Bottom Route Card (visible in Map View mode) -->
+  <div id="mapBottomArea" class="map-bottom-area" style="display:none">
     <!-- Selected Route Summary Card -->
     <div id="mapRouteCard" class="sheet-card" style="display:none">
       <div class="route-card-head">
@@ -174,6 +161,10 @@
         <button id="btnPageBatch" class="btn btn-secondary btn-sm">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           Seç
+        </button>
+        <button id="btnPageNew" class="btn btn-primary btn-sm">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Yeni
         </button>
       </div>
     </div>
@@ -378,22 +369,14 @@
     </div>
   </section>
 
-  <!-- ========== 4-TAB BOTTOM NAVIGATION BAR ========== -->
+  <!-- ========== 2-TAB BOTTOM NAVIGATION BAR ========== -->
   <nav id="bottomNav" class="bottom-nav">
-    <button class="nav-tab active" data-tab="map">
-      <svg class="ico ico-nav" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-      <span>Xəritə</span>
-    </button>
-    <button class="nav-tab" data-tab="routes">
+    <button class="nav-tab active" data-tab="routes">
       <div class="nav-icon-wrap">
         <svg class="ico ico-nav" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         <span id="navRoutesBadge" class="nav-badge" style="display:none">0</span>
       </div>
       <span>Marşrutlar</span>
-    </button>
-    <button class="nav-tab" data-tab="draw">
-      <svg class="ico ico-nav" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-      <span>Çək</span>
     </button>
     <button class="nav-tab" data-tab="settings">
       <svg class="ico ico-nav" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -402,11 +385,11 @@
   </nav>
 
   <!-- ========== MODALS & BOTTOM SHEETS ========== -->
-  <!-- Draw Action Choice Modal -->
+  <!-- New Route Choice Modal -->
   <div id="drawChoiceModal" class="modal">
     <div class="sheet">
       <div class="sheet-header">
-        <h3>Çəkmə / Redaktə</h3>
+        <h3>Yeni marşrut</h3>
         <button class="icon-close" data-close="drawChoiceModal">
           <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -417,11 +400,7 @@
       </button>
       <button id="btnChoiceNewRoute" class="btn btn-secondary btn-lg">
         <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Sıfırdan əl ilə çək
-      </button>
-      <button id="btnChoiceEditCurrent" class="btn btn-secondary btn-lg">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-        <span id="choiceEditLabel">Seçilmiş marşrutu redaktə et</span>
+        Sıfırdan xəritədə çək
       </button>
     </div>
   </div>
