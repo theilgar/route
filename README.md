@@ -1,0 +1,30 @@
+# Marşrut Studiyası
+
+Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbiqi (`com.marsrut.studio`).  
+**Fake Location** (`com.lerist.fakelocation`) tətbiqinin `.bak` ehtiyat nüsxə fayllarını oxumaq, üzərinə yeni marşrutlar əlavə etmək, nöqtə-nöqtə redaktə etmək və yenidən `.bak` (həmçinin GPX / GeoJSON) formatında ixrac etmək üçün hazırlanıb.
+
+> Qeyd: Bu tətbiq **saxta GPS (Mock Location) simulyatoru deyil** — yalnız marşrutları yaratmaq, redaktə etmək və `.bak` fayllarını hazırlamaq üçündür.
+
+## Xüsusiyyətlər
+
+- **`.bak` Fayl İdarəetməsi:** İstənilən Fake Location `.bak` faylını açmaq, mövcud siyahıya birləşdirmək və ya əvəz etmək, açılmış faylın üzərinə yazmaq və ya yeni `.bak` kimi saxlamaq (`header`, `current_route`, `history_route`, `working_speed` və s. sahələr qorunur).
+- **WebGL Xəritə (MapLibre GL JS):** Sabit 2D rejimdə hamar sürüşdürmə və böyütmə; Standart (OSM), Peyk (Esri), Qaranlıq və Açıq xəritə qatları.
+- **Hibrid Çəkmə və Redaktə:**
+  - **Yol çək:** Maşın, Piyada, Velosiped (OSRM küçə marşrutlaması) və internet olmadıqda Düz xətt rejimi; dayancaq nöqtələrini sürükləyərək yolu yenidən hesablama.
+  - **Nöqtələr:** GPU üzərində fərdi nöqtələri seçib sürükləmə, koordinat (`latitude` / `longitude`), gözləmə müddəti (`stickTime`) və ad redaktəsi, araya nöqtə əlavə etmə, əvvəldən/sondan kəsmə, 15m sıxlaşdırma və Douglas-Peucker sadələşdirmə.
+- **Marşrut Alətləri:** Ad dəyişmə, dublikat, istiqaməti tərsinə çevirmə, 2+ marşrutu birləşdirmə (OSRM boşluq bağlama ilə), aktiv (`current_route`) seçimi, ünvan/koordinat/Google Maps linki axtarışı, GPX və GeoJSON idxal/ixracı.
+
+## Hazır APK
+
+Repozitoriyadakı [MarsrutStudiyasi.apk](MarsrutStudiyasi.apk) faylını birbaşa Android cihazınıza quraşdıra bilərsiniz (`Android 7.0+` / API `24+`).
+
+## Mənbədən Yığma (Termux / Linux)
+
+Tələblər: `openjdk-21` (və ya JDK 11+), `aapt2`, `d8`, `apksigner`, `python3`, `curl`.
+
+```bash
+chmod +x build.sh
+./build.sh
+```
+
+Skript `sdk/android.jar` mövcud deyilsə avtomatik olaraq Android 34 SDK platformasını endirir, `MarsrutStudiyasi.apk` faylını yığır, 4-bayt düzür və imzalayır.
