@@ -131,8 +131,8 @@
     ui: {
       theme: 'dark',
       provider: 'google',
-      layer: 'street',
-      layerVersion: 4,
+      layer: 'dark',
+      layerVersion: 5,
       cardCollapsed: false,
       geminiKey: '',
       geminiModel: 'gemini-2.5-flash',
@@ -369,13 +369,17 @@
   }
 
   loadStoredWorkspace();
-  if (workspace.ui.layerVersion !== 4) {
-    workspace.ui.provider = 'google';
-    workspace.ui.layer = 'street';
-    workspace.ui.layerVersion = 4;
+  if (workspace.ui.layerVersion !== 5) {
+    if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
+    if (workspace.ui.layer !== 'sat') {
+      workspace.ui.layer = (workspace.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
+    }
+    workspace.ui.layerVersion = 5;
   }
   if (!PROVIDER_LABELS[workspace.ui.provider]) workspace.ui.provider = 'google';
-  if (!['street', 'sat', 'dark'].includes(workspace.ui.layer)) workspace.ui.layer = 'street';
+  if (!['street', 'sat', 'dark'].includes(workspace.ui.layer)) {
+    workspace.ui.layer = (workspace.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
+  }
   if (typeof workspace.ui.geminiKey !== 'string') workspace.ui.geminiKey = '';
   if (!workspace.ui.geminiModel) workspace.ui.geminiModel = 'gemini-2.5-flash';
 
@@ -580,7 +584,7 @@
   }
 
   // --- Theme & Map Provider/Layer ---
-  function applyTheme(theme) {
+  function applyTheme(theme, syncMapLayer) {
     const t = theme === 'light' ? 'light' : 'dark';
     workspace.ui.theme = t;
     document.documentElement.setAttribute('data-theme', t);
@@ -589,7 +593,11 @@
     if (hasBridge && typeof window.AndroidBridge.setThemeMode === 'function') {
       window.AndroidBridge.setThemeMode(t === 'dark');
     }
-    schedulePersist();
+    if (syncMapLayer && workspace.ui.layer !== 'sat') {
+      applyMapLayerAndProvider(workspace.ui.provider || 'google', t === 'dark' ? 'dark' : 'street');
+    } else {
+      schedulePersist();
+    }
   }
 
   function applyMapLayerAndProvider(providerKey, layerMode) {
@@ -2632,8 +2640,8 @@
     applyMapLayerAndProvider(el('setMapProvider').value, workspace.ui.layer || 'street');
     showToast('Xəritə provayderi dəyişdirildi');
   });
-  el('btnThemeDark').addEventListener('click', () => applyTheme('dark'));
-  el('btnThemeLight').addEventListener('click', () => applyTheme('light'));
+  el('btnThemeDark').addEventListener('click', () => applyTheme('dark', true));
+  el('btnThemeLight').addEventListener('click', () => applyTheme('light', true));
 
   el('btnToggleGeminiKey').addEventListener('click', () => {
     const inp = el('setGeminiKey');
@@ -2918,8 +2926,8 @@
   window.addEventListener('pagehide', persistWorkspaceNow);
 
   // --- Init ---
-  applyTheme(workspace.ui.theme || 'dark');
-  applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'street');
+  applyTheme(workspace.ui.theme || 'dark', false);
+  applyMapLayerAndProvider(workspace.ui.provider || 'google', workspace.ui.layer || 'dark');
   renderRoutesPage();
   renderMapViewCard();
   updateChromeVisibility();
