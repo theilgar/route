@@ -136,6 +136,8 @@
       cardCollapsed: false,
       geminiKey: '',
       geminiModel: 'gemini-2.5-flash',
+      routeEngine: 'auto',
+      googleRoutesKey: '',
     },
   };
 
@@ -152,6 +154,17 @@
   let isBusyAi = false;
   let batchMode = false;
   let selectedBatchIds = new Set();
+
+  const optPreview = {
+    active: false,
+    routeId: null,
+    strategy: 'fastest',
+    waypoints: [],
+    candidates: [],
+    selectedIdx: 0,
+    loading: false,
+    reqSeq: 0,
+  };
 
   const PLAY_SPEEDS = [1, 3, 10, 25];
   const playback = {
@@ -257,6 +270,7 @@
           maxzoom: 19,
           attribution: '© CARTO / OSM',
         },
+        'alt-route-lines': { type: 'geojson', data: EMPTY_FC },
         'route-line': { type: 'geojson', data: EMPTY_FC },
         'route-vertices': { type: 'geojson', data: EMPTY_FC },
         'route-midpoints': { type: 'geojson', data: EMPTY_FC },
@@ -268,6 +282,18 @@
           source: id,
           layout: { visibility: id === activeTileId ? 'visible' : 'none' },
         })),
+        {
+          id: 'alt-route-lines-layer',
+          type: 'line',
+          source: 'alt-route-lines',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#60a5fa',
+            'line-width': 4.5,
+            'line-opacity': 0.72,
+            'line-dasharray': [2, 1.5],
+          },
+        },
         {
           id: 'route-line-casing',
           type: 'line',
@@ -382,6 +408,8 @@
   }
   if (typeof workspace.ui.geminiKey !== 'string') workspace.ui.geminiKey = '';
   if (!workspace.ui.geminiModel) workspace.ui.geminiModel = 'gemini-2.5-flash';
+  if (!['auto', 'valhalla', 'google'].includes(workspace.ui.routeEngine)) workspace.ui.routeEngine = 'auto';
+  if (typeof workspace.ui.googleRoutesKey !== 'string') workspace.ui.googleRoutesKey = '';
 
   let map = null;
   let mapLoaded = false;
@@ -660,6 +688,7 @@
   }
 
   function exitMapToRoutes() {
+    closeOptPreview(false);
     stopPlayback();
     editorActive = false;
     selectedVertexIdx = -1;
@@ -693,6 +722,7 @@
       createNewRouteFlow();
       return;
     }
+    closeOptPreview(false);
     stopPlayback();
     activeTab = 'map';
     editorActive = true;
@@ -714,20 +744,17 @@
     renderMapGeometry();
   }
 
-  // --- OSRM Routing ---
-  async function fetchOsrmPolyline(coordsList, profile) {
-    if (profile === 'straight' || coordsList.length < 2) {
-      return coordsList.map((c) => ({ latitude: c.latitude, longitude: c.longitude }));
-    }
-
+  // --- Multi-Engine Optimal & Alternative Routing ---
+  async function fetchOsrmCandidates(coordsList, profile, allowAlts) {
     const coordStr = coordsList.map((c) => `${c.longitude.toFixed(6)},${c.latitude.toFixed(6)}`).join(';');
+    const altParam = (allowAlts && coordsList.length <= 4) ? '&alternatives=true' : '';
     const urls = [];
     if (profile === 'foot') {
-      urls.push(`https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+      urls.push(`https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson${altParam}`);
     } else if (profile === 'bike') {
-      urls.push(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+      urls.push(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordStr}?overview=full&geometries=geojson${altParam}`);
     } else {
-      urls.push(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+      urls.push(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson${altParam}`);
       urls.push(`https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
     }
 
@@ -737,21 +764,249 @@
         const res = await httpGetText(url);
         if (res.status >= 200 && res.status < 300) {
           const data = JSON.parse(res.body);
-          if (data && data.code === 'Ok' && data.routes && data.routes[0] && data.routes[0].geometry) {
-            const rawCoords = data.routes[0].geometry.coordinates || [];
-            if (rawCoords.length >= 2) {
-              return rawCoords.map((pair) => ({
+          if (data && data.code === 'Ok' && Array.isArray(data.routes) && data.routes.length > 0) {
+            const cands = data.routes.slice(0, 3).map((rt, idx) => {
+              const rawCoords = (rt.geometry && rt.geometry.coordinates) || [];
+              const coords = rawCoords.map((pair) => ({
                 latitude: Number(pair[1]),
                 longitude: Number(pair[0]),
               }));
-            }
+              return {
+                label: idx === 0 ? 'Əsas yol' : `Alternativ ${idx}`,
+                sourceName: 'OSRM',
+                distanceMeters: Number(rt.distance) || C.routeDistanceMeters(coords),
+                durationSec: Number(rt.duration) || 0,
+                coords,
+                waypoints: coordsList,
+              };
+            }).filter((c) => c.coords.length >= 2);
+            if (cands.length > 0) return cands;
           }
         }
       } catch (e) {
         lastErr = e;
       }
     }
-    throw lastErr || new Error('Marşrut xidməti cavab vermədi');
+    throw lastErr || new Error('OSRM cavab vermədi');
+  }
+
+  async function fetchOsrmTripCandidate(coordsList, profile) {
+    if (coordsList.length < 3) {
+      return fetchOsrmCandidates(coordsList, profile, true);
+    }
+    const coordStr = coordsList.map((c) => `${c.longitude.toFixed(6)},${c.latitude.toFixed(6)}`).join(';');
+    const url = `https://router.project-osrm.org/trip/v1/driving/${coordStr}?source=first&destination=last&roundtrip=false&overview=full&geometries=geojson`;
+    const res = await httpGetText(url);
+    if (res.status < 200 || res.status >= 300) throw new Error(`OSRM Trip HTTP ${res.status}`);
+    const data = JSON.parse(res.body);
+    if (!data || data.code !== 'Ok' || !data.trips || !data.trips[0]) {
+      throw new Error('Optimal dayancaq sırası tapılmadı');
+    }
+    const trip = data.trips[0];
+    const orderedWps = new Array(coordsList.length);
+    if (Array.isArray(data.waypoints) && data.waypoints.length === coordsList.length) {
+      data.waypoints.forEach((wInfo, origIdx) => {
+        const pos = Number(wInfo.waypoint_index);
+        if (Number.isInteger(pos) && pos >= 0 && pos < orderedWps.length) {
+          orderedWps[pos] = coordsList[origIdx];
+        }
+      });
+    }
+    const finalWps = orderedWps.every(Boolean) ? orderedWps : coordsList;
+    const rawCoords = (trip.geometry && trip.geometry.coordinates) || [];
+    const coords = rawCoords.map((pair) => ({ latitude: Number(pair[1]), longitude: Number(pair[0]) }));
+    if (coords.length < 2) throw new Error('Trip boş yol qaytardı');
+    return [{
+      label: 'Optimal sıra',
+      sourceName: 'OSRM Trip',
+      distanceMeters: Number(trip.distance) || C.routeDistanceMeters(coords),
+      durationSec: Number(trip.duration) || 0,
+      coords,
+      waypoints: finalWps,
+    }];
+  }
+
+  function decodeValhallaTrip(tripObj, waypoints, label) {
+    const coords = [];
+    const legs = Array.isArray(tripObj && tripObj.legs) ? tripObj.legs : [];
+    legs.forEach((leg) => {
+      const seg = C.decodePolyline(leg.shape, 1e6);
+      if (!seg.length) return;
+      if (coords.length > 0) seg.shift();
+      coords.push(...seg);
+    });
+    const summary = (tripObj && tripObj.summary) || {};
+    return {
+      label,
+      sourceName: 'Valhalla',
+      distanceMeters: Number.isFinite(Number(summary.length)) ? Number(summary.length) * 1000 : C.routeDistanceMeters(coords),
+      durationSec: Number(summary.time) || 0,
+      coords,
+      waypoints,
+    };
+  }
+
+  async function fetchValhallaCandidates(coordsList, profile, strategy, allowAlts) {
+    const costing = ({ car: 'auto', foot: 'pedestrian', bike: 'bicycle' })[profile] || 'auto';
+    const body = {
+      locations: coordsList.map((c) => ({ lat: c.latitude, lon: c.longitude })),
+      costing,
+      alternates: (allowAlts && coordsList.length <= 4) ? 2 : 0,
+      units: 'km',
+    };
+    if (costing === 'auto') {
+      body.costing_options = {
+        auto: {
+          shortest: strategy === 'shortest',
+          use_highways: strategy === 'no_highways' ? 0.05 : 1.0,
+        },
+      };
+    }
+    const res = await httpPostJson('https://valhalla1.openstreetmap.de/route', {}, body, 18000);
+    if (res.status < 200 || res.status >= 300) throw new Error(`Valhalla HTTP ${res.status}`);
+    const data = JSON.parse(res.body);
+    if (!data || !data.trip) throw new Error('Valhalla cavabı boşdur');
+
+    const cands = [];
+    const primaryLabel = strategy === 'shortest'
+      ? 'Ən qısa yol'
+      : (strategy === 'no_highways' ? 'Magistralsız' : 'Əsas yol');
+    cands.push(decodeValhallaTrip(data.trip, coordsList, primaryLabel));
+    if (Array.isArray(data.alternates)) {
+      data.alternates.slice(0, 2).forEach((alt, idx) => {
+        if (alt && alt.trip) {
+          cands.push(decodeValhallaTrip(alt.trip, coordsList, `Alternativ ${idx + 1}`));
+        }
+      });
+    }
+    const valid = cands.filter((c) => c.coords.length >= 2);
+    if (!valid.length) throw new Error('Valhalla marşrut qaytarmadı');
+    return valid;
+  }
+
+  async function fetchGoogleRoutesCandidates(coordsList, profile, strategy, apiKey) {
+    const travelMode = ({ car: 'DRIVE', foot: 'WALK', bike: 'BICYCLE' })[profile] || 'DRIVE';
+    const origin = coordsList[0];
+    const destination = coordsList[coordsList.length - 1];
+    const intermediates = coordsList.slice(1, -1);
+
+    const body = {
+      origin: { location: { latLng: { latitude: origin.latitude, longitude: origin.longitude } } },
+      destination: { location: { latLng: { latitude: destination.latitude, longitude: destination.longitude } } },
+      travelMode,
+      polylineEncoding: 'GEO_JSON_LINESTRING',
+    };
+    if (intermediates.length > 0) {
+      body.intermediates = intermediates.map((w) => ({
+        location: { latLng: { latitude: w.latitude, longitude: w.longitude } },
+      }));
+      if (strategy === 'optimize_order' && intermediates.length >= 2) {
+        body.optimizeWaypointOrder = true;
+      }
+    } else if (strategy !== 'optimize_order') {
+      body.computeAlternativeRoutes = true;
+    }
+    if (travelMode === 'DRIVE') {
+      body.routingPreference = 'TRAFFIC_AWARE';
+      if (strategy === 'no_highways') {
+        body.routeModifiers = { avoidHighways: true };
+      }
+    }
+
+    const res = await httpPostJson(
+      'https://routes.googleapis.com/directions/v2:computeRoutes',
+      {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.geoJsonLinestring,routes.optimizedIntermediateWaypointIndex',
+      },
+      body,
+      20000
+    );
+    if (res.status < 200 || res.status >= 300) {
+      let msg = `Google Routes HTTP ${res.status}`;
+      try {
+        const err = JSON.parse(res.body);
+        if (err && err.error && err.error.message) msg = err.error.message;
+      } catch (e) {}
+      throw new Error(msg);
+    }
+    const data = JSON.parse(res.body);
+    if (!data || !Array.isArray(data.routes) || !data.routes.length) {
+      throw new Error('Google Routes nəticə qaytarmadı');
+    }
+
+    return data.routes.slice(0, 3).map((rt, idx) => {
+      const rawCoords = (rt.polyline && rt.polyline.geoJsonLinestring && rt.polyline.geoJsonLinestring.coordinates) || [];
+      const coords = rawCoords.map((pair) => ({ latitude: Number(pair[1]), longitude: Number(pair[0]) }));
+      let outWps = coordsList;
+      if (Array.isArray(rt.optimizedIntermediateWaypointIndex) && intermediates.length > 0) {
+        const reordered = rt.optimizedIntermediateWaypointIndex
+          .map((oldIdx) => intermediates[oldIdx])
+          .filter(Boolean);
+        if (reordered.length === intermediates.length) {
+          outWps = [origin, ...reordered, destination];
+        }
+      }
+      const durSec = parseFloat(String(rt.duration || '0').replace('s', '')) || 0;
+      return {
+        label: idx === 0 ? 'Google Optimal' : `Google Alt ${idx}`,
+        sourceName: 'Google Routes',
+        distanceMeters: Number(rt.distanceMeters) || C.routeDistanceMeters(coords),
+        durationSec: durSec,
+        coords,
+        waypoints: outWps,
+      };
+    }).filter((c) => c.coords.length >= 2);
+  }
+
+  async function computeOptimalCandidates(coordsList, profile, strategy, wantAlternatives) {
+    if (profile === 'straight' || coordsList.length < 2) {
+      return [{
+        label: 'Düz xətt',
+        sourceName: 'Direct',
+        distanceMeters: C.routeDistanceMeters(coordsList),
+        durationSec: 0,
+        coords: coordsList.map((c) => ({ latitude: c.latitude, longitude: c.longitude })),
+        waypoints: coordsList,
+      }];
+    }
+
+    const strat = strategy || 'fastest';
+    const engine = workspace.ui.routeEngine || 'auto';
+    const googleKey = (workspace.ui.googleRoutesKey || '').trim();
+
+    if (engine === 'google' && googleKey) {
+      try {
+        return await fetchGoogleRoutesCandidates(coordsList, profile, strat, googleKey);
+      } catch (gErr) {
+        showToast('Google Routes işləmədi (' + (gErr.message || 'xəta') + ') — pulsuz mühərrikə keçildi', 3200);
+      }
+    }
+
+    if (strat === 'optimize_order' && coordsList.length >= 3) {
+      try {
+        return await fetchOsrmTripCandidate(coordsList, profile);
+      } catch (e) {}
+    }
+
+    if (engine === 'valhalla' || strat === 'shortest' || strat === 'no_highways') {
+      try {
+        return await fetchValhallaCandidates(coordsList, profile, strat, wantAlternatives);
+      } catch (e) {
+        return fetchOsrmCandidates(coordsList, profile, wantAlternatives);
+      }
+    }
+
+    try {
+      return await fetchOsrmCandidates(coordsList, profile, wantAlternatives);
+    } catch (e) {
+      return fetchValhallaCandidates(coordsList, profile, strat, wantAlternatives);
+    }
+  }
+
+  async function fetchOsrmPolyline(coordsList, profile, strategy) {
+    const cands = await computeOptimalCandidates(coordsList, profile, strategy || 'fastest', false);
+    return cands[0].coords;
   }
 
   function coordsToPointsWithWaypoints(route, rawCoords, waypoints) {
@@ -859,7 +1114,39 @@
   function updateLineSourceOnly(r) {
     if (!map || !mapLoaded) return;
     const lineSrc = map.getSource('route-line');
+    const altSrc = map.getSource('alt-route-lines');
     if (!lineSrc) return;
+
+    if (optPreview.active && optPreview.candidates.length > 0 && r && r.id === optPreview.routeId) {
+      const sel = optPreview.candidates[optPreview.selectedIdx] || optPreview.candidates[0];
+      lineSrc.setData({
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: sel.coords.map((p) => [p.longitude, p.latitude]),
+          },
+        }],
+      });
+      if (altSrc) {
+        const altFeatures = optPreview.candidates
+          .filter((_, idx) => idx !== optPreview.selectedIdx)
+          .map((c) => ({
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: c.coords.map((p) => [p.longitude, p.latitude]),
+            },
+          }));
+        altSrc.setData({ type: 'FeatureCollection', features: altFeatures });
+      }
+      return;
+    }
+
+    if (altSrc) altSrc.setData(EMPTY_FC);
     if (!r || !r.points || r.points.length < 2) {
       lineSrc.setData(EMPTY_FC);
       return;
@@ -1164,6 +1451,171 @@
     playback.rafId = requestAnimationFrame(tickPlayback);
   }
 
+  // --- Optimal Route Preview & External Navigation ---
+  function renderOptPreviewPanel() {
+    const panel = el('optRoutePanel');
+    if (!optPreview.active) {
+      panel.style.display = 'none';
+      return;
+    }
+    panel.style.display = 'block';
+    el('mapRouteCard').style.display = 'none';
+
+    el('btnOptStratOrder').style.display = optPreview.waypoints.length >= 3 ? 'inline-flex' : 'none';
+    document.querySelectorAll('#optStrategyBar [data-optstrat]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.optstrat === optPreview.strategy);
+    });
+
+    const candBar = el('optCandidatesBar');
+    if (optPreview.loading) {
+      el('optPanelSub').textContent = 'Alternativ və optimal yollar hesablanır...';
+      candBar.innerHTML = '';
+      el('btnOptApply').disabled = true;
+      return;
+    }
+
+    if (!optPreview.candidates.length) {
+      el('optPanelSub').textContent = 'Bu rejim üçün yol tapılmadı';
+      candBar.innerHTML = '';
+      el('btnOptApply').disabled = true;
+      return;
+    }
+
+    const activeCand = optPreview.candidates[optPreview.selectedIdx] || optPreview.candidates[0];
+    const srcTag = activeCand.sourceName || 'OSRM';
+    const durStr = activeCand.durationSec > 0 ? ` · ~${C.formatDuration(activeCand.durationSec)}` : '';
+    el('optPanelSub').textContent = `${srcTag}: ${C.formatDistance(activeCand.distanceMeters)}${durStr}`;
+    el('btnOptApply').disabled = false;
+
+    candBar.innerHTML = optPreview.candidates.map((c, idx) => {
+      const sel = idx === optPreview.selectedIdx ? 'active' : '';
+      const tm = c.durationSec > 0 ? ` · ~${C.formatDuration(c.durationSec)}` : '';
+      return `<button class="chip-btn ${sel}" data-optcand="${idx}">${escapeHtml(c.label)} (${C.formatDistance(c.distanceMeters)}${tm})</button>`;
+    }).join('');
+
+    candBar.querySelectorAll('[data-optcand]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        optPreview.selectedIdx = Number(btn.dataset.optcand) || 0;
+        renderOptPreviewPanel();
+        updateLineSourceOnly(getSelectedRoute());
+      });
+    });
+  }
+
+  async function loadOptStrategy(strategy) {
+    const r = getSelectedRoute();
+    if (!r || !optPreview.active) return;
+    optPreview.strategy = strategy || 'fastest';
+    optPreview.loading = true;
+    optPreview.candidates = [];
+    optPreview.selectedIdx = 0;
+    const seq = ++optPreview.reqSeq;
+    renderOptPreviewPanel();
+
+    try {
+      const cands = await computeOptimalCandidates(
+        optPreview.waypoints,
+        routingProfile === 'straight' ? 'car' : routingProfile,
+        optPreview.strategy,
+        true
+      );
+      if (!optPreview.active || seq !== optPreview.reqSeq) return;
+      optPreview.candidates = cands;
+      optPreview.selectedIdx = 0;
+    } catch (e) {
+      if (!optPreview.active || seq !== optPreview.reqSeq) return;
+      showToast(e.message || 'Alternativ yollar hesablanmadı');
+    } finally {
+      if (optPreview.active && seq === optPreview.reqSeq) {
+        optPreview.loading = false;
+        renderOptPreviewPanel();
+        updateLineSourceOnly(r);
+        if (map && mapLoaded && optPreview.candidates.length > 0) {
+          const bounds = new maplibregl.LngLatBounds();
+          optPreview.candidates.forEach((c) => c.coords.forEach((p) => bounds.extend([p.longitude, p.latitude])));
+          map.fitBounds(bounds, {
+            padding: { top: 90, bottom: 235, left: 45, right: 65 },
+            duration: 380,
+            maxZoom: 17,
+          });
+        }
+      }
+    }
+  }
+
+  function openOptPreview() {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length < 2) {
+      showToast('Ən azı 2 nöqtəli marşrut seçin');
+      return;
+    }
+    stopPlayback();
+    const wps = C.deriveWaypointsFromRoute(r, 14);
+    if (wps.length < 2) {
+      showToast('Kifayət qədər dayancaq nöqtəsi yoxdur');
+      return;
+    }
+    optPreview.active = true;
+    optPreview.routeId = r.id;
+    optPreview.waypoints = wps;
+    optPreview.strategy = 'fastest';
+    optPreview.candidates = [];
+    optPreview.selectedIdx = 0;
+    closeModal('toolsModal');
+    renderOptPreviewPanel();
+    loadOptStrategy('fastest');
+  }
+
+  function closeOptPreview(restoreRender) {
+    if (!optPreview.active) return;
+    optPreview.active = false;
+    optPreview.loading = false;
+    optPreview.candidates = [];
+    optPreview.reqSeq++;
+    el('optRoutePanel').style.display = 'none';
+    if (restoreRender) {
+      renderMapViewCard();
+      updateLineSourceOnly(getSelectedRoute());
+    }
+  }
+
+  function openExternalUrlBridge(url) {
+    if (hasBridge && typeof window.AndroidBridge.openExternalUrl === 'function') {
+      window.AndroidBridge.openExternalUrl(url);
+      return;
+    }
+    window.open(url, '_blank');
+  }
+
+  function launchInExternalNav(appTarget) {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length === 0) {
+      showToast('Keçid üçün marşrut seçin');
+      return;
+    }
+    const pts = r.points;
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    if (appTarget === 'waze') {
+      const fromPart = pts.length > 1 ? `&from=${start.latitude.toFixed(6)},${start.longitude.toFixed(6)}` : '';
+      const url = `https://waze.com/ul?ll=${end.latitude.toFixed(6)},${end.longitude.toFixed(6)}${fromPart}&navigate=yes`;
+      closeModal('toolsModal');
+      openExternalUrlBridge(url);
+      return;
+    }
+    const wps = C.deriveWaypointsFromRoute(r, 10);
+    const mids = wps.slice(1, -1).slice(0, 8);
+    const modeMap = { car: 'driving', foot: 'walking', bike: 'bicycling' };
+    const travelmode = modeMap[routingProfile] || 'driving';
+    let url = `https://www.google.com/maps/dir/?api=1&origin=${start.latitude.toFixed(6)},${start.longitude.toFixed(6)}&destination=${end.latitude.toFixed(6)},${end.longitude.toFixed(6)}&travelmode=${travelmode}`;
+    if (mids.length > 0) {
+      const wpStr = mids.map((m) => `${m.latitude.toFixed(6)},${m.longitude.toFixed(6)}`).join('|');
+      url += `&waypoints=${encodeURIComponent(wpStr)}`;
+    }
+    closeModal('toolsModal');
+    openExternalUrlBridge(url);
+  }
+
   // --- UI Renderers ---
   function renderMapViewCard() {
     const r = getSelectedRoute();
@@ -1180,8 +1632,18 @@
 
     if (!r) {
       stopPlayback();
+      closeOptPreview(false);
       el('mapRouteCard').style.display = 'none';
       return;
+    }
+
+    if (optPreview.active) {
+      if (optPreview.routeId !== r.id) {
+        closeOptPreview(false);
+      } else {
+        renderOptPreviewPanel();
+        return;
+      }
     }
 
     el('mapRouteCard').style.display = 'block';
@@ -1468,6 +1930,8 @@
     el('setMapProvider').value = PROVIDER_LABELS[workspace.ui.provider] ? workspace.ui.provider : 'google';
     el('setGeminiKey').value = workspace.ui.geminiKey || '';
     el('setGeminiModel').value = workspace.ui.geminiModel || 'gemini-2.5-flash';
+    el('setRouteEngine').value = workspace.ui.routeEngine || 'auto';
+    el('setGoogleRoutesKey').value = workspace.ui.googleRoutesKey || '';
     const s = workspace.settings;
     el('setSpeed').value = s.working_speed;
     el('setStride').value = s.mock_stride_frequency;
@@ -2159,6 +2623,7 @@
       '4. Hər waypoint üçün "query" sahəsinə OpenStreetMap Nominatim-də asan tapılan konkret yer adı yaz (məsələn: "Hökməli, Abşeron, Azərbaycan", "KFC Xırdalan, Azərbaycan", "Masazır, Abşeron, Azərbaycan", "20 Yanvar metrosu, Bakı, Azərbaycan").',
       '5. Əgər mətn koordinat ehtiva edirsə "query"-ə koordinatı yaz. Ehtiyat üçün təxmini "lat" və "lon" da verə bilərsən.',
       '6. "profile" dəyəri "car", "foot", "bike" və ya "straight" olmalıdır (susmaya görə "car").',
+      '7. "strategy" dəyəri "fastest", "shortest", "no_highways" və ya "optimize_order" olmalıdır (məs. "ən qısa" -> "shortest", "magistralsız" -> "no_highways", "ardıcıllığı optimallaşdır" -> "optimize_order", əks halda "fastest").',
       ctxLines.join('\n'),
       'İstifadəçi sorğusu: ' + userPrompt,
     ].filter(Boolean).join('\n');
@@ -2186,6 +2651,7 @@
                   properties: {
                     name: { type: 'STRING' },
                     profile: { type: 'STRING', enum: ['car', 'foot', 'bike', 'straight'] },
+                    strategy: { type: 'STRING', enum: ['fastest', 'shortest', 'no_highways', 'optimize_order'] },
                     addReverseCopy: { type: 'BOOLEAN' },
                     waypoints: {
                       type: 'ARRAY',
@@ -2266,23 +2732,27 @@
           continue;
         }
 
-        setAiStatus(`Küçə yolu çəkilir: ${rName}...`, false);
+        setAiStatus(`Optimal yol çəkilir: ${rName}...`, false);
+        const strat = ['fastest', 'shortest', 'no_highways', 'optimize_order'].includes(spec.strategy) ? spec.strategy : 'fastest';
         const fwdRoute = C.createEmptyRoute(rName, [], i);
-        let fwdCoords;
+        let fwdCoords = resolvedWps;
+        let finalWps = resolvedWps;
         try {
-          fwdCoords = await fetchOsrmPolyline(resolvedWps, prof);
-        } catch (e) {
-          fwdCoords = resolvedWps;
-        }
-        coordsToPointsWithWaypoints(fwdRoute, fwdCoords, resolvedWps);
+          const cands = await computeOptimalCandidates(resolvedWps, prof, strat, false);
+          if (cands && cands[0]) {
+            fwdCoords = cands[0].coords;
+            finalWps = cands[0].waypoints || resolvedWps;
+          }
+        } catch (e) {}
+        coordsToPointsWithWaypoints(fwdRoute, fwdCoords, finalWps);
         created.push(fwdRoute);
 
         if (spec.addReverseCopy) {
           setAiStatus(`Əks istiqamət çəkilir: ${rName} (Tərs)...`, false);
-          const revWps = resolvedWps.slice().reverse();
+          const revWps = finalWps.slice().reverse();
           const revRoute = C.createEmptyRoute(`${rName} (Tərs)`, [], i + 50);
           try {
-            const revCoords = await fetchOsrmPolyline(revWps, prof);
+            const revCoords = await fetchOsrmPolyline(revWps, prof, strat === 'optimize_order' ? 'fastest' : strat);
             coordsToPointsWithWaypoints(revRoute, revCoords, revWps);
           } catch (e) {
             const fallbackRev = C.reverseRoute(fwdRoute);
@@ -2351,6 +2821,10 @@
     }
     if (playback.active) {
       stopPlayback();
+      return 'handled';
+    }
+    if (optPreview.active) {
+      closeOptPreview(true);
       return 'handled';
     }
     if (activeTab === 'map') {
@@ -2643,13 +3117,29 @@
   el('btnThemeDark').addEventListener('click', () => applyTheme('dark', true));
   el('btnThemeLight').addEventListener('click', () => applyTheme('light', true));
 
-  el('btnToggleGeminiKey').addEventListener('click', () => {
-    const inp = el('setGeminiKey');
-    const isVis = inp.type === 'password';
-    inp.type = isVis ? 'text' : 'password';
-    const btn = el('btnToggleGeminiKey');
-    btn.classList.toggle('active', isVis);
-    if (!btn.querySelector('svg')) btn.textContent = isVis ? 'Gizlət' : 'Göstər';
+  function bindSecretToggle(inputId, btnId) {
+    el(btnId).addEventListener('click', () => {
+      const inp = el(inputId);
+      const isVis = inp.type === 'password';
+      inp.type = isVis ? 'text' : 'password';
+      const btn = el(btnId);
+      btn.classList.toggle('active', isVis);
+      if (!btn.querySelector('svg')) btn.textContent = isVis ? 'Gizlət' : 'Göstər';
+    });
+  }
+  bindSecretToggle('setGeminiKey', 'btnToggleGeminiKey');
+  bindSecretToggle('setGoogleRoutesKey', 'btnToggleGoogleKey');
+
+  el('setRouteEngine').addEventListener('change', () => {
+    workspace.ui.routeEngine = el('setRouteEngine').value || 'auto';
+    schedulePersist();
+    showToast('Marşrut mühərriki yeniləndi');
+  });
+  el('btnSaveRouteEngine').addEventListener('click', () => {
+    workspace.ui.routeEngine = el('setRouteEngine').value || 'auto';
+    workspace.ui.googleRoutesKey = el('setGoogleRoutesKey').value.trim();
+    schedulePersist();
+    showToast('Mühərrik və Google Routes açarı saxlanıldı');
   });
   el('setGeminiModel').addEventListener('change', () => {
     workspace.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
@@ -2740,7 +3230,28 @@
     if (cb) cb();
   });
 
+  // Optimal Preview Panel Actions
+  document.querySelectorAll('#optStrategyBar [data-optstrat]').forEach((btn) => {
+    btn.addEventListener('click', () => loadOptStrategy(btn.dataset.optstrat));
+  });
+  el('btnOptCancel').addEventListener('click', () => closeOptPreview(true));
+  el('btnOptCancelFoot').addEventListener('click', () => closeOptPreview(true));
+  el('btnOptApply').addEventListener('click', () => {
+    const r = getSelectedRoute();
+    const cand = optPreview.candidates[optPreview.selectedIdx];
+    if (!r || !cand) return;
+    pushUndo();
+    coordsToPointsWithWaypoints(r, cand.coords, cand.waypoints || optPreview.waypoints);
+    closeOptPreview(false);
+    schedulePersist();
+    renderAll(true);
+    showToast(`Tətbiq edildi: ${cand.label} (${C.formatDistance(cand.distanceMeters)})`);
+  });
+
   // Tools actions
+  el('btnOpenOptimize').addEventListener('click', openOptPreview);
+  el('btnOpenGoogleMaps').addEventListener('click', () => launchInExternalNav('google'));
+  el('btnOpenWaze').addEventListener('click', () => launchInExternalNav('waze'));
   el('btnSaveRename').addEventListener('click', () => {
     const r = getSelectedRoute();
     const nv = el('toolRouteName').value.trim();

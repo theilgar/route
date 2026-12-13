@@ -792,6 +792,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void openExternalUrl(String urlStr) {
+            runOnUiThread(() -> {
+                if (urlStr == null || urlStr.trim().isEmpty()) return;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(urlStr.trim()));
+                    startActivity(intent);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Xarici tətbiq tapılmadı", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void showToast(String msg) {
             runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show());
         }

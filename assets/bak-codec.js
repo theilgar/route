@@ -740,6 +740,33 @@
     };
   }
 
+  function decodePolyline(str, precision) {
+    if (!str || typeof str !== 'string') return [];
+    const factor = precision || 1e6;
+    const out = [];
+    let index = 0;
+    let lat = 0;
+    let lon = 0;
+    while (index < str.length) {
+      for (let k = 0; k < 2; k++) {
+        let shift = 0;
+        let result = 0;
+        let byte;
+        do {
+          if (index >= str.length) return out;
+          byte = str.charCodeAt(index++) - 63;
+          result |= (byte & 0x1f) << shift;
+          shift += 5;
+        } while (byte >= 0x20);
+        const delta = (result & 1) ? ~(result >> 1) : (result >> 1);
+        if (k === 0) lat += delta;
+        else lon += delta;
+      }
+      out.push({ latitude: lat / factor, longitude: lon / factor });
+    }
+    return out;
+  }
+
   global.BakCodec = {
     DEFAULT_HEADER,
     DEFAULT_ROUTE_SETTINGS,
@@ -766,5 +793,6 @@
     applyGpsJitter,
     buildCumulativeDistances,
     sampleAtDistance,
+    decodePolyline,
   };
 })(window);

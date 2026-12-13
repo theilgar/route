@@ -115,6 +115,30 @@
         </button>
       </div>
     </div>
+
+    <!-- Optimal / Alternative Route Preview Panel -->
+    <div id="optRoutePanel" class="sheet-card" style="display:none">
+      <div class="route-card-head">
+        <div class="route-card-info" style="cursor:default">
+          <div id="optPanelTitle" class="card-title">Optimal / Alternativ Yollar</div>
+          <div id="optPanelSub" class="card-sub">Mühərrik hazırlanır...</div>
+        </div>
+        <button id="btnOptCancel" class="icon-close" title="Ləğv et" aria-label="Ləğv et">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="optStrategyBar" class="ai-chips" style="margin-top:10px">
+        <button class="chip-btn active" data-optstrat="fastest">Ən sürətli</button>
+        <button class="chip-btn" data-optstrat="shortest">Ən qısa</button>
+        <button class="chip-btn" data-optstrat="no_highways">Magistralsız</button>
+        <button id="btnOptStratOrder" class="chip-btn" data-optstrat="optimize_order">Dayancaqları sırala</button>
+      </div>
+      <div id="optCandidatesBar" class="ai-chips" style="margin-top:8px"></div>
+      <div class="grid-2" style="margin-top:10px">
+        <button id="btnOptCancelFoot" class="btn btn-secondary">Ləğv et</button>
+        <button id="btnOptApply" class="btn btn-primary" disabled>Seçilmişi tətbiq et</button>
+      </div>
+    </div>
   </div>
 
   <!-- ========== FOCUSED EDITOR OVERLAY (replaces Bottom Nav when editing) ========== -->
@@ -331,6 +355,27 @@
         <div class="muted-note">Açar yalnız cihazda saxlanılır və birbaşa Google Gemini-yə göndərilir.</div>
       </div>
 
+      <div class="settings-card">
+        <div class="settings-card-title">Optimal Yol Mühərriki (OSRM / Valhalla / Google)</div>
+        <div class="field-group">
+          <label>Əsas Marşrut Mühərriki</label>
+          <select id="setRouteEngine">
+            <option value="auto">Pulsuz Hibrid (OSRM + Valhalla)</option>
+            <option value="valhalla">Valhalla (Ən qısa / Magistralsız)</option>
+            <option value="google">Google Routes API (Real Tıxac — Açarla)</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label>Google Routes API Açarı (İstəyə bağlı)</label>
+          <div class="inline-row">
+            <input id="setGoogleRoutesKey" type="password" placeholder="AIza... (Google Cloud Routes API)" />
+            <button id="btnToggleGoogleKey" class="btn btn-secondary btn-sm">Göstər</button>
+          </div>
+        </div>
+        <button id="btnSaveRouteEngine" class="btn btn-primary">Mühərrik Açarını Saxla</button>
+        <div class="muted-note">Google Routes API açarı yoxdursa və ya xəta verərsə, tətbiq avtomatik pulsuz OSRM / Valhalla ilə işləyir.</div>
+      </div>
+
       <details class="settings-card adv-details">
         <summary class="adv-summary">
           <span>Qabaqcıl: Fake Location (.bak) parametrləri</span>
@@ -436,11 +481,19 @@
           <button id="btnSaveRename" class="btn btn-primary">Saxla</button>
         </div>
       </div>
+      <button id="btnOpenOptimize" class="btn btn-primary btn-lg">
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Optimal / Alternativ Yol Seç
+      </button>
       <div class="grid-2">
         <button id="btnReverseRoute" class="btn btn-secondary">Tərsinə çevir</button>
         <button id="btnDuplicateRoute" class="btn btn-secondary">Dublikat yarat</button>
         <button id="btnRerouteAll" class="btn btn-secondary">Yolla yenidən çək</button>
         <button id="btnJitterRoute" class="btn btn-secondary">GPS titrəmə ±2.5m</button>
+      </div>
+      <div class="grid-2">
+        <button id="btnOpenGoogleMaps" class="btn btn-secondary">Google Maps-da aç</button>
+        <button id="btnOpenWaze" class="btn btn-secondary">Waze-də aç</button>
       </div>
       <div class="field-group">
         <label>Nöqtələri sıxlaşdır (metr)</label>
