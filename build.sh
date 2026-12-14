@@ -31,38 +31,61 @@ mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
 echo "[1/6] Compiling resources with aapt2..."
 aapt2 compile --dir "$ROOT/res" -o "$BUILD/res.zip"
 
-echo "[2/6] Linking APK and assets..."
+echo "[2/6] Linking APK resources..."
 aapt2 link \
   -o "$BUILD/base.apk" \
   -I "$SDK_JAR" \
   --manifest "$ROOT/AndroidManifest.xml" \
-  -A "$ROOT/assets" \
   --java "$BUILD/gen" \
   --min-sdk-version 24 \
   --target-sdk-version 34 \
   "$BUILD/res.zip"
 
-echo "[3/6] Compiling Java sources..."
+KOTLIN_STDLIB="${KOTLIN_STDLIB:-}"
+if [ -z "$KOTLIN_STDLIB" ] || [ ! -f "$KOTLIN_STDLIB" ]; then
+  KOTLINC_BIN="$(command -v kotlinc || true)"
+  if [ -n "$KOTLINC_BIN" ]; then
+    CAND="$(cd "$(dirname "$KOTLINC_BIN")/.." && pwd)/lib/kotlin-stdlib.jar"
+    [ -f "$CAND" ] && KOTLIN_STDLIB="$CAND"
+  fi
+fi
+if [ -z "$KOTLIN_STDLIB" ] || [ ! -f "$KOTLIN_STDLIB" ]; then
+  KOTLIN_STDLIB="/data/data/com.termux/files/usr/opt/kotlin/lib/kotlin-stdlib.jar"
+fi
+if [ ! -f "$KOTLIN_STDLIB" ]; then
+  echo "ERROR: kotlin-stdlib.jar tapılmadı. Termux-da 'pkg install kotlin' icra edin." >&2
+  exit 1
+fi
+
+echo "[3/6] Compiling R.java and Pure Kotlin sources..."
 javac \
   -source 11 -target 11 \
   -Xlint:-options \
   -cp "$SDK_JAR" \
   -d "$BUILD/classes" \
-  $(find "$BUILD/gen" "$ROOT/src" -name "*.java")
+  $(find "$BUILD/gen" -name "*.java")
 
-echo "[4/6] Dexing bytecode with d8..."
+kotlinc \
+  -J-Xmx768m \
+  -jvm-target 11 \
+  -cp "$SDK_JAR:$BUILD/classes" \
+  -d "$BUILD/classes" \
+  $(find "$ROOT/src" -name "*.kt")
+
+echo "[4/6] Dexing bytecode + kotlin-stdlib with d8..."
 d8 \
   --lib "$SDK_JAR" \
   --min-api 24 \
   --release \
   --output "$BUILD/dex" \
-  $(find "$BUILD/classes" -name "*.class")
+  $(find "$BUILD/classes" -name "*.class") \
+  "$KOTLIN_STDLIB"
 
-echo "[5/6] Packaging classes.dex and 4-byte aligning stored entries..."
-python3 - "$BUILD/base.apk" "$BUILD/dex/classes.dex" "$BUILD/aligned.apk" <<'PY'
-import sys, zipfile, struct, zlib
+echo "[5/6] Packaging DEX files and 4-byte aligning stored entries..."
+python3 - "$BUILD/base.apk" "$BUILD/dex" "$BUILD/aligned.apk" <<'PY'
+import sys, zipfile, struct, zlib, os, glob
 
-base_apk, dex_path, out_apk = sys.argv[1], sys.argv[2], sys.argv[3]
+base_apk, dex_dir, out_apk = sys.argv[1], sys.argv[2], sys.argv[3]
 
 entries = []
 with zipfile.ZipFile(base_apk, 'r') as zin:
@@ -74,8 +97,11 @@ with zipfile.ZipFile(base_apk, 'r') as zin:
             compress = info.compress_type
         entries.append((info.filename, data, compress))
 
-with open(dex_path, 'rb') as f:
-    entries.append(('classes.dex', f.read(), zipfile.ZIP_STORED))
+dex_files = sorted(glob.glob(os.path.join(dex_dir, 'classes*.dex')))
+assert dex_files, f"No classes*.dex found in {dex_dir}"
+for df in dex_files:
+    with open(df, 'rb') as f:
+        entries.append((os.path.basename(df), f.read(), zipfile.ZIP_STORED))
 
 dos_time = 0x0821  # 01:01:02
 dos_date = 0x0221  # 1981-01-01
