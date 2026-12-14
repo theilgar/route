@@ -515,7 +515,7 @@ body.is-editing .map-fabs {
   bottom: calc(146px + var(--safe-bottom));
 }
 body.is-editing.is-shortcut .map-fabs {
-  bottom: calc(280px + var(--safe-bottom));
+  bottom: calc(300px + var(--safe-bottom));
 }
 body.is-editing.is-shortcut .editor-dock {
   gap: 7px;
@@ -747,78 +747,35 @@ body.is-editing.is-shortcut .editor-dock {
 .sc-range-wrap {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   padding: 2px 0;
 }
-.sc-range-meta {
+.sc-slider-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.sc-range-hint {
-  color: var(--text-muted);
-  font-weight: 600;
+  gap: 8px;
 }
 .sc-tag {
-  padding: 2px 7px;
+  min-width: 56px;
+  text-align: center;
+  padding: 3px 7px;
   border-radius: 999px;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 .sc-tag-1 { background: #0284c7; }
 .sc-tag-2 { background: #10b981; }
-.sc-dual-track {
-  position: relative;
-  height: 26px;
-  display: flex;
-  align-items: center;
-}
-.sc-track-bg {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-}
-.sc-track-fill {
-  position: absolute;
-  height: 6px;
-  border-radius: 999px;
-  background: #f97316;
-  pointer-events: none;
-}
-.sc-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  margin: 0;
-  background: transparent;
-  -webkit-appearance: none;
-  appearance: none;
-  pointer-events: none;
-}
-.sc-range::-webkit-slider-runnable-track {
-  height: 6px;
-  background: transparent;
-}
-.sc-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 24px;
+.sc-slider {
+  flex: 1;
+  min-width: 0;
   height: 24px;
-  margin-top: -9px;
-  border-radius: 50%;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
-  pointer-events: auto;
+  margin: 0;
   cursor: pointer;
 }
-.sc-range-1::-webkit-slider-thumb { background: #0284c7; }
-.sc-range-2::-webkit-slider-thumb { background: #10b981; }
+.sc-slider-1 { accent-color: #0284c7; }
+.sc-slider-2 { accent-color: #10b981; }
 
 .editor-sub-controls {
   display: flex;

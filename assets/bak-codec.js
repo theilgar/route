@@ -18,8 +18,11 @@
     mock_repeat_interval: 0,
   };
 
+  let _lastGenId = 0;
   function generateId(offset) {
-    return String(Date.now() + (offset || 0));
+    const base = Date.now() + Math.trunc(Number(offset) || 0);
+    _lastGenId = base > _lastGenId ? base : _lastGenId + 1;
+    return String(_lastGenId);
   }
 
   function cloneJson(obj) {

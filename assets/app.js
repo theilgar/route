@@ -87,9 +87,9 @@
     });
   }
 
-  function httpGetText(url) {
+  function httpGetText(url, timeoutMs) {
     if (hasBridge && typeof window.AndroidBridge.nativeHttpGet === 'function') {
-      return sendBridgeHttp(18000, 'Sorğu vaxtı bitdi', (reqId) => {
+      return sendBridgeHttp(timeoutMs || 25000, 'Sorğu vaxtı bitdi', (reqId) => {
         window.AndroidBridge.nativeHttpGet(reqId, url);
       });
     }
@@ -392,14 +392,14 @@
           type: 'line',
           source: 'alt-route-lines',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#38bdf8', 'line-width': 28, 'line-opacity': 0.005 },
+          paint: { 'line-color': '#38bdf8', 'line-width': 28, 'line-opacity': 0.02 },
         },
         {
           id: 'route-line-hit',
           type: 'line',
           source: 'route-line',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#10b981', 'line-width': 24, 'line-opacity': 0.005 },
+          paint: { 'line-color': '#10b981', 'line-width': 24, 'line-opacity': 0.02 },
         },
         {
           id: 'route-midpoints-circle',
@@ -510,7 +510,9 @@
   }
   if (typeof appState.ui.geminiKey !== 'string') appState.ui.geminiKey = '';
   else appState.ui.geminiKey = sanitizeApiKey(appState.ui.geminiKey);
-  if (!appState.ui.geminiModel) appState.ui.geminiModel = 'auto';
+  if (!appState.ui.geminiModel || appState.ui.geminiModel === 'gemini-2.0-flash') {
+    appState.ui.geminiModel = 'auto';
+  }
   if (!['auto', 'valhalla', 'google'].includes(appState.ui.routeEngine)) appState.ui.routeEngine = 'auto';
   if (typeof appState.ui.googleRoutesKey !== 'string') appState.ui.googleRoutesKey = '';
 
@@ -518,6 +520,7 @@
   let mapLoaded = false;
   let pendingFitAfterLoad = false;
   let lastTileWarnAt = 0;
+  let isDraggingShortcutPin = false;
   let activeDomMarkers = [];
   let selectedVertexDragMarker = null;
   let searchMarker = null;
@@ -597,11 +600,17 @@
             return;
           }
           if (editorActive && editMode === 'shortcut' && shortcutState.sub === 'alt' && Number.isInteger(candIdx) && shortcutState.candidates[candIdx]) {
-            shortcutState.selectedIdx = candIdx;
-            renderEditorUi();
-            renderMapGeometry();
-            showToast('Alternativ yol seçildi');
-            return;
+            const selCand = shortcutState.candidates[shortcutState.selectedIdx];
+            const altCand = shortcutState.candidates[candIdx];
+            const dSel = selCand ? minDistToCoordsMeters(selCand.coords, ev.lngLat.lat, ev.lngLat.lng) : Infinity;
+            const dAlt = minDistToCoordsMeters(altCand.coords, ev.lngLat.lat, ev.lngLat.lng);
+            if (dAlt < dSel - 10) {
+              shortcutState.selectedIdx = candIdx;
+              renderEditorUi();
+              renderMapGeometry();
+              showToast('Alternativ yol seçildi');
+              return;
+            }
           }
         }
       }
@@ -669,9 +678,12 @@
     });
 
     map.on('moveend', () => {
-      if (editorActive && editMode === 'vertex') {
+      if (!editorActive) return;
+      if (editMode === 'vertex') {
         const r = getSelectedRoute();
         if (r) updateVertexGpuLayers(r);
+      } else if (editMode === 'shortcut' && shortcutState.sub === 'alt' && !shortcutState.loading && !isDraggingShortcutPin) {
+        renderMapGeometry();
       }
     });
 
@@ -835,6 +847,22 @@
     schedulePersist();
   }
 
+  function syncEditorLayoutMetrics() {
+    const fabs = el('mapFabs');
+    if (!fabs) return;
+    if (!editorActive) {
+      fabs.style.bottom = '';
+      return;
+    }
+    const dock = el('editorDock');
+    if (!dock || dock.style.display === 'none') return;
+    const rect = dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
+    if (rect && rect.height > 0 && window.innerHeight > 0) {
+      const bottomPx = Math.max(146, Math.round(window.innerHeight - rect.top + 10));
+      fabs.style.bottom = `${bottomPx}px`;
+    }
+  }
+
   // --- Screen / Navigation Controller ---
   function updateChromeVisibility() {
     const onMap = !editorActive && activeTab === 'map';
@@ -860,6 +888,7 @@
     document.querySelectorAll('.nav-tab').forEach((btn) => {
       btn.classList.toggle('active', !editorActive && btn.dataset.tab === activeTab);
     });
+    requestAnimationFrame(syncEditorLayoutMetrics);
   }
 
   function openMapView(shouldFit) {
@@ -1491,7 +1520,16 @@
     if (r && r.points && r.points.length >= 2) {
       shortcutState.routeId = r.id;
       shortcutState.startIdx = 0;
-      shortcutState.endIdx = r.points.length - 1;
+      const lastIdx = r.points.length - 1;
+      const dEnd = C.haversineMeters(
+        r.points[0].latitude,
+        r.points[0].longitude,
+        r.points[lastIdx].latitude,
+        r.points[lastIdx].longitude
+      );
+      shortcutState.endIdx = (r.points.length >= 6 && dEnd < 50)
+        ? Math.max(1, Math.floor(lastIdx * 0.65))
+        : lastIdx;
       shortcutState.profile = routingProfile === 'straight' ? 'car' : routingProfile;
       shortcutState.strategy = 'shortest';
     } else {
@@ -1499,6 +1537,19 @@
       shortcutState.startIdx = 0;
       shortcutState.endIdx = 0;
     }
+  }
+
+  function minDistToCoordsMeters(coords, lat, lon) {
+    if (!coords || !coords.length) return Infinity;
+    const step = Math.max(1, Math.floor(coords.length / 80));
+    let best = Infinity;
+    for (let i = 0; i < coords.length; i += step) {
+      const d = C.haversineMeters(lat, lon, coords[i].latitude, coords[i].longitude);
+      if (d < best) best = d;
+    }
+    const last = coords[coords.length - 1];
+    const dLast = C.haversineMeters(lat, lon, last.latitude, last.longitude);
+    return Math.min(best, dLast);
   }
 
   function nearestIndexInRange(points, lat, lon, minIdx, maxIdx) {
@@ -1535,15 +1586,6 @@
     re.min = '0';
     re.max = String(maxI);
     re.value = String(eIdx);
-
-    rs.style.zIndex = (shortcutState.activeHandle === 1 || sIdx >= maxI - 2) ? '4' : '2';
-    re.style.zIndex = '3';
-
-    const leftPct = maxI > 0 ? (sIdx / maxI) * 100 : 0;
-    const rightPct = maxI > 0 ? (eIdx / maxI) * 100 : 100;
-    const fill = el('scTrackFill');
-    fill.style.left = `${leftPct.toFixed(2)}%`;
-    fill.style.width = `${Math.max(1, rightPct - leftPct).toFixed(2)}%`;
 
     el('scRangeStartLbl').textContent = `1: #${sIdx + 1}`;
     el('scRangeEndLbl').textContent = `2: #${eIdx + 1}`;
@@ -1973,13 +2015,24 @@
         candCoords.length - 1
       );
     }
+    const bounds = (map && mapLoaded && typeof map.getBounds === 'function') ? map.getBounds() : null;
     const mids = [];
     const cap = Math.min(6, wps.length - 1);
     for (let k = 0; k < cap; k++) {
       const a = anchorIdxs[k];
       const b = anchorIdxs[k + 1];
-      const midIdx = Math.floor((a + b) / 2);
-      const coord = candCoords[midIdx] || {
+      let chosenIdx = Math.floor((a + b) / 2);
+      if (bounds && candCoords[chosenIdx] && !bounds.contains([candCoords[chosenIdx].longitude, candCoords[chosenIdx].latitude])) {
+        const visIdxs = [];
+        for (let ci = a; ci <= b; ci++) {
+          const p = candCoords[ci];
+          if (bounds.contains([p.longitude, p.latitude])) visIdxs.push(ci);
+        }
+        if (visIdxs.length > 0) {
+          chosenIdx = visIdxs[Math.floor(visIdxs.length / 2)];
+        }
+      }
+      const coord = candCoords[chosenIdx] || {
         latitude: (wps[k].latitude + wps[k + 1].latitude) / 2,
         longitude: (wps[k].longitude + wps[k + 1].longitude) / 2,
       };
@@ -2129,6 +2182,7 @@
         let wasDragged = false;
         mk.on('dragstart', () => {
           wasDragged = true;
+          isDraggingShortcutPin = true;
           shortcutState.activeHandle = h.num;
         });
         mk.on('drag', () => {
@@ -2141,6 +2195,7 @@
           updateShortcutLiveDrag(r, false);
         });
         mk.on('dragend', () => {
+          isDraggingShortcutPin = false;
           const curIdx = h.num === 1 ? shortcutState.startIdx : shortcutState.endIdx;
           const snapped = r.points[curIdx];
           if (snapped) mk.setLngLat([snapped.longitude, snapped.latitude]);
@@ -2185,6 +2240,7 @@
           const origLon = vp.longitude;
           vMk.on('dragstart', () => {
             dragged = true;
+            isDraggingShortcutPin = true;
             preDragVia = C.cloneJson(shortcutState.viaPoints);
           });
           vMk.on('drag', () => {
@@ -2193,6 +2249,7 @@
             rubberBandShortcutLine(r, temp);
           });
           vMk.on('dragend', () => {
+            isDraggingShortcutPin = false;
             const p = vMk.getLngLat();
             if (C.haversineMeters(origLat, origLon, p.lat, p.lng) > 0.3) {
               if (preDragVia) pushViaUndo(preDragVia);
@@ -2230,6 +2287,7 @@
               let preDragVia = null;
               rMk.on('dragstart', () => {
                 dragged = true;
+                isDraggingShortcutPin = true;
                 preDragVia = C.cloneJson(shortcutState.viaPoints);
               });
               rMk.on('drag', () => {
@@ -2239,6 +2297,7 @@
                 rubberBandShortcutLine(r, temp);
               });
               rMk.on('dragend', () => {
+                isDraggingShortcutPin = false;
                 const p = rMk.getLngLat();
                 if (C.haversineMeters(m.coord.latitude, m.coord.longitude, p.lat, p.lng) > 0.3) {
                   if (preDragVia) pushViaUndo(preDragVia);
@@ -2699,6 +2758,7 @@
     const r = getSelectedRoute();
     renderShortcutFooter(r);
     syncShortcutSliderDom(r);
+    requestAnimationFrame(syncEditorLayoutMetrics);
 
     if (editMode === 'shortcut') {
       bar.style.display = 'flex';
@@ -3087,7 +3147,13 @@
     }
     const bounds = new maplibregl.LngLatBounds();
     r.points.forEach((p) => bounds.extend([p.longitude, p.latitude]));
-    const bottomPad = editorActive ? (editMode === 'shortcut' ? 285 : 170) : 155;
+    const activePanel = editorActive
+      ? el('editorDock')
+      : (optPreview.active ? el('optRoutePanel') : el('mapRouteCard'));
+    const rectH = activePanel && activePanel.getBoundingClientRect ? activePanel.getBoundingClientRect().height : 0;
+    const bottomPad = rectH > 0
+      ? Math.round(rectH + 28)
+      : (editorActive ? (editMode === 'shortcut' ? 295 : 170) : 155);
     map.fitBounds(bounds, {
       padding: { top: 90, bottom: bottomPad, left: 45, right: 65 },
       duration: 420,
@@ -3908,7 +3974,7 @@
     const isKeyError = isKeyInvalid || isKeyBlocked;
     const isModelError = status === 404 || low.includes('is not found') || low.includes('not supported for generatecontent');
     const isQuotaError = status === 429 || reason === 'RESOURCE_EXHAUSTED' || low.includes('quota');
-    const isSchemaError = status === 400 && !isKeyError && (low.includes('schema') || low.includes('unknown name') || low.includes('thinking') || low.includes('generation_config'));
+    const isSchemaError = status === 400 && !isKeyError;
 
     let displayMsg = rawMsg;
     if (isKeyInvalid) {
@@ -3933,6 +3999,7 @@
   }
 
   function rankGeminiModel(name) {
+    if (/(?:-exp|thinking|learnlm|-live|preview-0)/i.test(name)) return 220;
     const prefs = [
       'gemini-3.8-flash',
       'gemini-3.6-flash',
@@ -3941,7 +4008,6 @@
       'gemini-3-flash',
       'gemini-2.5-flash',
       'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
       'gemini-2.5-pro',
     ];
     const idx = prefs.indexOf(name);
@@ -3951,7 +4017,8 @@
     if (/flash/i.test(name)) return 40;
     if (/gemini-3/i.test(name)) return 50;
     if (/gemini-2\.5/i.test(name)) return 60;
-    return 100;
+    if (/2\.0-flash/i.test(name)) return 90;
+    return 120;
   }
 
   async function discoverGeminiModels(apiKey) {
@@ -4163,11 +4230,11 @@
     async function callGeminiModel(modelName, useSchema) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
       const genCfg = {
-        temperature: 0.2,
         maxOutputTokens: 4096,
-        responseMimeType: 'application/json',
       };
       if (useSchema) {
+        genCfg.temperature = 0.2;
+        genCfg.responseMimeType = 'application/json';
         genCfg.responseSchema = {
           type: 'OBJECT',
           properties: {
@@ -4278,7 +4345,12 @@
       const finishReason = data.candidates && data.candidates[0] && data.candidates[0].finishReason;
       if (!rawText) throw new Error('AI boş cavab qaytardı' + (finishReason ? ` (${finishReason})` : ''));
 
-      const cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      let cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      const firstBrace = cleanedJson.indexOf('{');
+      const lastBrace = cleanedJson.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        cleanedJson = cleanedJson.slice(firstBrace, lastBrace + 1);
+      }
       const plan = JSON.parse(cleanedJson);
       if (!plan || !Array.isArray(plan.routes) || plan.routes.length === 0) {
         throw new Error('AI marşrut siyahısı qaytarmadı');
@@ -4777,6 +4849,7 @@
   }
   bindSecretToggle('setGeminiKey', 'btnToggleGeminiKey');
   bindSecretToggle('setGoogleRoutesKey', 'btnToggleGoogleKey');
+  bindSecretToggle('aiQuickKeyInput', 'btnToggleAiQuickKey');
 
   el('setRouteEngine').addEventListener('change', () => {
     appState.ui.routeEngine = el('setRouteEngine').value || 'auto';

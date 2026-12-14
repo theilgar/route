@@ -182,16 +182,13 @@
     </div>
     <div id="editorSubControls" class="editor-sub-controls"></div>
     <div id="shortcutRangeWrap" class="sc-range-wrap" style="display:none">
-      <div class="sc-range-meta">
+      <div class="sc-slider-row">
         <span id="scRangeStartLbl" class="sc-tag sc-tag-1">1: #1</span>
-        <span class="sc-range-hint">1–2 aralığı sürgüsü</span>
-        <span id="scRangeEndLbl" class="sc-tag sc-tag-2">2: #2</span>
+        <input id="scRangeStart" class="sc-slider sc-slider-1" type="range" min="0" max="1" value="0">
       </div>
-      <div class="sc-dual-track">
-        <div class="sc-track-bg"></div>
-        <div id="scTrackFill" class="sc-track-fill"></div>
-        <input id="scRangeStart" class="sc-range sc-range-1" type="range" min="0" max="1" value="0">
-        <input id="scRangeEnd" class="sc-range sc-range-2" type="range" min="0" max="1" value="1">
+      <div class="sc-slider-row">
+        <span id="scRangeEndLbl" class="sc-tag sc-tag-2">2: #2</span>
+        <input id="scRangeEnd" class="sc-slider sc-slider-2" type="range" min="0" max="1" value="1">
       </div>
     </div>
     <div id="shortcutAltCands" class="editor-sub-controls" style="display:none"></div>
@@ -638,6 +635,7 @@
         <div class="muted-note">Gemini API açarını daxil edin və ya yoxlayın (Google AI Studio AIza...):</div>
         <div class="inline-row" style="margin-top:8px">
           <input id="aiQuickKeyInput" type="password" placeholder="AIza..." />
+          <button id="btnToggleAiQuickKey" class="btn btn-secondary btn-sm">Göstər</button>
           <button id="btnAiSaveQuickKey" class="btn btn-primary btn-sm">Saxla</button>
         </div>
         <button id="btnAiGoSettings" class="btn btn-secondary btn-sm" style="margin-top:8px">Ayarlara keç</button>
