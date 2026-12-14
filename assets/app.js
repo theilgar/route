@@ -199,8 +199,11 @@
     strategy: 'shortest', // 'shortest' | 'fastest' | 'no_highways'
     candidates: [],
     selectedIdx: 0,
+    computedSpanKey: '',
     loading: false,
     reqSeq: 0,
+    marker1: null,
+    marker2: null,
   };
 
   const optPreview = {
@@ -335,24 +338,13 @@
           id: 'old-span-line-layer',
           type: 'line',
           source: 'old-span-line',
+          filter: ['!=', ['get', 'kind'], 'pick'],
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: {
             'line-color': '#ef4444',
             'line-width': 4,
-            'line-opacity': 0.78,
+            'line-opacity': 0.8,
             'line-dasharray': [2, 1.4],
-          },
-        },
-        {
-          id: 'alt-route-lines-layer',
-          type: 'line',
-          source: 'alt-route-lines',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': '#60a5fa',
-            'line-width': 4.5,
-            'line-opacity': 0.72,
-            'line-dasharray': [2, 1.5],
           },
         },
         {
@@ -360,7 +352,19 @@
           type: 'line',
           source: 'route-line',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#064e3b', 'line-width': 9, 'line-opacity': 0.5 },
+          paint: { 'line-color': '#064e3b', 'line-width': 8, 'line-opacity': 0.45 },
+        },
+        {
+          id: 'alt-route-lines-layer',
+          type: 'line',
+          source: 'alt-route-lines',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#38bdf8',
+            'line-width': 5.5,
+            'line-opacity': 0.9,
+            'line-dasharray': [2, 1.4],
+          },
         },
         {
           id: 'route-line-main',
@@ -368,6 +372,32 @@
           source: 'route-line',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': '#10b981', 'line-width': 5, 'line-opacity': 0.96 },
+        },
+        {
+          id: 'pick-span-line-layer',
+          type: 'line',
+          source: 'old-span-line',
+          filter: ['==', ['get', 'kind'], 'pick'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#f97316',
+            'line-width': 6.5,
+            'line-opacity': 0.98,
+          },
+        },
+        {
+          id: 'alt-route-lines-hit',
+          type: 'line',
+          source: 'alt-route-lines',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#38bdf8', 'line-width': 28, 'line-opacity': 0.005 },
+        },
+        {
+          id: 'route-line-hit',
+          type: 'line',
+          source: 'route-line',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#10b981', 'line-width': 24, 'line-opacity': 0.005 },
         },
         {
           id: 'route-midpoints-circle',
@@ -550,6 +580,29 @@
         return;
       }
       closePopovers();
+
+      if (mapLoaded && (optPreview.active || (editorActive && editMode === 'shortcut' && shortcutState.sub === 'alt'))) {
+        const hitBox = [[ev.point.x - 14, ev.point.y - 14], [ev.point.x + 14, ev.point.y + 14]];
+        const hitAlt = map.queryRenderedFeatures(hitBox, { layers: ['alt-route-lines-hit'] });
+        if (hitAlt && hitAlt.length > 0) {
+          const candIdx = Number(hitAlt[0].properties && hitAlt[0].properties.candIdx);
+          if (optPreview.active && Number.isInteger(candIdx) && optPreview.candidates[candIdx]) {
+            optPreview.selectedIdx = candIdx;
+            renderOptPreviewPanel();
+            renderMapGeometry();
+            showToast('Alternativ yol seçildi');
+            return;
+          }
+          if (editorActive && editMode === 'shortcut' && shortcutState.sub === 'alt' && Number.isInteger(candIdx) && shortcutState.candidates[candIdx]) {
+            shortcutState.selectedIdx = candIdx;
+            renderEditorUi();
+            renderMapGeometry();
+            showToast('Alternativ yol seçildi');
+            return;
+          }
+        }
+      }
+
       if (!editorActive) return;
 
       const r = getSelectedRoute();
@@ -608,7 +661,7 @@
       if (editMode === 'route') {
         appendWaypointToRoute(r, ev.lngLat.lat, ev.lngLat.lng);
       } else if (editMode === 'shortcut') {
-        handleShortcutMapClick(r, ev.lngLat.lat, ev.lngLat.lng);
+        handleShortcutMapClick(r, ev.lngLat.lat, ev.lngLat.lng, ev.point);
       }
     });
 
@@ -671,6 +724,7 @@
       workspace.routes[idx] = item.snapshot;
     }
     selectedVertexIdx = -1;
+    if (editMode === 'shortcut') resetShortcutState(getSelectedRoute());
     updateUndoButton();
     schedulePersist();
     renderAll(false);
@@ -1034,6 +1088,41 @@
     }).filter((c) => c.coords.length >= 2);
   }
 
+  function areCandidatePathsSimilar(a, b) {
+    const dA = Number(a && a.distanceMeters) || 0;
+    const dB = Number(b && b.distanceMeters) || 0;
+    if (Math.abs(dA - dB) > Math.max(45, dA * 0.02)) return false;
+    const ca = (a && a.coords) || [];
+    const cb = (b && b.coords) || [];
+    if (ca.length < 2 || cb.length < 2) return true;
+    const fracs = [0.25, 0.5, 0.75];
+    for (const f of fracs) {
+      const pa = ca[Math.min(ca.length - 1, Math.floor((ca.length - 1) * f))];
+      const pb = cb[Math.min(cb.length - 1, Math.floor((cb.length - 1) * f))];
+      const d = C.haversineMeters(pa.latitude, pa.longitude, pb.latitude, pb.longitude);
+      if (d > 45) return false;
+    }
+    return true;
+  }
+
+  function mergeDistinctCandidates(lists, maxCount) {
+    const out = [];
+    const limit = maxCount || 4;
+    for (const item of lists) {
+      const cand = item.cand;
+      if (!cand || !Array.isArray(cand.coords) || cand.coords.length < 2) continue;
+      if (out.some((existing) => areCandidatePathsSimilar(existing, cand))) continue;
+      const cloned = Object.assign({}, cand);
+      if (out.length > 0 && item.tag && !String(cloned.label || '').includes(item.tag)) {
+        const base = String(cloned.label || 'Alt');
+        cloned.label = base.startsWith('Alternativ') ? `${item.tag} Alt` : `${base} · ${item.tag}`;
+      }
+      out.push(cloned);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   async function computeOptimalCandidates(coordsList, profile, strategy, wantAlternatives) {
     if (profile === 'straight' || coordsList.length < 2) {
       return [{
@@ -1064,18 +1153,47 @@
       } catch (e) {}
     }
 
+    if (wantAlternatives) {
+      const [osrmRes, valRes] = await Promise.allSettled([
+        fetchOsrmCandidates(coordsList, profile, true),
+        fetchValhallaCandidates(coordsList, profile, strat, true),
+      ]);
+      const osrmItems = osrmRes.status === 'fulfilled' ? osrmRes.value.map((cand) => ({ cand, tag: 'OSRM' })) : [];
+      const valItems = valRes.status === 'fulfilled' ? valRes.value.map((cand) => ({ cand, tag: 'Valhalla' })) : [];
+      const preferVal = engine === 'valhalla' || strat === 'shortest' || strat === 'no_highways';
+      let ordered = preferVal ? [...valItems, ...osrmItems] : [...osrmItems, ...valItems];
+      let merged = mergeDistinctCandidates(ordered, 4);
+
+      if (merged.length < 2 && coordsList.length > 4) {
+        const directPair = [coordsList[0], coordsList[coordsList.length - 1]];
+        const [dOsrm, dVal] = await Promise.allSettled([
+          fetchOsrmCandidates(directPair, profile, true),
+          fetchValhallaCandidates(directPair, profile, strat, true),
+        ]);
+        const extra = [];
+        if (dOsrm.status === 'fulfilled') dOsrm.value.forEach((cand) => extra.push({ cand, tag: 'Birbaşa OSRM' }));
+        if (dVal.status === 'fulfilled') dVal.value.forEach((cand) => extra.push({ cand, tag: 'Birbaşa Val' }));
+        merged = mergeDistinctCandidates([...merged.map((cand) => ({ cand, tag: '' })), ...extra], 4);
+      }
+
+      if (merged.length > 0) return merged;
+      if (osrmRes.status === 'rejected') throw osrmRes.reason;
+      if (valRes.status === 'rejected') throw valRes.reason;
+      throw new Error('Alternativ yol tapılmadı');
+    }
+
     if (engine === 'valhalla' || strat === 'shortest' || strat === 'no_highways') {
       try {
-        return await fetchValhallaCandidates(coordsList, profile, strat, wantAlternatives);
+        return await fetchValhallaCandidates(coordsList, profile, strat, false);
       } catch (e) {
-        return fetchOsrmCandidates(coordsList, profile, wantAlternatives);
+        return fetchOsrmCandidates(coordsList, profile, false);
       }
     }
 
     try {
-      return await fetchOsrmCandidates(coordsList, profile, wantAlternatives);
+      return await fetchOsrmCandidates(coordsList, profile, false);
     } catch (e) {
-      return fetchValhallaCandidates(coordsList, profile, strat, wantAlternatives);
+      return fetchValhallaCandidates(coordsList, profile, strat, false);
     }
   }
 
@@ -1177,20 +1295,24 @@
   }
 
   // --- Qısalt / Alternativ Shortcut Editor Helpers ---
-  function linesToGeoJson(coordLists) {
-    const valid = (coordLists || []).filter((arr) => Array.isArray(arr) && arr.length >= 2);
+  function linesWithPropsToGeoJson(items) {
+    const valid = (items || []).filter((it) => it && Array.isArray(it.coords) && it.coords.length >= 2);
     if (!valid.length) return EMPTY_FC;
     return {
       type: 'FeatureCollection',
-      features: valid.map((arr) => ({
+      features: valid.map((it) => ({
         type: 'Feature',
-        properties: {},
+        properties: it.props || {},
         geometry: {
           type: 'LineString',
-          coordinates: arr.map((p) => [p.longitude, p.latitude]),
+          coordinates: it.coords.map((p) => [p.longitude, p.latitude]),
         },
       })),
     };
+  }
+
+  function linesToGeoJson(coordLists) {
+    return linesWithPropsToGeoJson((coordLists || []).map((coords) => ({ coords, props: {} })));
   }
 
   function getClampedShortcutSpan(r) {
@@ -1203,14 +1325,24 @@
     return { sIdx, eIdx };
   }
 
+  function isShortcutPreviewReady(r) {
+    if (!r || !r.points || r.points.length < 2 || shortcutState.sub === 'pick') return false;
+    if (!shortcutState.candidates.length) return false;
+    const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    return shortcutState.computedSpanKey === `${sIdx}:${eIdx}`;
+  }
+
   function resetShortcutState(r) {
     shortcutState.reqSeq++;
     shortcutState.loading = false;
     shortcutState.candidates = [];
     shortcutState.selectedIdx = 0;
+    shortcutState.computedSpanKey = '';
     shortcutState.viaPoints = [];
     shortcutState.activeHandle = 1;
     shortcutState.sub = 'pick';
+    shortcutState.marker1 = null;
+    shortcutState.marker2 = null;
     if (r && r.points && r.points.length >= 2) {
       shortcutState.routeId = r.id;
       shortcutState.startIdx = 0;
@@ -1241,6 +1373,73 @@
     return bestIdx;
   }
 
+  function syncShortcutSliderDom(r) {
+    const wrap = el('shortcutRangeWrap');
+    if (!editorActive || editMode !== 'shortcut' || shortcutState.sub !== 'pick' || !r || !r.points || r.points.length < 2) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'flex';
+    const maxI = r.points.length - 1;
+    const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    const rs = el('scRangeStart');
+    const re = el('scRangeEnd');
+    rs.min = '0';
+    rs.max = String(maxI);
+    rs.value = String(sIdx);
+    re.min = '0';
+    re.max = String(maxI);
+    re.value = String(eIdx);
+
+    rs.style.zIndex = (shortcutState.activeHandle === 1 || sIdx >= maxI - 2) ? '4' : '2';
+    re.style.zIndex = '3';
+
+    const leftPct = maxI > 0 ? (sIdx / maxI) * 100 : 0;
+    const rightPct = maxI > 0 ? (eIdx / maxI) * 100 : 100;
+    const fill = el('scTrackFill');
+    fill.style.left = `${leftPct.toFixed(2)}%`;
+    fill.style.width = `${Math.max(1, rightPct - leftPct).toFixed(2)}%`;
+
+    el('scRangeStartLbl').textContent = `1: #${sIdx + 1}`;
+    el('scRangeEndLbl').textContent = `2: #${eIdx + 1}`;
+  }
+
+  function updateShortcutLiveDrag(r, fromSlider) {
+    if (!r || !r.points || r.points.length < 2) return;
+    const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    if (fromSlider) {
+      const p1 = r.points[sIdx];
+      const p2 = r.points[eIdx];
+      if (shortcutState.marker1 && p1) shortcutState.marker1.setLngLat([p1.longitude, p1.latitude]);
+      if (shortcutState.marker2 && p2) shortcutState.marker2.setLngLat([p2.longitude, p2.latitude]);
+    }
+    if (shortcutState.marker1) {
+      const el1 = shortcutState.marker1.getElement();
+      const f1 = shortcutState.sub === 'pick' && shortcutState.activeHandle === 1;
+      el1.classList.toggle('focus-ring', f1);
+      el1.classList.toggle('active-pin', f1);
+    }
+    if (shortcutState.marker2) {
+      const el2 = shortcutState.marker2.getElement();
+      const f2 = shortcutState.sub === 'pick' && shortcutState.activeHandle === 2;
+      el2.classList.toggle('focus-ring', f2);
+      el2.classList.toggle('active-pin', f2);
+    }
+    const b1 = document.getElementById('btnScHandle1');
+    const b2 = document.getElementById('btnScHandle2');
+    if (b1) {
+      b1.textContent = `1-ci nöqtə (#${sIdx + 1})`;
+      b1.classList.toggle('active', shortcutState.activeHandle === 1);
+    }
+    if (b2) {
+      b2.textContent = `2-ci nöqtə (#${eIdx + 1})`;
+      b2.classList.toggle('active', shortcutState.activeHandle === 2);
+    }
+    syncShortcutSliderDom(r);
+    updateLineSourceOnly(r);
+    renderShortcutFooter(r);
+  }
+
   function renderShortcutFooter(r) {
     const foot = el('editorShortcutFooter');
     if (!editorActive || editMode !== 'shortcut' || !r || r.points.length < 2) {
@@ -1260,8 +1459,8 @@
       return;
     }
 
-    const cand = shortcutState.candidates[shortcutState.selectedIdx];
-    if (!cand || shortcutState.sub === 'pick') {
+    const cand = isShortcutPreviewReady(r) ? shortcutState.candidates[shortcutState.selectedIdx] : null;
+    if (!cand) {
       deltaEl.classList.remove('saved');
       deltaEl.textContent = `Seçilmiş hissə (#${sIdx + 1} -> #${eIdx + 1}): ${C.formatDistance(oldDist)}`;
       applyBtn.disabled = true;
@@ -1281,6 +1480,7 @@
     if (!r || !editorActive || editMode !== 'shortcut' || r.points.length < 2) return;
     if (shortcutState.sub === 'pick') {
       shortcutState.candidates = [];
+      shortcutState.computedSpanKey = '';
       shortcutState.loading = false;
       renderEditorUi();
       renderMapGeometry();
@@ -1288,18 +1488,18 @@
     }
 
     const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    const spanKey = `${sIdx}:${eIdx}`;
     const sPt = r.points[sIdx];
     const ePt = r.points[eIdx];
     const wantAlt = shortcutState.sub === 'alt';
-    const wps = wantAlt
-      ? [sPt, ePt]
-      : [sPt, ...shortcutState.viaPoints, ePt];
+    const wps = [sPt, ...shortcutState.viaPoints, ePt];
     const prof = wantAlt && shortcutState.profile === 'straight' ? 'car' : shortcutState.profile;
     const strat = wantAlt ? shortcutState.strategy : 'fastest';
 
     shortcutState.loading = true;
     shortcutState.candidates = [];
     shortcutState.selectedIdx = 0;
+    shortcutState.computedSpanKey = '';
     const seq = ++shortcutState.reqSeq;
     renderEditorUi();
     updateLineSourceOnly(r);
@@ -1309,6 +1509,7 @@
       if (!editorActive || editMode !== 'shortcut' || seq !== shortcutState.reqSeq) return;
       shortcutState.candidates = cands;
       shortcutState.selectedIdx = 0;
+      shortcutState.computedSpanKey = spanKey;
     } catch (e) {
       if (!editorActive || editMode !== 'shortcut' || seq !== shortcutState.reqSeq) return;
       const fallbackCoords = wps.map((p) => ({ latitude: p.latitude, longitude: p.longitude }));
@@ -1319,34 +1520,72 @@
         durationSec: 0,
         coords: fallbackCoords,
       }];
+      shortcutState.computedSpanKey = spanKey;
       showToast('Yol serveri cavab vermədi — düz xətt çəkildi');
     } finally {
       if (editorActive && editMode === 'shortcut' && seq === shortcutState.reqSeq) {
         shortcutState.loading = false;
         renderEditorUi();
-        updateLineSourceOnly(r);
+        renderMapGeometry();
       }
     }
   }
 
-  function handleShortcutMapClick(r, lat, lon) {
+  function insertViaPointOnActiveLine(r, lat, lon) {
+    const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    const cand = shortcutState.candidates[shortcutState.selectedIdx];
+    const line = (cand && cand.coords && cand.coords.length >= 2)
+      ? cand.coords
+      : [r.points[sIdx], ...shortcutState.viaPoints, r.points[eIdx]];
+
+    if (!shortcutState.viaPoints.length) {
+      shortcutState.viaPoints.push({ latitude: lat, longitude: lon });
+      return;
+    }
+    const tapCi = nearestIndexInRange(line, lat, lon, 0, line.length - 1);
+    let insertIdx = shortcutState.viaPoints.length;
+    let minSearch = 0;
+    for (let v = 0; v < shortcutState.viaPoints.length; v++) {
+      const vp = shortcutState.viaPoints[v];
+      const vpCi = nearestIndexInRange(line, vp.latitude, vp.longitude, minSearch, line.length - 1);
+      minSearch = vpCi;
+      if (tapCi <= vpCi) {
+        insertIdx = v;
+        break;
+      }
+    }
+    shortcutState.viaPoints.splice(insertIdx, 0, { latitude: lat, longitude: lon });
+  }
+
+  function handleShortcutMapClick(r, lat, lon, pt) {
     if (!r || r.points.length < 2) return;
     const { sIdx, eIdx } = getClampedShortcutSpan(r);
     if (shortcutState.sub === 'pick') {
       const near = nearestIndexInRange(r.points, lat, lon, 0, r.points.length - 1);
       if (shortcutState.activeHandle === 1) {
-        shortcutState.startIdx = Math.min(near, r.points.length - 2);
-        if (shortcutState.endIdx <= shortcutState.startIdx) {
-          shortcutState.endIdx = r.points.length - 1;
+        if (near < eIdx) {
+          shortcutState.startIdx = near;
+          shortcutState.activeHandle = 2;
+        } else if (near > eIdx) {
+          shortcutState.startIdx = eIdx;
+          shortcutState.endIdx = near;
+          shortcutState.activeHandle = 1;
+        } else {
+          shortcutState.startIdx = Math.max(0, near - 1);
+          shortcutState.activeHandle = 2;
         }
-        shortcutState.activeHandle = 2;
       } else {
-        if (near <= sIdx) {
-          showToast('2-ci nöqtə 1-cidən sonra seçilməlidir');
-          return;
+        if (near > sIdx) {
+          shortcutState.endIdx = near;
+        } else if (near < sIdx) {
+          shortcutState.endIdx = sIdx;
+          shortcutState.startIdx = near;
+        } else {
+          shortcutState.endIdx = Math.min(r.points.length - 1, near + 1);
         }
-        shortcutState.endIdx = near;
       }
+      shortcutState.candidates = [];
+      shortcutState.computedSpanKey = '';
       renderEditorUi();
       renderMapGeometry();
       return;
@@ -1356,6 +1595,26 @@
       shortcutState.viaPoints.push({ latitude: lat, longitude: lon });
       renderMapGeometry();
       refreshShortcutPreview();
+      return;
+    }
+
+    if (shortcutState.sub === 'alt' && pt && mapLoaded) {
+      const hitBox = [[pt.x - 14, pt.y - 14], [pt.x + 14, pt.y + 14]];
+      const hitLine = map.queryRenderedFeatures(hitBox, { layers: ['route-line-hit', 'pick-span-line-layer'] });
+      if (hitLine && hitLine.length > 0 && isShortcutPreviewReady(r)) {
+        const cand = shortcutState.candidates[shortcutState.selectedIdx];
+        if (cand && cand.coords && cand.coords.length >= 2) {
+          const ci = nearestIndexInRange(cand.coords, lat, lon, 0, cand.coords.length - 1);
+          const nearPt = cand.coords[ci];
+          const dSpan = C.haversineMeters(lat, lon, nearPt.latitude, nearPt.longitude);
+          if (dSpan < 140) {
+            insertViaPointOnActiveLine(r, nearPt.latitude, nearPt.longitude);
+            renderMapGeometry();
+            refreshShortcutPreview();
+            showToast('Nöqtə qoyuldu — başqa küçəyə sürükləyin');
+          }
+        }
+      }
     }
   }
 
@@ -1395,6 +1654,7 @@
     shortcutState.viaPoints = [];
     shortcutState.candidates = [];
     shortcutState.selectedIdx = 0;
+    shortcutState.computedSpanKey = '';
     shortcutState.sub = 'pick';
     shortcutState.startIdx = sIdx;
     shortcutState.endIdx = Math.min(r.points.length - 1, sIdx + midPts.length - 1);
@@ -1411,6 +1671,8 @@
   function clearDomMarkers() {
     activeDomMarkers.forEach((m) => m.remove());
     activeDomMarkers = [];
+    shortcutState.marker1 = null;
+    shortcutState.marker2 = null;
     if (selectedVertexDragMarker) {
       selectedVertexDragMarker.remove();
       selectedVertexDragMarker = null;
@@ -1427,20 +1689,22 @@
     if (editorActive && editMode === 'shortcut' && r && r.points && r.points.length >= 2) {
       const { sIdx, eIdx } = getClampedShortcutSpan(r);
       const oldSpan = r.points.slice(sIdx, eIdx + 1);
-      if (oldSrc) oldSrc.setData(linesToGeoJson([oldSpan]));
 
-      if (shortcutState.candidates.length > 0 && shortcutState.sub !== 'pick') {
+      if (isShortcutPreviewReady(r)) {
+        if (oldSrc) oldSrc.setData(linesWithPropsToGeoJson([{ coords: oldSpan, props: { kind: 'old' } }]));
         const sel = shortcutState.candidates[shortcutState.selectedIdx] || shortcutState.candidates[0];
         const fullPreview = [...r.points.slice(0, sIdx), ...sel.coords, ...r.points.slice(eIdx + 1)];
         lineSrc.setData(linesToGeoJson([fullPreview]));
         if (altSrc) {
-          const others = shortcutState.candidates
-            .filter((_, idx) => idx !== shortcutState.selectedIdx)
-            .map((c) => c.coords);
-          altSrc.setData(linesToGeoJson(others));
+          const altItems = shortcutState.candidates
+            .map((c, idx) => ({ coords: c.coords, props: { candIdx: idx } }))
+            .filter((it) => it.props.candIdx !== shortcutState.selectedIdx);
+          altSrc.setData(linesWithPropsToGeoJson(altItems));
         }
       } else {
-        lineSrc.setData(linesToGeoJson([r.points]));
+        if (oldSrc) oldSrc.setData(linesWithPropsToGeoJson([{ coords: oldSpan, props: { kind: 'pick' } }]));
+        const segs = [r.points.slice(0, sIdx + 1), r.points.slice(eIdx)].filter((seg) => seg.length >= 2);
+        lineSrc.setData(linesToGeoJson(segs));
         if (altSrc) altSrc.setData(EMPTY_FC);
       }
       return;
@@ -1452,10 +1716,10 @@
       const sel = optPreview.candidates[optPreview.selectedIdx] || optPreview.candidates[0];
       lineSrc.setData(linesToGeoJson([sel.coords]));
       if (altSrc) {
-        const altCoords = optPreview.candidates
-          .filter((_, idx) => idx !== optPreview.selectedIdx)
-          .map((c) => c.coords);
-        altSrc.setData(linesToGeoJson(altCoords));
+        const altItems = optPreview.candidates
+          .map((c, idx) => ({ coords: c.coords, props: { candIdx: idx } }))
+          .filter((it) => it.props.candIdx !== optPreview.selectedIdx);
+        altSrc.setData(linesWithPropsToGeoJson(altItems));
       }
       return;
     }
@@ -1515,6 +1779,97 @@
     midSrc.setData({ type: 'FeatureCollection', features: midFeatures });
   }
 
+  function findFarthestAltPoint(altCoords, activeCoords) {
+    if (!altCoords || altCoords.length < 2) return null;
+    if (!activeCoords || activeCoords.length < 2) return altCoords[Math.floor(altCoords.length / 2)];
+    const aStep = Math.max(1, Math.floor(altCoords.length / 22));
+    const bStep = Math.max(1, Math.floor(activeCoords.length / 32));
+    let bestPt = altCoords[Math.floor(altCoords.length / 2)];
+    let bestD2 = -1;
+    const endI = altCoords.length - 1;
+    for (let i = Math.max(1, aStep); i < endI; i += aStep) {
+      const p = altCoords[i];
+      let minD2 = Infinity;
+      for (let j = 0; j < activeCoords.length; j += bStep) {
+        const q = activeCoords[j];
+        const dy = p.latitude - q.latitude;
+        const dx = (p.longitude - q.longitude) * 0.76;
+        const d2 = dy * dy + dx * dx;
+        if (d2 < minD2) minD2 = d2;
+      }
+      if (minD2 > bestD2) {
+        bestD2 = minD2;
+        bestPt = p;
+      }
+    }
+    return bestPt;
+  }
+
+  function renderAltBadgeMarkers(candidates, selectedIdx, onSelectIdx) {
+    if (!map || !candidates || candidates.length < 2) return;
+    const sel = candidates[selectedIdx] || candidates[0];
+    const activeCoords = sel ? sel.coords : [];
+    candidates.forEach((cand, idx) => {
+      if (idx === selectedIdx || !cand || !cand.coords || cand.coords.length < 2) return;
+      const pt = findFarthestAltPoint(cand.coords, activeCoords);
+      if (!pt) return;
+      const badge = document.createElement('div');
+      badge.className = 'alt-badge-pin';
+      badge.textContent = C.formatDistance(cand.distanceMeters);
+      badge.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectIdx(idx);
+      });
+      activeDomMarkers.push(
+        new maplibregl.Marker({ element: badge })
+          .setLngLat([pt.longitude, pt.latitude])
+          .addTo(map)
+      );
+    });
+  }
+
+  function computeReshapeMidpoints(candCoords, wps) {
+    if (!candCoords || candCoords.length < 2 || !wps || wps.length < 2) return [];
+    const anchorIdxs = new Array(wps.length);
+    anchorIdxs[0] = 0;
+    anchorIdxs[wps.length - 1] = candCoords.length - 1;
+    for (let k = 1; k < wps.length - 1; k++) {
+      anchorIdxs[k] = nearestIndexInRange(
+        candCoords,
+        wps[k].latitude,
+        wps[k].longitude,
+        anchorIdxs[k - 1],
+        candCoords.length - 1
+      );
+    }
+    const mids = [];
+    const cap = Math.min(6, wps.length - 1);
+    for (let k = 0; k < cap; k++) {
+      const a = anchorIdxs[k];
+      const b = anchorIdxs[k + 1];
+      const midIdx = Math.floor((a + b) / 2);
+      const coord = candCoords[midIdx] || {
+        latitude: (wps[k].latitude + wps[k + 1].latitude) / 2,
+        longitude: (wps[k].longitude + wps[k + 1].longitude) / 2,
+      };
+      mids.push({ insertAt: k, coord });
+    }
+    return mids;
+  }
+
+  function rubberBandShortcutLine(r, tempVia) {
+    if (!map || !mapLoaded || !r || r.points.length < 2) return;
+    const lineSrc = map.getSource('route-line');
+    if (!lineSrc) return;
+    const { sIdx, eIdx } = getClampedShortcutSpan(r);
+    const full = [
+      ...r.points.slice(0, sIdx + 1),
+      ...tempVia,
+      ...r.points.slice(eIdx),
+    ];
+    lineSrc.setData(linesToGeoJson([full]));
+  }
+
   function renderMapGeometry() {
     if (!map || !mapLoaded) return;
     clearDomMarkers();
@@ -1526,6 +1881,15 @@
     if (!r || !r.points || r.points.length === 0) return;
 
     if (!editorActive) {
+      if (optPreview.active && optPreview.candidates.length > 1) {
+        renderAltBadgeMarkers(optPreview.candidates, optPreview.selectedIdx, (idx) => {
+          optPreview.selectedIdx = idx;
+          renderOptPreviewPanel();
+          renderMapGeometry();
+          showToast('Alternativ yol seçildi');
+        });
+      }
+
       const startPt = r.points[0];
       const endPt = r.points[r.points.length - 1];
 
@@ -1612,13 +1976,20 @@
         const pt = r.points[h.idx];
         const pin = document.createElement('div');
         const focused = shortcutState.sub === 'pick' && shortcutState.activeHandle === h.num;
-        pin.className = `wp-pin ${h.cls}${focused ? ' focus-ring' : ''}`;
+        pin.className = `wp-pin ${h.cls}${focused ? ' focus-ring active-pin' : ''}`;
         pin.textContent = String(h.num);
 
         const mk = new maplibregl.Marker({ element: pin, draggable: true })
           .setLngLat([pt.longitude, pt.latitude])
           .addTo(map);
+        if (h.num === 1) shortcutState.marker1 = mk;
+        else shortcutState.marker2 = mk;
 
+        let wasDragged = false;
+        mk.on('dragstart', () => {
+          wasDragged = true;
+          shortcutState.activeHandle = h.num;
+        });
         mk.on('drag', () => {
           const pos = mk.getLngLat();
           if (h.num === 1) {
@@ -1626,18 +1997,23 @@
           } else {
             shortcutState.endIdx = nearestIndexInRange(r.points, pos.lat, pos.lng, shortcutState.startIdx + 1, r.points.length - 1);
           }
-          updateLineSourceOnly(r);
-          renderShortcutFooter(r);
+          updateShortcutLiveDrag(r, false);
         });
         mk.on('dragend', () => {
           const curIdx = h.num === 1 ? shortcutState.startIdx : shortcutState.endIdx;
           const snapped = r.points[curIdx];
           if (snapped) mk.setLngLat([snapped.longitude, snapped.latitude]);
-          renderEditorUi();
-          if (shortcutState.sub !== 'pick') refreshShortcutPreview();
+          if (shortcutState.sub !== 'pick') {
+            refreshShortcutPreview();
+          } else {
+            renderEditorUi();
+            renderMapGeometry();
+          }
+          setTimeout(() => { wasDragged = false; }, 120);
         });
         pin.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (wasDragged) return;
           shortcutState.activeHandle = h.num;
           renderEditorUi();
           renderMapGeometry();
@@ -1645,7 +2021,16 @@
         activeDomMarkers.push(mk);
       });
 
-      if (shortcutState.sub === 'draw') {
+      if (shortcutState.sub === 'alt' && isShortcutPreviewReady(r) && shortcutState.candidates.length > 1) {
+        renderAltBadgeMarkers(shortcutState.candidates, shortcutState.selectedIdx, (idx) => {
+          shortcutState.selectedIdx = idx;
+          renderEditorUi();
+          renderMapGeometry();
+          showToast('Alternativ yol seçildi');
+        });
+      }
+
+      if (shortcutState.sub === 'draw' || shortcutState.sub === 'alt') {
         shortcutState.viaPoints.forEach((vp, vIdx) => {
           const vPin = document.createElement('div');
           vPin.className = 'wp-pin via';
@@ -1655,11 +2040,16 @@
             .addTo(map);
           let dragged = false;
           vMk.on('dragstart', () => { dragged = true; });
+          vMk.on('drag', () => {
+            const p = vMk.getLngLat();
+            const temp = shortcutState.viaPoints.map((x, j) => (j === vIdx ? { latitude: p.lat, longitude: p.lng } : x));
+            rubberBandShortcutLine(r, temp);
+          });
           vMk.on('dragend', () => {
             const p = vMk.getLngLat();
             shortcutState.viaPoints[vIdx] = { latitude: p.lat, longitude: p.lng };
             refreshShortcutPreview();
-            setTimeout(() => { dragged = false; }, 100);
+            setTimeout(() => { dragged = false; }, 120);
           });
           vPin.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -1670,6 +2060,45 @@
           });
           activeDomMarkers.push(vMk);
         });
+
+        if (shortcutState.sub === 'alt' && isShortcutPreviewReady(r)) {
+          const selCand = shortcutState.candidates[shortcutState.selectedIdx];
+          if (selCand && selCand.coords && selCand.coords.length >= 2) {
+            const wps = [r.points[sIdx], ...shortcutState.viaPoints, r.points[eIdx]];
+            const mids = computeReshapeMidpoints(selCand.coords, wps);
+            mids.forEach((m) => {
+              const rPin = document.createElement('div');
+              rPin.className = 'wp-pin reshape';
+              rPin.textContent = '+';
+              const rMk = new maplibregl.Marker({ element: rPin, draggable: true })
+                .setLngLat([m.coord.longitude, m.coord.latitude])
+                .addTo(map);
+              let dragged = false;
+              rMk.on('dragstart', () => { dragged = true; });
+              rMk.on('drag', () => {
+                const p = rMk.getLngLat();
+                const temp = [...shortcutState.viaPoints];
+                temp.splice(m.insertAt, 0, { latitude: p.lat, longitude: p.lng });
+                rubberBandShortcutLine(r, temp);
+              });
+              rMk.on('dragend', () => {
+                const p = rMk.getLngLat();
+                shortcutState.viaPoints.splice(m.insertAt, 0, { latitude: p.lat, longitude: p.lng });
+                refreshShortcutPreview();
+                setTimeout(() => { dragged = false; }, 120);
+              });
+              rPin.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (dragged) return;
+                shortcutState.viaPoints.splice(m.insertAt, 0, { latitude: m.coord.latitude, longitude: m.coord.longitude });
+                renderMapGeometry();
+                refreshShortcutPreview();
+                showToast('Nöqtə əlavə olundu — başqa küçəyə sürükləyin');
+              });
+              activeDomMarkers.push(rMk);
+            });
+          }
+        }
       }
       return;
     }
@@ -1873,7 +2302,7 @@
       btn.addEventListener('click', () => {
         optPreview.selectedIdx = Number(btn.dataset.optcand) || 0;
         renderOptPreviewPanel();
-        updateLineSourceOnly(getSelectedRoute());
+        renderMapGeometry();
       });
     });
   }
@@ -1905,7 +2334,7 @@
       if (optPreview.active && seq === optPreview.reqSeq) {
         optPreview.loading = false;
         renderOptPreviewPanel();
-        updateLineSourceOnly(r);
+        renderMapGeometry();
         if (map && mapLoaded && optPreview.candidates.length > 0) {
           const bounds = new maplibregl.LngLatBounds();
           optPreview.candidates.forEach((c) => c.coords.forEach((p) => bounds.extend([p.longitude, p.latitude])));
@@ -1951,7 +2380,7 @@
     el('optRoutePanel').style.display = 'none';
     if (restoreRender) {
       renderMapViewCard();
-      updateLineSourceOnly(getSelectedRoute());
+      renderMapGeometry();
     }
   }
 
@@ -2059,11 +2488,11 @@
       h.textContent = `Xəritəyə toxunun: nöqtələr "${pNames[routingProfile]}" ilə birləşəcək. Pini sürükləyin və ya silmək üçün toxunun.`;
     } else if (editMode === 'shortcut') {
       if (shortcutState.sub === 'pick') {
-        h.textContent = '1 və 2 pinlərini sürükləyin və ya marşrut xəttinə toxunub hissəni seçin, sonra "Özüm çəkim" / "Alternativ tap" seçin.';
+        h.textContent = '1 və 2 pinlərini sürükləyin, xəttə toxunun və ya aşağıdakı sürgü ilə narıncı hissəni seçin.';
       } else if (shortcutState.sub === 'draw') {
         h.textContent = 'Öz qısa yolunuz üçün xəritəyə ara nöqtələr toxunun (1-dən 2-yə çəkilir), sonra "Tətbiq et" basın.';
       } else {
-        h.textContent = '1 və 2 arası alternativ və ya ən qısa yolu seçib "Tətbiq et" basın.';
+        h.textContent = 'Mavi yola/düyməyə toxunub alternativ seçin və ya "+" nöqtəsini başqa küçəyə dartın.';
       }
     } else if (selectedVertexIdx >= 0) {
       h.textContent = `Qırmızı nöqtə #${selectedVertexIdx + 1} seçilib: sürükləyin və ya təkrar toxunaraq koordinat/gözləməni dəyişin.`;
@@ -2089,16 +2518,20 @@
     });
 
     const bar = el('editorSubControls');
+    const altCandsEl = el('shortcutAltCands');
     const r = getSelectedRoute();
     renderShortcutFooter(r);
+    syncShortcutSliderDom(r);
 
     if (editMode === 'shortcut') {
       bar.style.display = 'flex';
       if (shortcutState.sub === 'pick') {
+        altCandsEl.style.display = 'none';
         const len = r && r.points ? r.points.length : 0;
+        const { sIdx, eIdx } = getClampedShortcutSpan(r);
         bar.innerHTML = `
-          <button class="chip-btn ${shortcutState.activeHandle === 1 ? 'active' : ''}" id="btnScHandle1">1-ci nöqtə (#${shortcutState.startIdx + 1})</button>
-          <button class="chip-btn ${shortcutState.activeHandle === 2 ? 'active' : ''}" id="btnScHandle2">2-ci nöqtə (#${shortcutState.endIdx + 1})</button>
+          <button class="chip-btn ${shortcutState.activeHandle === 1 ? 'active' : ''}" id="btnScHandle1">1-ci nöqtə (#${sIdx + 1})</button>
+          <button class="chip-btn ${shortcutState.activeHandle === 2 ? 'active' : ''}" id="btnScHandle2">2-ci nöqtə (#${eIdx + 1})</button>
           <button class="chip-btn" id="btnScFullSpan">Tam yol (A->B)</button>
         `;
         el('btnScHandle1').addEventListener('click', () => {
@@ -2120,6 +2553,7 @@
           }
         });
       } else if (shortcutState.sub === 'draw') {
+        altCandsEl.style.display = 'none';
         const profiles = [
           { id: 'car', icon: SVG.car, label: 'Maşın' },
           { id: 'foot', icon: SVG.foot, label: 'Piyada' },
@@ -2155,12 +2589,14 @@
           { id: 'fastest', label: 'Ən sürətli' },
           { id: 'no_highways', label: 'Magistralsız' },
         ];
-        const candHtml = shortcutState.candidates.map((c, idx) =>
-          `<button class="chip-btn ${idx === shortcutState.selectedIdx ? 'active' : ''}" data-sccand="${idx}">${escapeHtml(c.label)} (${C.formatDistance(c.distanceMeters)})</button>`
-        ).join('');
+        const altProf = shortcutState.profile === 'straight' ? 'car' : shortcutState.profile;
+        const profCycle = { car: 'Maşın', foot: 'Piyada', bike: 'Velosiped' };
+        const clearBtn = shortcutState.viaPoints.length
+          ? `<button class="chip-btn danger" id="btnScClearAltVia">Dartma (${shortcutState.viaPoints.length}) sıfırla</button>`
+          : '';
         bar.innerHTML = strats.map((s) =>
           `<button class="chip-btn ${shortcutState.strategy === s.id ? 'active' : ''}" data-scstrat="${s.id}">${s.label}</button>`
-        ).join('') + candHtml;
+        ).join('') + `<button class="chip-btn" id="btnScAltProf">${SVG[altProf]}${profCycle[altProf]}</button>` + clearBtn;
 
         bar.querySelectorAll('[data-scstrat]').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -2168,16 +2604,42 @@
             refreshShortcutPreview();
           });
         });
-        bar.querySelectorAll('[data-sccand]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            shortcutState.selectedIdx = Number(btn.dataset.sccand) || 0;
-            renderEditorUi();
-            updateLineSourceOnly(r);
-          });
+        el('btnScAltProf').addEventListener('click', () => {
+          const order = ['car', 'foot', 'bike'];
+          const next = order[(order.indexOf(altProf) + 1) % order.length];
+          shortcutState.profile = next;
+          refreshShortcutPreview();
         });
+        if (shortcutState.viaPoints.length) {
+          el('btnScClearAltVia').addEventListener('click', () => {
+            shortcutState.viaPoints = [];
+            renderMapGeometry();
+            refreshShortcutPreview();
+          });
+        }
+
+        altCandsEl.style.display = 'flex';
+        if (shortcutState.loading) {
+          altCandsEl.innerHTML = '<span class="shortcut-delta">Alternativlər axtarılır...</span>';
+        } else if (shortcutState.candidates.length) {
+          altCandsEl.innerHTML = shortcutState.candidates.map((c, idx) =>
+            `<button class="chip-btn ${idx === shortcutState.selectedIdx ? 'active' : ''}" data-sccand="${idx}">${escapeHtml(c.label)} · ${C.formatDistance(c.distanceMeters)}</button>`
+          ).join('');
+          altCandsEl.querySelectorAll('[data-sccand]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              shortcutState.selectedIdx = Number(btn.dataset.sccand) || 0;
+              renderEditorUi();
+              renderMapGeometry();
+            });
+          });
+        } else {
+          altCandsEl.innerHTML = '<span class="shortcut-delta">Alternativ tapılmadı</span>';
+        }
       }
       return;
     }
+
+    altCandsEl.style.display = 'none';
 
     if (editMode === 'route') {
       bar.style.display = 'flex';
@@ -3670,6 +4132,7 @@
       if (nextSub === 'pick') {
         shortcutState.reqSeq++;
         shortcutState.candidates = [];
+        shortcutState.computedSpanKey = '';
         shortcutState.loading = false;
         renderEditorUi();
         renderMapGeometry();
@@ -3679,6 +4142,28 @@
       }
     });
   });
+
+  el('scRangeStart').addEventListener('input', () => {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length < 2) return;
+    shortcutState.activeHandle = 1;
+    const raw = Number(el('scRangeStart').value) || 0;
+    shortcutState.startIdx = Math.max(0, Math.min(raw, shortcutState.endIdx - 1));
+    shortcutState.candidates = [];
+    shortcutState.computedSpanKey = '';
+    updateShortcutLiveDrag(r, true);
+  });
+  el('scRangeEnd').addEventListener('input', () => {
+    const r = getSelectedRoute();
+    if (!r || !r.points || r.points.length < 2) return;
+    shortcutState.activeHandle = 2;
+    const raw = Number(el('scRangeEnd').value) || 0;
+    shortcutState.endIdx = Math.min(r.points.length - 1, Math.max(raw, shortcutState.startIdx + 1));
+    shortcutState.candidates = [];
+    shortcutState.computedSpanKey = '';
+    updateShortcutLiveDrag(r, true);
+  });
+
   el('btnShortcutApply').addEventListener('click', applyShortcutPreview);
 
   // New Route Choice Modal & Routes New Button

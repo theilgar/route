@@ -177,6 +177,20 @@
       <button class="seg-tab" data-scsub="alt">Alternativ tap</button>
     </div>
     <div id="editorSubControls" class="editor-sub-controls"></div>
+    <div id="shortcutRangeWrap" class="sc-range-wrap" style="display:none">
+      <div class="sc-range-meta">
+        <span id="scRangeStartLbl" class="sc-tag sc-tag-1">1: #1</span>
+        <span class="sc-range-hint">1–2 aralığı sürgüsü</span>
+        <span id="scRangeEndLbl" class="sc-tag sc-tag-2">2: #2</span>
+      </div>
+      <div class="sc-dual-track">
+        <div class="sc-track-bg"></div>
+        <div id="scTrackFill" class="sc-track-fill"></div>
+        <input id="scRangeStart" class="sc-range sc-range-1" type="range" min="0" max="1" value="0">
+        <input id="scRangeEnd" class="sc-range sc-range-2" type="range" min="0" max="1" value="1">
+      </div>
+    </div>
+    <div id="shortcutAltCands" class="editor-sub-controls" style="display:none"></div>
     <div id="editorShortcutFooter" class="shortcut-foot" style="display:none">
       <span id="shortcutDeltaLabel" class="shortcut-delta">Hissə seçin</span>
       <button id="btnShortcutApply" class="btn btn-primary btn-sm" disabled>Tətbiq et</button>
