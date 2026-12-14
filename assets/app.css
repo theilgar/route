@@ -233,6 +233,7 @@ html, body {
   padding: 0 12px;
   font-size: 13.5px;
   border-radius: 10px;
+  flex-shrink: 0;
 }
 .btn-primary {
   background: var(--accent);
@@ -514,7 +515,7 @@ body.is-editing .map-fabs {
   bottom: calc(146px + var(--safe-bottom));
 }
 body.is-editing.is-shortcut .map-fabs {
-  bottom: calc(274px + var(--safe-bottom));
+  bottom: calc(280px + var(--safe-bottom));
 }
 body.is-editing.is-shortcut .editor-dock {
   gap: 7px;
@@ -725,6 +726,9 @@ body.is-editing.is-shortcut .editor-dock {
   gap: 10px;
   padding-top: 4px;
   border-top: 1px solid var(--border);
+}
+.shortcut-foot .btn {
+  flex-shrink: 0;
 }
 .shortcut-delta {
   font-size: 12.5px;

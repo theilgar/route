@@ -183,6 +183,7 @@
   let selectedVertexIdx = -1;
   let mergeOrder = [];
   let isBusyRouting = false;
+  let routingOpSeq = 0;
   let isBusyAi = false;
   let batchMode = false;
   let selectedBatchIds = new Set();
@@ -195,6 +196,7 @@
     startIdx: 0,
     endIdx: 0,
     viaPoints: [],
+    viaUndoStack: [],
     profile: 'car',    // 'car' | 'foot' | 'bike' | 'straight'
     strategy: 'shortest', // 'shortest' | 'fastest' | 'no_highways'
     candidates: [],
@@ -696,12 +698,35 @@
     return r;
   }
 
-  function pushUndo() {
+  function hasRouteUndoFor(r) {
+    return Boolean(r && undoStack.some((x) => x.routeId === r.id));
+  }
+
+  function hasViaUndoActive() {
+    return Boolean(
+      editorActive
+      && editMode === 'shortcut'
+      && (shortcutState.sub === 'draw' || shortcutState.sub === 'alt')
+      && shortcutState.viaUndoStack.length > 0
+    );
+  }
+
+  function pushViaUndo(snapshot) {
+    if (!editorActive || editMode !== 'shortcut') return;
+    const item = snapshot ? C.cloneJson(snapshot) : C.cloneJson(shortcutState.viaPoints);
+    shortcutState.viaUndoStack.push(item);
+    if (shortcutState.viaUndoStack.length > 35) shortcutState.viaUndoStack.shift();
+    updateUndoButton();
+  }
+
+  function pushUndo(customSnapshot, customRouteId) {
     const r = getSelectedRoute();
-    if (!r) return;
+    const rid = customRouteId || (r && r.id);
+    const snap = customSnapshot || (r ? C.cloneJson(r) : null);
+    if (!rid || !snap) return;
     undoStack.push({
-      routeId: r.id,
-      snapshot: C.cloneJson(r),
+      routeId: rid,
+      snapshot: snap,
     });
     if (undoStack.length > 35) undoStack.shift();
     updateUndoButton();
@@ -709,32 +734,64 @@
 
   function popUndo() {
     const r = getSelectedRoute();
-    if (!r || !undoStack.length) return;
-    const last = undoStack[undoStack.length - 1];
-    if (last.routeId !== r.id) {
-      undoStack = undoStack.filter((x) => x.routeId === r.id);
-      if (!undoStack.length) {
-        updateUndoButton();
-        return;
+    if (!r) return;
+
+    if (hasViaUndoActive()) {
+      shortcutState.viaPoints = shortcutState.viaUndoStack.pop();
+      renderMapGeometry();
+      refreshShortcutPreview();
+      showToast('Son əlavə olunan nöqtə geri alındı');
+      return;
+    }
+
+    let matchIdx = -1;
+    for (let i = undoStack.length - 1; i >= 0; i--) {
+      if (undoStack[i].routeId === r.id) {
+        matchIdx = i;
+        break;
       }
     }
-    const item = undoStack.pop();
+    if (matchIdx === -1) {
+      updateUndoButton();
+      return;
+    }
+
+    routingOpSeq++;
+    isBusyRouting = false;
+    stopPlayback();
+    const item = undoStack.splice(matchIdx, 1)[0];
     const idx = workspace.routes.findIndex((x) => x.id === r.id);
     if (idx !== -1) {
       workspace.routes[idx] = item.snapshot;
     }
     selectedVertexIdx = -1;
-    if (editMode === 'shortcut') resetShortcutState(getSelectedRoute());
+    if (editMode === 'shortcut') {
+      const restored = getSelectedRoute();
+      shortcutState.candidates = [];
+      shortcutState.computedSpanKey = '';
+      shortcutState.viaPoints = [];
+      shortcutState.viaUndoStack = [];
+      shortcutState.reqSeq++;
+      shortcutState.loading = false;
+      getClampedShortcutSpan(restored);
+    }
     updateUndoButton();
     schedulePersist();
     renderAll(false);
+    if (editMode === 'shortcut' && shortcutState.sub !== 'pick') {
+      refreshShortcutPreview();
+    }
     showToast('Son dəyişiklik geri alındı');
   }
 
   function updateUndoButton() {
     const r = getSelectedRoute();
-    const can = Boolean(r && undoStack.some((x) => x.routeId === r.id));
-    el('btnEditorUndo').disabled = !can;
+    const routeUndo = hasRouteUndoFor(r);
+    el('btnEditorUndo').disabled = !(hasViaUndoActive() || routeUndo);
+    const cardUndoBtn = el('btnCardUndo');
+    if (cardUndoBtn) {
+      cardUndoBtn.style.display = routeUndo ? 'inline-flex' : 'none';
+    }
   }
 
   // --- Theme & Map Provider/Layer ---
@@ -817,8 +874,11 @@
   function exitMapToRoutes() {
     closeOptPreview(false);
     stopPlayback();
+    routingOpSeq++;
+    isBusyRouting = false;
     editorActive = false;
     selectedVertexIdx = -1;
+    resetShortcutState(null);
     activeTab = 'routes';
     renderRoutesPage();
     updateChromeVisibility();
@@ -829,8 +889,13 @@
       openMapView(true);
       return;
     }
+    closeOptPreview(false);
     stopPlayback();
+    routingOpSeq++;
+    isBusyRouting = false;
     editorActive = false;
+    selectedVertexIdx = -1;
+    resetShortcutState(null);
     activeTab = tab;
     if (tab === 'routes') {
       renderRoutesPage();
@@ -864,6 +929,8 @@
   }
 
   function exitEditor() {
+    routingOpSeq++;
+    isBusyRouting = false;
     editorActive = false;
     selectedVertexIdx = -1;
     resetShortcutState(null);
@@ -1202,54 +1269,123 @@
     return cands[0].coords;
   }
 
-  function coordsToPointsWithWaypoints(route, rawCoords, waypoints) {
-    const baseTs = Date.now();
-    const pts = rawCoords.map((c, idx) => C.normalizePoint({
+  function buildStitchedPoints(rawCoords, startRef, endRef, segIdOrFn) {
+    const idFor = typeof segIdOrFn === 'function' ? segIdOrFn : () => String(segIdOrFn || C.generateId());
+    const pts = (rawCoords || []).map((c, idx) => C.normalizePoint({
       latitude: c.latitude,
       longitude: c.longitude,
       altitude: 0.0,
       from: 0,
       stability: 0,
       stickTime: 0,
-    }, String(baseTs + Math.floor(idx / 15))));
+    }, idFor(idx)));
+    if (!pts.length) return pts;
 
-    if (pts.length > 0 && waypoints && waypoints.length > 0) {
-      if (waypoints[0].name) pts[0].name = waypoints[0].name;
-      if (waypoints[waypoints.length - 1].name) pts[pts.length - 1].name = waypoints[waypoints.length - 1].name;
+    if (startRef && Number.isFinite(Number(startRef.latitude)) && Number.isFinite(Number(startRef.longitude))) {
+      const sLat = Number(startRef.latitude);
+      const sLon = Number(startRef.longitude);
+      const dStart = C.haversineMeters(sLat, sLon, pts[0].latitude, pts[0].longitude);
+      if (dStart > 4 && dStart < 5000) {
+        pts.unshift(C.normalizePoint({
+          latitude: sLat,
+          longitude: sLon,
+          altitude: Number(startRef.altitude) || 0,
+          from: Number(startRef.from) || 0,
+          stability: Number(startRef.stability) || 0,
+          stickTime: Number(startRef.stickTime) || 0,
+          name: startRef.name || '',
+        }, pts[0].id));
+      } else {
+        if (dStart <= 4) {
+          pts[0].latitude = sLat;
+          pts[0].longitude = sLon;
+        }
+        if (startRef.name) pts[0].name = startRef.name;
+        if (startRef.stickTime) pts[0].stickTime = startRef.stickTime;
+      }
     }
-    route.points = pts;
+
+    if (endRef && Number.isFinite(Number(endRef.latitude)) && Number.isFinite(Number(endRef.longitude))) {
+      const eLat = Number(endRef.latitude);
+      const eLon = Number(endRef.longitude);
+      const last = pts[pts.length - 1];
+      const dEnd = C.haversineMeters(eLat, eLon, last.latitude, last.longitude);
+      if (dEnd > 4 && dEnd < 5000) {
+        pts.push(C.normalizePoint({
+          latitude: eLat,
+          longitude: eLon,
+          altitude: Number(endRef.altitude) || 0,
+          from: Number(endRef.from) || 0,
+          stability: Number(endRef.stability) || 0,
+          stickTime: Number(endRef.stickTime) || 0,
+          name: endRef.name || '',
+        }, last.id));
+      } else {
+        if (dEnd <= 4) {
+          last.latitude = eLat;
+          last.longitude = eLon;
+        }
+        if (endRef.name) last.name = endRef.name;
+        if (endRef.stickTime) last.stickTime = endRef.stickTime;
+      }
+    }
+    return pts;
+  }
+
+  function coordsToPointsWithWaypoints(route, rawCoords, waypoints) {
+    const baseTs = Date.now();
+    const sRef = waypoints && waypoints.length > 0 ? waypoints[0] : (route.points && route.points[0]);
+    const eRef = waypoints && waypoints.length > 0 ? waypoints[waypoints.length - 1] : (route.points && route.points[route.points.length - 1]);
+    route.points = buildStitchedPoints(rawCoords, sRef, eRef, (idx) => String(baseTs + Math.floor(idx / 15)));
     route._waypoints = C.cloneJson(waypoints);
     C.syncRouteEndpoints(route);
   }
 
   async function rerouteFromWaypoints(route, waypoints, profile) {
+    const targetId = route && route.id;
+    if (!targetId) return false;
     if (!waypoints || waypoints.length === 0) {
       route.points = [];
       route._waypoints = [];
-      return;
+      return true;
     }
     if (waypoints.length === 1) {
       const p = C.normalizePoint(waypoints[0], route.id);
       route.points = [p];
       route._waypoints = C.cloneJson(waypoints);
       C.syncRouteEndpoints(route);
-      return;
+      return true;
     }
+    const mySeq = ++routingOpSeq;
     isBusyRouting = true;
     renderEditorHint();
     try {
       const roadCoords = await fetchOsrmPolyline(waypoints, profile);
-      coordsToPointsWithWaypoints(route, roadCoords, waypoints);
+      const fresh = workspace.routes.find((x) => x.id === targetId);
+      if (mySeq !== routingOpSeq || !fresh) return false;
+      coordsToPointsWithWaypoints(fresh, roadCoords, waypoints);
+      return true;
     } catch (e) {
+      const fresh = workspace.routes.find((x) => x.id === targetId);
+      if (mySeq !== routingOpSeq || !fresh) return false;
       showToast('Yol serveri əlçatan deyil — düz xəttlə çəkildi');
-      coordsToPointsWithWaypoints(route, waypoints, waypoints);
+      coordsToPointsWithWaypoints(fresh, waypoints, waypoints);
+      return true;
     } finally {
-      isBusyRouting = false;
-      renderEditorHint();
+      if (mySeq === routingOpSeq) {
+        isBusyRouting = false;
+        renderEditorHint();
+      }
     }
   }
 
   async function appendWaypointToRoute(route, lat, lon) {
+    if (!route) return;
+    if (isBusyRouting) {
+      showToast('Əvvəlki nöqtə hesablanır, gözləyin...');
+      return;
+    }
+    const targetId = route.id;
     pushUndo();
     const newWp = { latitude: lat, longitude: lon, name: '' };
 
@@ -1267,10 +1403,13 @@
     const prevLast = route.points[route.points.length - 1];
     wps.push(newWp);
 
+    const mySeq = ++routingOpSeq;
     isBusyRouting = true;
     renderEditorHint();
     try {
       const seg = await fetchOsrmPolyline([prevLast, newWp], routingProfile);
+      const fresh = workspace.routes.find((x) => x.id === targetId);
+      if (mySeq !== routingOpSeq || !fresh) return;
       const segId = C.generateId();
       const newPts = seg.slice(1).map((c) => C.normalizePoint({
         latitude: c.latitude,
@@ -1279,18 +1418,22 @@
       if (newPts.length === 0) {
         newPts.push(C.normalizePoint(newWp, segId));
       }
-      route.points.push(...newPts);
-      route._waypoints = wps;
-      C.syncRouteEndpoints(route);
+      fresh.points.push(...newPts);
+      fresh._waypoints = wps;
+      C.syncRouteEndpoints(fresh);
     } catch (e) {
+      const fresh = workspace.routes.find((x) => x.id === targetId);
+      if (mySeq !== routingOpSeq || !fresh) return;
       showToast('Yol serveri əlçatan deyil — düz xətt əlavə olundu');
-      route.points.push(C.normalizePoint(newWp, C.generateId()));
-      route._waypoints = wps;
-      C.syncRouteEndpoints(route);
+      fresh.points.push(C.normalizePoint(newWp, C.generateId()));
+      fresh._waypoints = wps;
+      C.syncRouteEndpoints(fresh);
     } finally {
-      isBusyRouting = false;
-      schedulePersist();
-      renderAll(false);
+      if (mySeq === routingOpSeq) {
+        isBusyRouting = false;
+        schedulePersist();
+        renderAll(false);
+      }
     }
   }
 
@@ -1339,6 +1482,7 @@
     shortcutState.selectedIdx = 0;
     shortcutState.computedSpanKey = '';
     shortcutState.viaPoints = [];
+    shortcutState.viaUndoStack = [];
     shortcutState.activeHandle = 1;
     shortcutState.sub = 'pick';
     shortcutState.marker1 = null;
@@ -1592,6 +1736,7 @@
     }
 
     if (shortcutState.sub === 'draw') {
+      pushViaUndo();
       shortcutState.viaPoints.push({ latitude: lat, longitude: lon });
       renderMapGeometry();
       refreshShortcutPreview();
@@ -1608,6 +1753,7 @@
           const nearPt = cand.coords[ci];
           const dSpan = C.haversineMeters(lat, lon, nearPt.latitude, nearPt.longitude);
           if (dSpan < 140) {
+            pushViaUndo();
             insertViaPointOnActiveLine(r, nearPt.latitude, nearPt.longitude);
             renderMapGeometry();
             refreshShortcutPreview();
@@ -1620,30 +1766,19 @@
 
   function applyShortcutPreview() {
     const r = getSelectedRoute();
-    const cand = shortcutState.candidates[shortcutState.selectedIdx];
-    if (!r || !cand || !cand.coords || cand.coords.length < 2) return;
+    const cand = isShortcutPreviewReady(r) ? shortcutState.candidates[shortcutState.selectedIdx] : null;
+    if (!r || !cand || !cand.coords || cand.coords.length < 2) {
+      showToast('Əvvəlcə tətbiq ediləcək yeni yol hesablanmalıdır');
+      return;
+    }
 
     const { sIdx, eIdx } = getClampedShortcutSpan(r);
     const oldDist = C.routeDistanceMeters(r.points.slice(sIdx, eIdx + 1));
-    const diff = cand.distanceMeters - oldDist;
 
     pushUndo();
-    const segId = C.generateId();
     const startRef = r.points[sIdx];
     const endRef = r.points[eIdx];
-    const midPts = cand.coords.map((c) => C.normalizePoint({
-      latitude: c.latitude,
-      longitude: c.longitude,
-      altitude: 0,
-      from: 0,
-      stability: 0,
-      stickTime: 0,
-    }, segId));
-
-    if (startRef.name) midPts[0].name = startRef.name;
-    if (startRef.stickTime) midPts[0].stickTime = startRef.stickTime;
-    if (endRef.name) midPts[midPts.length - 1].name = endRef.name;
-    if (endRef.stickTime) midPts[midPts.length - 1].stickTime = endRef.stickTime;
+    const midPts = buildStitchedPoints(cand.coords, startRef, endRef, C.generateId());
 
     const prefix = r.points.slice(0, sIdx);
     const suffix = r.points.slice(eIdx + 1);
@@ -1651,20 +1786,15 @@
     r._waypoints = null;
     C.syncRouteEndpoints(r);
 
-    shortcutState.viaPoints = [];
-    shortcutState.candidates = [];
-    shortcutState.selectedIdx = 0;
-    shortcutState.computedSpanKey = '';
-    shortcutState.sub = 'pick';
-    shortcutState.startIdx = sIdx;
-    shortcutState.endIdx = Math.min(r.points.length - 1, sIdx + midPts.length - 1);
+    const newDist = C.routeDistanceMeters(midPts);
+    const diff = newDist - oldDist;
 
     schedulePersist();
-    renderAll(false);
+    exitEditor();
     const msg = diff < 0
-      ? `Hissə qısaldıldı (-${C.formatDistance(Math.abs(diff))})`
-      : 'Seçilmiş hissə yeniləndi';
-    showToast(msg);
+      ? `Hissə qısaldıldı (-${C.formatDistance(Math.abs(diff))}) · Geri al ilə qaytara bilərsiniz`
+      : 'Dəyişiklik tətbiq olundu · Geri al ilə qaytara bilərsiniz';
+    showToast(msg, 3200);
   }
 
   // --- MapLibre Vector Layers & Handles ---
@@ -1932,17 +2062,25 @@
           .addTo(map);
 
         let wasDragged = false;
+        let preDragSnap = null;
+        const origWpLat = wp.latitude;
+        const origWpLon = wp.longitude;
         marker.on('dragstart', () => {
           wasDragged = true;
+          preDragSnap = C.cloneJson(r);
         });
         marker.on('dragend', async () => {
           const pos = marker.getLngLat();
-          pushUndo();
-          wps[idx].latitude = pos.lat;
-          wps[idx].longitude = pos.lng;
-          await rerouteFromWaypoints(r, wps, routingProfile);
-          schedulePersist();
-          renderAll(false);
+          if (C.haversineMeters(origWpLat, origWpLon, pos.lat, pos.lng) > 0.3) {
+            if (preDragSnap) pushUndo(preDragSnap, r.id);
+            wps[idx].latitude = pos.lat;
+            wps[idx].longitude = pos.lng;
+            const ok = await rerouteFromWaypoints(r, wps, routingProfile);
+            if (ok) {
+              schedulePersist();
+              renderAll(false);
+            }
+          }
           setTimeout(() => { wasDragged = false; }, 120);
         });
 
@@ -1953,9 +2091,11 @@
             openConfirmModal(`${label} nöqtəsi silinsin?`, 'Bu dayancaq silinəcək və marşrut yenidən hesablanacaq.', () => {
               pushUndo();
               wps.splice(idx, 1);
-              rerouteFromWaypoints(r, wps, routingProfile).then(() => {
-                schedulePersist();
-                renderAll(false);
+              rerouteFromWaypoints(r, wps, routingProfile).then((ok) => {
+                if (ok) {
+                  schedulePersist();
+                  renderAll(false);
+                }
               });
             });
           }
@@ -2039,7 +2179,13 @@
             .setLngLat([vp.longitude, vp.latitude])
             .addTo(map);
           let dragged = false;
-          vMk.on('dragstart', () => { dragged = true; });
+          let preDragVia = null;
+          const origLat = vp.latitude;
+          const origLon = vp.longitude;
+          vMk.on('dragstart', () => {
+            dragged = true;
+            preDragVia = C.cloneJson(shortcutState.viaPoints);
+          });
           vMk.on('drag', () => {
             const p = vMk.getLngLat();
             const temp = shortcutState.viaPoints.map((x, j) => (j === vIdx ? { latitude: p.lat, longitude: p.lng } : x));
@@ -2047,13 +2193,19 @@
           });
           vMk.on('dragend', () => {
             const p = vMk.getLngLat();
-            shortcutState.viaPoints[vIdx] = { latitude: p.lat, longitude: p.lng };
-            refreshShortcutPreview();
+            if (C.haversineMeters(origLat, origLon, p.lat, p.lng) > 0.3) {
+              if (preDragVia) pushViaUndo(preDragVia);
+              shortcutState.viaPoints[vIdx] = { latitude: p.lat, longitude: p.lng };
+              refreshShortcutPreview();
+            } else {
+              updateLineSourceOnly(r);
+            }
             setTimeout(() => { dragged = false; }, 120);
           });
           vPin.addEventListener('click', (ev) => {
             ev.stopPropagation();
             if (dragged) return;
+            pushViaUndo();
             shortcutState.viaPoints.splice(vIdx, 1);
             renderMapGeometry();
             refreshShortcutPreview();
@@ -2074,7 +2226,11 @@
                 .setLngLat([m.coord.longitude, m.coord.latitude])
                 .addTo(map);
               let dragged = false;
-              rMk.on('dragstart', () => { dragged = true; });
+              let preDragVia = null;
+              rMk.on('dragstart', () => {
+                dragged = true;
+                preDragVia = C.cloneJson(shortcutState.viaPoints);
+              });
               rMk.on('drag', () => {
                 const p = rMk.getLngLat();
                 const temp = [...shortcutState.viaPoints];
@@ -2083,13 +2239,19 @@
               });
               rMk.on('dragend', () => {
                 const p = rMk.getLngLat();
-                shortcutState.viaPoints.splice(m.insertAt, 0, { latitude: p.lat, longitude: p.lng });
-                refreshShortcutPreview();
+                if (C.haversineMeters(m.coord.latitude, m.coord.longitude, p.lat, p.lng) > 0.3) {
+                  if (preDragVia) pushViaUndo(preDragVia);
+                  shortcutState.viaPoints.splice(m.insertAt, 0, { latitude: p.lat, longitude: p.lng });
+                  refreshShortcutPreview();
+                } else {
+                  updateLineSourceOnly(r);
+                }
                 setTimeout(() => { dragged = false; }, 120);
               });
               rPin.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 if (dragged) return;
+                pushViaUndo();
                 shortcutState.viaPoints.splice(m.insertAt, 0, { latitude: m.coord.latitude, longitude: m.coord.longitude });
                 renderMapGeometry();
                 refreshShortcutPreview();
@@ -2111,8 +2273,13 @@
         .setLngLat([pt.longitude, pt.latitude])
         .addTo(map);
 
+      let vtxPreSnap = null;
+      let vtxLat0 = pt.latitude;
+      let vtxLon0 = pt.longitude;
       selectedVertexDragMarker.on('dragstart', () => {
-        pushUndo();
+        vtxPreSnap = C.cloneJson(r);
+        vtxLat0 = r.points[selectedVertexIdx].latitude;
+        vtxLon0 = r.points[selectedVertexIdx].longitude;
       });
       selectedVertexDragMarker.on('drag', () => {
         const pos = selectedVertexDragMarker.getLngLat();
@@ -2122,13 +2289,20 @@
       });
       selectedVertexDragMarker.on('dragend', () => {
         const pos = selectedVertexDragMarker.getLngLat();
-        r.points[selectedVertexIdx].latitude = pos.lat;
-        r.points[selectedVertexIdx].longitude = pos.lng;
-        r._waypoints = null;
-        C.syncRouteEndpoints(r);
-        schedulePersist();
+        if (C.haversineMeters(vtxLat0, vtxLon0, pos.lat, pos.lng) > 0.3) {
+          if (vtxPreSnap) pushUndo(vtxPreSnap, r.id);
+          r.points[selectedVertexIdx].latitude = pos.lat;
+          r.points[selectedVertexIdx].longitude = pos.lng;
+          r._waypoints = null;
+          C.syncRouteEndpoints(r);
+          schedulePersist();
+          renderEditorStats();
+        } else {
+          r.points[selectedVertexIdx].latitude = vtxLat0;
+          r.points[selectedVertexIdx].longitude = vtxLon0;
+          updateLineSourceOnly(r);
+        }
         updateVertexGpuLayers(r);
-        renderEditorStats();
         updateUndoButton();
       });
       dragEl.addEventListener('click', (ev) => {
@@ -2439,6 +2613,7 @@
       stopPlayback();
       closeOptPreview(false);
       el('mapRouteCard').style.display = 'none';
+      updateUndoButton();
       return;
     }
 
@@ -2453,6 +2628,7 @@
 
     el('mapRouteCard').style.display = 'block';
     el('mapRouteCard').classList.toggle('collapsed', Boolean(appState.ui.cardCollapsed));
+    updateUndoButton();
 
     el('cardRouteName').textContent = r.name;
 
@@ -2573,11 +2749,13 @@
         });
         if (shortcutState.viaPoints.length) {
           el('btnScPopVia').addEventListener('click', () => {
+            pushViaUndo();
             shortcutState.viaPoints.pop();
             renderMapGeometry();
             refreshShortcutPreview();
           });
           el('btnScClearVia').addEventListener('click', () => {
+            pushViaUndo();
             shortcutState.viaPoints = [];
             renderMapGeometry();
             refreshShortcutPreview();
@@ -2612,6 +2790,7 @@
         });
         if (shortcutState.viaPoints.length) {
           el('btnScClearAltVia').addEventListener('click', () => {
+            pushViaUndo();
             shortcutState.viaPoints = [];
             renderMapGeometry();
             refreshShortcutPreview();
@@ -2821,7 +3000,7 @@
           workspace.selectedRouteId = workspace.routes[0] ? workspace.routes[0].id : null;
         }
         schedulePersist();
-        renderAll(true);
+        renderAll(activeTab === 'map');
       });
     }
   }
@@ -2905,8 +3084,9 @@
     }
     const bounds = new maplibregl.LngLatBounds();
     r.points.forEach((p) => bounds.extend([p.longitude, p.latitude]));
+    const bottomPad = editorActive ? (editMode === 'shortcut' ? 285 : 170) : 155;
     map.fitBounds(bounds, {
-      padding: { top: 90, bottom: editorActive ? 160 : 155, left: 45, right: 65 },
+      padding: { top: 90, bottom: bottomPad, left: 45, right: 65 },
       duration: 420,
       maxZoom: 17,
     });
@@ -4099,6 +4279,7 @@
     placePlaybackMarkerAtDist(r, playback.dist);
   });
   el('btnCardEdit').addEventListener('click', () => enterEditor('route'));
+  el('btnCardUndo').addEventListener('click', popUndo);
   el('btnCardTools').addEventListener('click', openToolsSheet);
 
   // Focused Editor Controls
@@ -4263,7 +4444,7 @@
       batchMode = false;
       selectedBatchIds.clear();
       schedulePersist();
-      renderAll(true);
+      renderAll(activeTab === 'map');
       showToast(`${count} marşrut silindi`);
     });
   });
@@ -4469,13 +4650,33 @@
   el('btnOptApply').addEventListener('click', () => {
     const r = getSelectedRoute();
     const cand = optPreview.candidates[optPreview.selectedIdx];
-    if (!r || !cand) return;
+    if (!r || !cand || !cand.coords || cand.coords.length < 2) return;
     pushUndo();
-    coordsToPointsWithWaypoints(r, cand.coords, cand.waypoints || optPreview.waypoints);
+    const origStart = r.points && r.points[0];
+    const origEnd = r.points && r.points.length > 0 ? r.points[r.points.length - 1] : origStart;
+    const wps = C.cloneJson(cand.waypoints || optPreview.waypoints || []);
+    if (wps.length > 0 && origStart) {
+      if (C.haversineMeters(origStart.latitude, origStart.longitude, wps[0].latitude, wps[0].longitude) < 350) {
+        wps[0].latitude = origStart.latitude;
+        wps[0].longitude = origStart.longitude;
+      }
+      if (!wps[0].name && origStart.name) wps[0].name = origStart.name;
+      if (!wps[0].stickTime && origStart.stickTime) wps[0].stickTime = origStart.stickTime;
+    }
+    if (wps.length > 0 && origEnd) {
+      const li = wps.length - 1;
+      if (C.haversineMeters(origEnd.latitude, origEnd.longitude, wps[li].latitude, wps[li].longitude) < 350) {
+        wps[li].latitude = origEnd.latitude;
+        wps[li].longitude = origEnd.longitude;
+      }
+      if (!wps[li].name && origEnd.name) wps[li].name = origEnd.name;
+      if (!wps[li].stickTime && origEnd.stickTime) wps[li].stickTime = origEnd.stickTime;
+    }
+    coordsToPointsWithWaypoints(r, cand.coords, wps);
     closeOptPreview(false);
     schedulePersist();
     renderAll(true);
-    showToast(`Tətbiq edildi: ${cand.label} (${C.formatDistance(cand.distanceMeters)})`);
+    showToast(`Tətbiq edildi: ${cand.label} (${C.formatDistance(cand.distanceMeters)}) · Geri al mümkündür`, 3200);
   });
 
   // Tools actions
@@ -4526,10 +4727,12 @@
     pushUndo();
     const wps = C.deriveWaypointsFromRoute(r, 15);
     closeModal('toolsModal');
-    await rerouteFromWaypoints(r, wps, routingProfile === 'straight' ? 'car' : routingProfile);
-    schedulePersist();
-    renderAll(false);
-    showToast('Küçələr üzrə yenidən hesablandı');
+    const ok = await rerouteFromWaypoints(r, wps, routingProfile === 'straight' ? 'car' : routingProfile);
+    if (ok) {
+      schedulePersist();
+      renderAll(false);
+      showToast('Küçələr üzrə yenidən hesablandı');
+    }
   });
   el('btnDensify').addEventListener('click', () => {
     const r = getSelectedRoute();
