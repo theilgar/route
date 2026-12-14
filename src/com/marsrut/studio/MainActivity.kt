@@ -70,6 +70,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private lateinit var bottomDockContainer: FrameLayout
 
     private var mapOpen = false
+    private var topInsetPx = 0
+    private var bottomInsetPx = 0
+    private lateinit var mapTopContainer: LinearLayout
     private var myLocation: Location? = null
     private var searchPin: SearchResultItem? = null
 
@@ -275,7 +278,37 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             marginEnd = UiKit.dp(this@MainActivity, 16f)
         })
 
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
+            @Suppress("DEPRECATION")
+            topInsetPx = insets.systemWindowInsetTop
+            @Suppress("DEPRECATION")
+            bottomInsetPx = insets.systemWindowInsetBottom
+            workspaceScreens.applySystemInsets(topInsetPx, bottomInsetPx)
+            if (::mapTopContainer.isInitialized) {
+                mapTopContainer.setPadding(
+                    UiKit.dp(this@MainActivity, 14f),
+                    topInsetPx + UiKit.dp(this@MainActivity, 10f),
+                    UiKit.dp(this@MainActivity, 14f),
+                    0
+                )
+            }
+            if (::bottomDockContainer.isInitialized) {
+                bottomDockContainer.setPadding(0, 0, 0, bottomInsetPx)
+            }
+            updateToastPosition()
+            insets
+        }
+
         setContentView(rootFrame)
+    }
+
+    private fun updateToastPosition() {
+        val lp = toastOverlay.layoutParams as? FrameLayout.LayoutParams ?: return
+        val targetTop = if (mapOpen) topInsetPx + UiKit.dp(this, 68f) else topInsetPx + UiKit.dp(this, 10f)
+        if (lp.topMargin != targetTop) {
+            lp.topMargin = targetTop
+            toastOverlay.layoutParams = lp
+        }
     }
 
     private fun buildMapOverlay() {
@@ -283,21 +316,21 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         mapCanvas = MapCanvasView(this).apply { listener = this@MainActivity }
         mapOverlay.addView(mapCanvas, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Top Bar Container (Back + Search + Layer Button + Search Dropdown)
-        val topContainer = LinearLayout(this).apply {
+        // Top Bar Container (Unified Floating Search Capsule + Search Dropdown)
+        mapTopContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 12f), 0)
+            setPadding(UiKit.dp(this@MainActivity, 14f), topInsetPx + UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 14f), 0)
         }
         topSearchBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         etSearch = EditText(this).apply {
-            hint = "Axtar və ya koordinat yapışdır..."
+            hint = "Axtar və ya koordinat..."
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setPadding(UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 8f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 8f))
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                     executePlaceSearch(text.toString())
@@ -310,26 +343,28 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             visibility = View.GONE
             elevation = UiKit.dpF(this@MainActivity, 8f)
         }
-        topContainer.addView(topSearchBar)
-        topContainer.addView(searchDropdown, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        mapTopContainer.addView(topSearchBar)
+        mapTopContainer.addView(searchDropdown, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(this@MainActivity, 6f)
         })
-        mapOverlay.addView(topContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        mapOverlay.addView(mapTopContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
-        // Right FAB Cluster (auto-shifts upward above BottomDock so zero overlap occurs!)
+        // Compact Right FAB Cluster (Fit + GPS only; shifts cleanly above BottomDock)
         rightFabStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 12f))
+            setPadding(0, 0, UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 12f))
         }
         mapOverlay.addView(rightFabStack, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
 
-        // Bottom Dock (Route Card OR Optimal Preview OR 3-Mode Editor Dock)
+        // Bottom Dock (Route Card OR Optimal Preview OR Compact 3-Mode Editor Dock)
         bottomDockContainer = FrameLayout(this).apply {
             elevation = UiKit.dpF(this@MainActivity, 12f)
+            setPadding(0, 0, 0, bottomInsetPx)
             addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
                 val dockH = (bottom - top).coerceAtLeast(0)
                 rightFabStack.translationY = -dockH.toFloat()
+                mapCanvas.setAttributionBottomOffset(dockH)
             }
         }
         mapOverlay.addView(bottomDockContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
@@ -352,6 +387,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun openMapOverlay(fitToRoute: Boolean = true) {
         mapOpen = true
+        updateToastPosition()
         searchDropdown.visibility = View.GONE
         syncMapLayer()
         renderMapTopAndFabs()
@@ -375,6 +411,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         optPreview = OptPreviewState()
         searchDropdown.visibility = View.GONE
         mapOpen = false
+        updateToastPosition()
         mapOverlay.animate().alpha(0f).translationY(UiKit.dpF(this, 20f)).setDuration(180).withEndAction {
             mapOverlay.visibility = View.GONE
         }.start()
@@ -388,8 +425,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             myLocation != null -> listOf(RouteWaypoint(myLocation!!.latitude, myLocation!!.longitude))
             else -> listOf(RouteWaypoint(40.4093, 49.8671))
         }
-        val topPad = UiKit.dp(this, 76f)
-        val bottomPad = maxOf(UiKit.dp(this, 190f), bottomDockContainer.height + UiKit.dp(this, 28f))
+        val topPad = topInsetPx + UiKit.dp(this, 76f)
+        val bottomPad = maxOf(UiKit.dp(this, 180f), bottomDockContainer.height + UiKit.dp(this, 24f))
         mapCanvas.fitBounds(pts, topPad, bottomPad, animate)
     }
 
@@ -397,55 +434,58 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val palette = ThemePalette.of(state.ui.theme)
         topSearchBar.removeAllViews()
 
-        topSearchBar.addView(
-            UiKit.makeCircleIconButton(this, palette, AppIcon.BACK, 42f, palette.surface, palette.text, palette.border) {
-                onBackPressed()
-            },
-            LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 42f), UiKit.dp(this@MainActivity, 42f)).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
-        )
-
-        val searchBox = LinearLayout(this).apply {
+        // Unified floating Google Maps style pill: [ <-  Search...  | Search | Layers ]
+        val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.roundBox(this@MainActivity, palette.surface, 22f, palette.border, 1.1f)
-            elevation = UiKit.dpF(this@MainActivity, 5f)
-            setPadding(UiKit.dp(this@MainActivity, 4f), 0, UiKit.dp(this@MainActivity, 4f), 0)
+            background = UiKit.roundBox(this@MainActivity, palette.surface, 999f, palette.border, 0.8f)
+            elevation = UiKit.dpF(this@MainActivity, 8f)
+            setPadding(UiKit.dp(this@MainActivity, 5f), UiKit.dp(this@MainActivity, 3f), UiKit.dp(this@MainActivity, 5f), UiKit.dp(this@MainActivity, 3f))
         }
+
+        pill.addView(
+            UiKit.makeCircleIconButton(this, palette, AppIcon.BACK, 38f, Color.TRANSPARENT, palette.text, 0) {
+                onBackPressed()
+            },
+            LinearLayout.LayoutParams(UiKit.dp(this, 38f), UiKit.dp(this, 38f))
+        )
+
         etSearch.setTextColor(palette.text)
         etSearch.setHintTextColor(palette.textMuted)
         etSearch.setBackgroundColor(Color.TRANSPARENT)
         if (etSearch.parent != null) (etSearch.parent as ViewGroup).removeView(etSearch)
-        searchBox.addView(etSearch, LinearLayout.LayoutParams(0, UiKit.dp(this, 40f), 1f))
-        searchBox.addView(
-            UiKit.makeCircleIconButton(this, palette, AppIcon.SEARCH, 34f, palette.accentSoft, palette.accent, 0) {
+        pill.addView(etSearch, LinearLayout.LayoutParams(0, UiKit.dp(this, 40f), 1f))
+
+        pill.addView(
+            UiKit.makeCircleIconButton(this, palette, AppIcon.SEARCH, 36f, palette.accentSoft, palette.accent, 0) {
                 executePlaceSearch(etSearch.text.toString())
             },
-            LinearLayout.LayoutParams(UiKit.dp(this, 34f), UiKit.dp(this, 34f))
+            LinearLayout.LayoutParams(UiKit.dp(this, 36f), UiKit.dp(this, 36f)).apply { marginEnd = UiKit.dp(this@MainActivity, 4f) }
         )
-        topSearchBar.addView(searchBox, LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 42f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) })
 
-        topSearchBar.addView(
-            UiKit.makeCircleIconButton(this, palette, AppIcon.LAYERS, 42f, palette.surface, palette.text, palette.border) {
+        pill.addView(View(this).apply {
+            setBackgroundColor(palette.border)
+        }, LinearLayout.LayoutParams(maxOf(1, UiKit.dp(this, 1f)), UiKit.dp(this, 20f)).apply { marginEnd = UiKit.dp(this@MainActivity, 2f) })
+
+        pill.addView(
+            UiKit.makeCircleIconButton(this, palette, AppIcon.LAYERS, 38f, Color.TRANSPARENT, palette.text, 0) {
                 showMapLayerPickerSheet()
-            }
+            },
+            LinearLayout.LayoutParams(UiKit.dp(this, 38f), UiKit.dp(this, 38f))
         )
 
-        // Right FAB stack
+        topSearchBar.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 48f)))
+
+        // Sleek 2-button Right FAB stack (Fit + GPS only; pinch / double-tap / double-tap-slide handles zoom)
         rightFabStack.removeAllViews()
-        val gap = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 42f), UiKit.dp(this@MainActivity, 42f)).apply { bottomMargin = UiKit.dp(this@MainActivity, 8f) }
-        val last = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 42f), UiKit.dp(this@MainActivity, 42f))
-        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.PLUS, 42f, palette.surface, palette.text, palette.border) {
-            mapCanvas.adjustZoomBy(1.0)
-        }, gap)
-        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.MINUS, 42f, palette.surface, palette.text, palette.border) {
-            mapCanvas.adjustZoomBy(-1.0)
-        }, gap)
-        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.FIT, 42f, palette.surface, palette.accent, palette.border) {
+        val gap = LinearLayout.LayoutParams(UiKit.dp(this, 44f), UiKit.dp(this, 44f)).apply { bottomMargin = UiKit.dp(this@MainActivity, 8f) }
+        val last = LinearLayout.LayoutParams(UiKit.dp(this, 44f), UiKit.dp(this, 44f))
+        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.FIT, 44f, palette.surface, palette.accent, palette.border) {
             fitCameraToSelectedRoute(animate = true)
-        }, gap)
-        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.GPS, 42f, palette.surface, palette.info, palette.border) {
+        }.apply { elevation = UiKit.dpF(this@MainActivity, 6f) }, gap)
+        rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.GPS, 44f, palette.surface, palette.info, palette.border) {
             requestCurrentLocationAndCenter()
-        }, last)
+        }.apply { elevation = UiKit.dpF(this@MainActivity, 6f) }, last)
     }
 
     private fun showMapLayerPickerSheet() {
@@ -542,8 +582,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.sheetBox(this@MainActivity, palette.surface, 20f, palette.border)
-            setPadding(UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 14f))
+            background = UiKit.roundBox(this@MainActivity, palette.surface, 22f, palette.border, 0.8f)
+            elevation = UiKit.dpF(this@MainActivity, 10f)
+            setPadding(UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 12f))
+
+            val handle = View(this@MainActivity).apply {
+                background = UiKit.roundBox(this@MainActivity, palette.border, 99f)
+            }
+            addView(handle, LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 36f), UiKit.dp(this@MainActivity, 4f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = UiKit.dp(this@MainActivity, 6f)
+            })
         }
 
         when {
@@ -559,7 +608,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
         }
 
-        bottomDockContainer.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val m = UiKit.dp(this, 10f)
+        bottomDockContainer.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = m
+            marginEnd = m
+            bottomMargin = m
+        })
     }
 
     private fun buildRouteInfoCardContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
@@ -1071,31 +1125,19 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val maxIdx = route.points.lastIndex.coerceAtLeast(1)
         when (shortcut.sub) {
             ShortcutSubMode.PICK -> {
-                // Handle selector target + two independent SeekBars!
-                val hRow = LinearLayout(this).apply {
+                val isH1 = shortcut.activeHandle == 1
+                // Compact row 1: tappable Nöqtə 1 pill + SeekBar 1
+                val s1Row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, UiKit.dp(this@MainActivity, 4f))
+                    setPadding(0, UiKit.dp(this@MainActivity, 6f), 0, 0)
                 }
-                val isH1 = shortcut.activeHandle == 1
-                hRow.addView(UiKit.makeChipButton(
-                    this, palette, "Nöqtə 1 (#${shortcut.startIdx + 1})", null,
-                    if (isH1) palette.accent else palette.cardElevated,
+                s1Row.addView(UiKit.makeChipButton(
+                    this, palette, "1 · #${shortcut.startIdx + 1}", null,
+                    if (isH1) palette.accent else palette.accentSoft,
                     if (isH1) 0xFFFFFFFF.toInt() else palette.accent,
-                    if (isH1) 0 else palette.accent, 9f, 10f, 5f, 12f
-                ) { shortcut.activeHandle = 1; renderBottomDock() }, LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 34f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) })
-
-                hRow.addView(UiKit.makeChipButton(
-                    this, palette, "Nöqtə 2 (#${shortcut.endIdx + 1})", null,
-                    if (!isH1) palette.danger else palette.cardElevated,
-                    if (!isH1) 0xFFFFFFFF.toInt() else palette.danger,
-                    if (!isH1) 0 else palette.danger, 9f, 10f, 5f, 12f
-                ) { shortcut.activeHandle = 2; renderBottomDock() }, LinearLayout.LayoutParams(0, UiKit.dp(this, 34f), 1f))
-                box.addView(hRow)
-
-                // Slider 1 (Start 1)
-                val s1Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                s1Row.addView(UiKit.makeBadge(this, "1", palette.accent, 0xFFFFFFFF.toInt()))
+                    0, 99f, 10f, 4f, 11.5f
+                ) { shortcut.activeHandle = 1; renderBottomDock(); syncMapOverlays() })
                 val sb1 = SeekBar(this).apply {
                     max = maxIdx
                     progress = shortcut.startIdx.coerceIn(0, (shortcut.endIdx - 1).coerceAtLeast(0))
@@ -1113,9 +1155,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 s1Row.addView(sb1, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 box.addView(s1Row)
 
-                // Slider 2 (End 2)
+                // Compact row 2: tappable Nöqtə 2 pill + SeekBar 2
                 val s2Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                s2Row.addView(UiKit.makeBadge(this, "2", palette.danger, 0xFFFFFFFF.toInt()))
+                s2Row.addView(UiKit.makeChipButton(
+                    this, palette, "2 · #${shortcut.endIdx + 1}", null,
+                    if (!isH1) palette.danger else palette.dangerSoft,
+                    if (!isH1) 0xFFFFFFFF.toInt() else palette.danger,
+                    0, 99f, 10f, 4f, 11.5f
+                ) { shortcut.activeHandle = 2; renderBottomDock(); syncMapOverlays() })
                 val sb2 = SeekBar(this).apply {
                     max = maxIdx
                     progress = shortcut.endIdx.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx)
@@ -1137,7 +1184,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
                 val goRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, UiKit.dp(this@MainActivity, 4f), 0, 0) }
-                goRow.addView(TextView(this).apply {
+                goRow.addView(TextView(this@MainActivity).apply {
                     text = "Aralıq: ${BakCodec.formatDistance(spanDist)}"
                     setTextColor(palette.textMuted)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -2018,34 +2065,36 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         openMapOverlay(fitToRoute = true)
     }
 
-    override fun onCreateNewRouteChoice() {
-        val palette = ThemePalette.of(state.ui.theme)
-        DialogViews.showDrawChoiceDialog(
-            this, palette,
-            onInteractiveDraw = {
-                val prof = activeProfile()
-                val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}")
-                prof.routes.add(0, newRoute)
-                prof.selectedRouteId = newRoute.id
-                if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
-                routeWaypoints = mutableListOf()
-                openMapOverlay(fitToRoute = false)
-                enterEditorMode(EditMode.ROUTE)
-            },
-            onEmptyRoute = {
-                val prof = activeProfile()
-                val lat = mapCanvas.centerLat
-                val lon = mapCanvas.centerLon
-                val pts = listOf(
-                    RoutePoint(lat - 0.002, lon - 0.002, id = BakCodec.generateId(1), name = "Başlanğıc"),
-                    RoutePoint(lat + 0.002, lon + 0.002, id = BakCodec.generateId(2), name = "Son")
-                )
-                val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}", pts)
-                prof.routes.add(0, newRoute)
-                prof.selectedRouteId = newRoute.id
-                openMapOverlay(fitToRoute = true)
-            }
+    override fun onOpenMapForShortcut(routeId: String) {
+        activeProfile().selectedRouteId = routeId
+        optPreview = OptPreviewState()
+        openMapOverlay(fitToRoute = true)
+        enterEditorMode(EditMode.SHORTCUT)
+    }
+
+    override fun onStartInteractiveNewRoute() {
+        val prof = activeProfile()
+        val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}")
+        prof.routes.add(0, newRoute)
+        prof.selectedRouteId = newRoute.id
+        if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
+        routeWaypoints = mutableListOf()
+        openMapOverlay(fitToRoute = false)
+        enterEditorMode(EditMode.ROUTE)
+    }
+
+    override fun onCreateTemplateRoute() {
+        val prof = activeProfile()
+        val lat = mapCanvas.centerLat
+        val lon = mapCanvas.centerLon
+        val pts = listOf(
+            RoutePoint(lat - 0.002, lon - 0.002, id = BakCodec.generateId(1), name = "Başlanğıc"),
+            RoutePoint(lat + 0.002, lon + 0.002, id = BakCodec.generateId(2), name = "Son")
         )
+        val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}", pts)
+        prof.routes.add(0, newRoute)
+        prof.selectedRouteId = newRoute.id
+        openMapOverlay(fitToRoute = true)
     }
 
     override fun onOpenAiPlanner() {

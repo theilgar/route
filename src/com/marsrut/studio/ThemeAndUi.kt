@@ -47,11 +47,11 @@ data class ThemePalette(
             return if (themeName == "light") {
                 ThemePalette(
                     isDark = false,
-                    bg = 0xFFF1F5F9.toInt(),
+                    bg = 0xFFF4F6FA.toInt(),
                     surface = 0xFFFFFFFF.toInt(),
                     card = 0xFFFFFFFF.toInt(),
-                    cardElevated = 0xFFE2E8F0.toInt(),
-                    border = 0xFFCBD5E1.toInt(),
+                    cardElevated = 0xFFEEF2F7.toInt(),
+                    border = 0xFFE2E8F0.toInt(),
                     text = 0xFF0F172A.toInt(),
                     textMuted = 0xFF64748B.toInt(),
                     accent = 0xFF059669.toInt(),
@@ -65,17 +65,17 @@ data class ThemePalette(
                     infoSoft = 0xFFE0F2FE.toInt(),
                     purple = 0xFF7C3AED.toInt(),
                     purpleSoft = 0xFFEDE9FE.toInt(),
-                    ripple = 0x220F172A,
+                    ripple = 0x1A0F172A,
                     overlayScrim = 0xAA0F172A.toInt()
                 )
             } else {
                 ThemePalette(
                     isDark = true,
-                    bg = 0xFF0B1120.toInt(),
-                    surface = 0xFF131C31.toInt(),
-                    card = 0xFF1A2540.toInt(),
-                    cardElevated = 0xFF223052.toInt(),
-                    border = 0xFF2B3A5E.toInt(),
+                    bg = 0xFF090E1A.toInt(),
+                    surface = 0xFF11192B.toInt(),
+                    card = 0xFF151F34.toInt(),
+                    cardElevated = 0xFF1D2944.toInt(),
+                    border = 0xFF24324E.toInt(),
                     text = 0xFFF1F5F9.toInt(),
                     textMuted = 0xFF94A3B8.toInt(),
                     accent = 0xFF10B981.toInt(),
@@ -130,6 +130,8 @@ enum class AppIcon {
     OPEN_FILE,
     CHEVRON_DOWN,
     CHEVRON_UP,
+    CHEVRON_RIGHT,
+    MORE,
     MOON,
     SUN,
     SPARKLES,
@@ -433,6 +435,15 @@ class VectorIconDrawable(
                 canvas.drawCircle(5.5f, 12f, 1.5f, fillPaint)
                 canvas.drawCircle(5.5f, 17f, 1.5f, fillPaint)
             }
+            AppIcon.CHEVRON_RIGHT -> {
+                val p = Path().apply { moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f) }
+                canvas.drawPath(p, strokePaint)
+            }
+            AppIcon.MORE -> {
+                canvas.drawCircle(12f, 6f, 1.7f, fillPaint)
+                canvas.drawCircle(12f, 12f, 1.7f, fillPaint)
+                canvas.drawCircle(12f, 18f, 1.7f, fillPaint)
+            }
         }
         canvas.restore()
     }
@@ -447,7 +458,7 @@ class VectorIconDrawable(
         fillPaint.colorFilter = colorFilter
     }
 
-    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java", ReplaceWith("PixelFormat.TRANSLUCENT"))
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
@@ -617,11 +628,82 @@ object UiKit {
     fun makeDivider(ctx: Context, palette: ThemePalette, verticalMarginDp: Float = 8f): View {
         return View(ctx).apply {
             setBackgroundColor(palette.border)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(ctx, 1f))).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(ctx, 0.7f))).apply {
                 topMargin = dp(ctx, verticalMarginDp)
                 bottomMargin = dp(ctx, verticalMarginDp)
             }
             layoutParams = lp
+        }
+    }
+
+    /** Modern Material 3 single-line/two-line clickable Settings list item. */
+    fun makeSettingsRow(
+        ctx: Context,
+        palette: ThemePalette,
+        icon: AppIcon,
+        title: String,
+        subtitle: String = "",
+        trailingValue: String = "",
+        iconTint: Int = palette.accent,
+        showChevron: Boolean = true,
+        onClick: () -> Unit
+    ): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, 0xFFFFFFFF.toInt(), 12f))
+            setPadding(dp(ctx, 14f), dp(ctx, 11f), dp(ctx, 14f), dp(ctx, 11f))
+            isClickable = true
+            isFocusable = true
+
+            val iconBg = (iconTint and 0x00FFFFFF) or 0x1F000000
+            val badge = FrameLayout(ctx).apply {
+                background = roundBox(ctx, iconBg, 11f)
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(icon, iconTint, 2.0f))
+                }, FrameLayout.LayoutParams(dp(ctx, 18f), dp(ctx, 18f), Gravity.CENTER))
+            }
+            addView(badge, LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 36f)).apply { marginEnd = dp(ctx, 12f) })
+
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(ctx).apply {
+                    text = title
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (subtitle.isNotBlank()) {
+                    addView(TextView(ctx).apply {
+                        text = subtitle
+                        setTextColor(palette.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+            }
+            addView(col)
+
+            if (trailingValue.isNotBlank()) {
+                addView(TextView(ctx).apply {
+                    text = trailingValue
+                    setTextColor(palette.accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    maxLines = 1
+                    setPadding(dp(ctx, 6f), 0, dp(ctx, 4f), 0)
+                })
+            }
+            if (showChevron) {
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_RIGHT, palette.textMuted, 2.0f))
+                }, LinearLayout.LayoutParams(dp(ctx, 18f), dp(ctx, 18f)))
+            }
+            setOnClickListener { onClick() }
         }
     }
 

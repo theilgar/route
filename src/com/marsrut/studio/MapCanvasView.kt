@@ -4,9 +4,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.util.LruCache
-import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
@@ -15,7 +15,10 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.*
 
 /** Kind of interactive pin or badge drawn on the native map canvas. */
@@ -71,28 +74,33 @@ interface MapCanvasListener {
 
 /**
  * Pure Kotlin hardware-accelerated 2D Web Mercator tile and vector polyline map component.
- * Features RAM LruCache + disk tile cache, parent/child zoom tile fallback, pinch-to-zoom,
- * kinetic fling scrolling, smooth camera animation, and interactive vector handles.
+ * Provides jump-free manual pointer pan + VelocityTracker kinetic fling, focal pinch-to-zoom,
+ * Google Maps-style 1-finger double-tap+slide zoom, LIFO viewport-priority tile loading,
+ * parent + child zoom tile fallbacks, RAM + disk tile caching, and draggable vector handles.
  */
 class MapCanvasView(ctx: Context) : View(ctx) {
+
+    private enum class TouchMode { NONE, MARKER_DRAG, PAN, PINCH, DOUBLE_TAP_ZOOM }
 
     var listener: MapCanvasListener? = null
 
     private val density = ctx.resources.displayMetrics.density
-    private val tileDrawPx = 256.0 * max(1.5, density * 0.72)
+    // Standard ~236-256dp logical tile size so Google/CARTO @2x labels are crisp and legible
+    private val tileDrawPx = 256.0 * max(1.3, density * 0.92)
 
     // Camera state (Baku default)
     var centerLat: Double = 40.4093
         private set
     var centerLon: Double = 49.8671
         private set
-    var zoom: Double = 12.8
+    var zoom: Double = 13.0
         private set
     private val minZoom = 2.5
     private val maxZoom = 20.0
 
     private var tileLayer: TileLayerId = TileLayerId.CARTO_DARK
     private var darkBackground = true
+    private var attributionBottomOffsetPx = 0
 
     // Vector overlays
     private var mainRouteCoords: List<RouteWaypoint> = emptyList()
@@ -103,32 +111,48 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private var midpointMarkers: List<MapMarker> = emptyList()
     private var activeRoutePointIndex: Int = -1
 
-    // Tile memory & disk cache
+    // Viewport tracking for LIFO cancellation
+    @Volatile private var vpLayer: TileLayerId = TileLayerId.CARTO_DARK
+    @Volatile private var vpZoom: Int = 13
+    @Volatile private var vpMinTx: Int = 0
+    @Volatile private var vpMaxTx: Int = 0
+    @Volatile private var vpMinTy: Int = 0
+    @Volatile private var vpMaxTy: Int = 0
+    @Volatile private var vpTilesCount: Int = 1 shl 13
+
+    // Tile memory cache, disk cache & LIFO executor
     private val cacheRootDir = File(ctx.cacheDir, "map_tiles")
-    private val memCache = object : LruCache<String, Bitmap>(minOf(32 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt())) {
+    private val memCache = object : LruCache<String, Bitmap>(minOf(36 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 7).toInt())) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
     private val inFlightKeys = Collections.synchronizedSet(mutableSetOf<String>())
-    private val tileExecutor = Executors.newFixedThreadPool(4)
+    private val failedCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val lifoQueue = object : LinkedBlockingDeque<Runnable>() {
+        override fun offer(e: Runnable): Boolean = offerFirst(e)
+    }
+    private val tileExecutor = ThreadPoolExecutor(4, 4, 15L, TimeUnit.SECONDS, lifoQueue)
 
     // Reusable paints
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bgPaint = Paint().apply { style = Paint.Style.FILL }
-    private val gridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 1f }
+    private val gridPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = maxOf(1f, 0.7f * density)
+    }
 
     private val routeCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = 0xFF064E3B.toInt()
-        strokeWidth = 9.5f * density
+        strokeWidth = 9.2f * density
     }
     private val routeMainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = 0xFF10B981.toInt()
-        strokeWidth = 5.2f * density
+        strokeWidth = 5.0f * density
     }
     private val pickGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -142,7 +166,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = 0xFFF59E0B.toInt()
-        strokeWidth = 6.2f * density
+        strokeWidth = 6.0f * density
     }
     private val redDashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -162,7 +186,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = 0xCCFFFFFF.toInt()
-        strokeWidth = 2.0f * density
+        strokeWidth = 1.9f * density
     }
 
     private val markerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -185,22 +209,48 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         textAlign = Paint.Align.LEFT
     }
 
-    // Touch / drag / fling state
+    // Touch / drag / fling state machine
+    private var touchMode = TouchMode.NONE
     private val scroller = OverScroller(ctx)
     private var cameraAnimator: ValueAnimator? = null
+    private var velocityTracker: VelocityTracker? = null
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+
     private var draggingMarker: MapMarker? = null
     private var dragStartX = 0f
     private var dragStartY = 0f
     private var wasDragged = false
+
+    private var prevPanX = 0f
+    private var prevPanY = 0f
+    private var panTotalDist = 0.0
+    private var panMoved = false
+
+    private var doubleTapStartX = 0f
+    private var doubleTapStartY = 0f
+    private var doubleTapStartZoom = 13.0
+    private var doubleTapSlid = false
+
+    private var lastTapUpTimeMs = 0L
+    private var lastTapUpX = 0f
+    private var lastTapUpY = 0f
+    private var pendingSingleTapX = 0f
+    private var pendingSingleTapY = 0f
+    private val pendingSingleTapRunnable = Runnable {
+        listener?.let {
+            val (lat, lon) = screenToLatLon(pendingSingleTapX, pendingSingleTapY)
+            it.onMapTap(lat, lon)
+        }
+    }
+
+    private var lastFlingX = 0f
+    private var lastFlingY = 0f
     private val touchSlopPx = 8f * density
     private val hitRadiusPx = 28f * density
-    private var isScaling = false
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
+    private val doubleTapWindowMs = 260L
 
     private val scaleDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            isScaling = true
             cameraAnimator?.cancel()
             scroller.forceFinished(true)
             return true
@@ -208,51 +258,14 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val factor = detector.scaleFactor.toDouble()
-            if (factor <= 0.0) return false
+            if (factor <= 0.0 || !factor.isFinite()) return false
             val deltaZoom = ln(factor) / ln(2.0)
             zoomAroundScreenPoint(zoom + deltaZoom, detector.focusX, detector.focusY)
             return true
         }
-
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            isScaling = false
-        }
-    })
-
-    private val gestureDetector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean {
-            scroller.forceFinished(true)
-            cameraAnimator?.cancel()
-            return true
-        }
-
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-            if (draggingMarker != null || isScaling) return false
-            panByPixels(distanceX.toDouble(), distanceY.toDouble())
-            return true
-        }
-
-        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            if (draggingMarker != null || isScaling) return false
-            lastTouchX = 0f
-            lastTouchY = 0f
-            scroller.fling(0, 0, velocityX.toInt(), velocityY.toInt(), -6000, 6000, -6000, 6000)
-            postInvalidateOnAnimation()
-            return true
-        }
-
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            val targetZ = (zoom + 1.2).coerceAtMost(maxZoom)
-            val (tapLat, tapLon) = screenToLatLon(e.x, e.y)
-            animateTo((centerLat + tapLat) * 0.5, (centerLon + tapLon) * 0.5, targetZ)
-            return true
-        }
-
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            handleSingleTap(e.x, e.y)
-            return true
-        }
-    })
+    }).apply {
+        isQuickScaleEnabled = false
+    }
 
     init {
         isClickable = true
@@ -267,7 +280,15 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     fun setTileLayer(layer: TileLayerId, isDarkUi: Boolean) {
         tileLayer = layer
         darkBackground = isDarkUi || layer == TileLayerId.CARTO_DARK || layer == TileLayerId.GOOGLE_SAT || layer == TileLayerId.ESRI_SAT
+        failedCooldownUntil.clear()
         invalidate()
+    }
+
+    fun setAttributionBottomOffset(px: Int) {
+        if (attributionBottomOffsetPx != px) {
+            attributionBottomOffsetPx = px
+            invalidate()
+        }
     }
 
     fun setCameraImmediate(lat: Double, lon: Double, z: Double) {
@@ -291,7 +312,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         val endZ = targetZoom.coerceIn(minZoom, maxZoom)
 
         cameraAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 320L
+            duration = 300L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val t = anim.animatedValue as Float
@@ -317,11 +338,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             return
         }
 
-        val viewW = max(width, 720).toDouble()
-        val viewH = max(height, 1280).toDouble()
-        val padX = 52.0 * density
+        val viewW = max(width, resources.displayMetrics.widthPixels).toDouble()
+        val viewH = max(height, resources.displayMetrics.heightPixels).toDouble()
+        val padX = 48.0 * density
         val availW = max(180.0, viewW - padX * 2)
-        val availH = max(180.0, viewH - topReservePx - bottomReservePx - 48.0 * density)
+        val availH = max(180.0, viewH - topReservePx - bottomReservePx - 40.0 * density)
 
         var minLat = Double.MAX_VALUE
         var maxLat = -Double.MAX_VALUE
@@ -342,10 +363,9 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
         val zoomX = ln(availW / (normSpanX * tileDrawPx)) / ln(2.0)
         val zoomY = ln(availH / (normSpanY * tileDrawPx)) / ln(2.0)
-        val targetZ = min(zoomX, zoomY).coerceIn(4.0, 17.8)
+        val targetZ = min(zoomX, zoomY).coerceIn(4.0, 17.6)
 
-        // Shift center slightly south when bottom sheet is taller than top bar so route sits cleanly visible!
-        val offsetCenterY = (bottomReservePx - topReservePx) * 0.42
+        val offsetCenterY = (bottomReservePx - topReservePx) * 0.45
         val ws = tileDrawPx * 2.0.pow(targetZ)
         val centerNormY = latToNormY(midLat) + (offsetCenterY / ws)
         val shiftedLat = normYToLat(centerNormY)
@@ -390,9 +410,9 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             val pt = points[i]
             val pScreen = latLonToScreen(pt.latitude, pt.longitude)
             if (pScreen.x < 24f * density || pScreen.x > width - 24f * density) continue
-            if (pScreen.y < 80f * density || pScreen.y > height - 180f * density) continue
+            if (pScreen.y < 80f * density || pScreen.y > height - max(180f * density, attributionBottomOffsetPx + 36f * density)) continue
 
-            if (hypot((pScreen.x - lastX).toDouble(), (pScreen.y - lastY).toDouble()) < spacingPx) continue
+            if (hypot(pScreen.x - lastX, pScreen.y - lastY) < spacingPx) continue
 
             val nearExisting = existingWaypoints.any { wp ->
                 val ws = latLonToScreen(wp.latitude, wp.longitude)
@@ -449,7 +469,6 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         val ptWx = lonToNormX(lon) * ws
         val ptWy = latToNormY(lat) * ws
 
-        // Handle anti-meridian wrap seamlessly
         var dx = ptWx - centerWx
         if (dx > ws * 0.5) dx -= ws
         if (dx < -ws * 0.5) dx += ws
@@ -496,7 +515,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     }
 
     // ---------------------------------------------------------------------
-    // Tile Caching, Hierarchy Fallback, and Async Fetching
+    // Tile Caching, Bidirectional Fallbacks & LIFO Priority Fetching
     // ---------------------------------------------------------------------
 
     private fun maxNativeZoomFor(layer: TileLayerId): Int = when (layer) {
@@ -520,18 +539,44 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
     private fun tileKey(layer: TileLayerId, z: Int, x: Int, y: Int): String = "${layer.name}_${z}_${x}_${y}"
 
+    private fun isTileStillRelevant(layer: TileLayerId, z: Int, tx: Int, ty: Int): Boolean {
+        if (layer != vpLayer || abs(z - vpZoom) > 1) return false
+        if (ty < vpMinTy - 1 || ty > vpMaxTy + 1) return false
+        val c = vpTilesCount
+        for (rawX in (vpMinTx - 1)..(vpMaxTx + 1)) {
+            if (((rawX % c) + c) % c == tx) return true
+        }
+        return false
+    }
+
     private fun getTileBitmapOrQueue(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
         val key = tileKey(layer, z, x, y)
         memCache.get(key)?.let { return it }
+
+        val now = System.currentTimeMillis()
+        val failUntil = failedCooldownUntil[key]
+        if (failUntil != null && now < failUntil) return null
 
         if (!inFlightKeys.contains(key)) {
             inFlightKeys.add(key)
             tileExecutor.execute {
                 try {
+                    if (!isTileStillRelevant(layer, z, x, y)) {
+                        // Still try local disk cache cheaply without network
+                        val local = readDiskTileOnly(layer, z, x, y)
+                        if (local != null) {
+                            memCache.put(key, local)
+                            postInvalidate()
+                        }
+                        return@execute
+                    }
                     val bmp = loadFromDiskOrNetwork(layer, z, x, y)
                     if (bmp != null) {
+                        failedCooldownUntil.remove(key)
                         memCache.put(key, bmp)
                         postInvalidate()
+                    } else {
+                        failedCooldownUntil[key] = System.currentTimeMillis() + 8_000L
                     }
                 } finally {
                     inFlightKeys.remove(key)
@@ -541,30 +586,35 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         return null
     }
 
-    private fun loadFromDiskOrNetwork(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
-        val layerDir = File(cacheRootDir, layer.name)
-        val file = File(layerDir, "${z}_${x}_${y}.png")
+    private fun readDiskTileOnly(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
+        val file = File(File(cacheRootDir, layer.name), "${z}_${x}_${y}.png")
         if (file.exists() && file.length() > 64) {
             try {
-                BitmapFactory.decodeFile(file.absolutePath)?.let { return it }
+                return BitmapFactory.decodeFile(file.absolutePath)
             } catch (_: Exception) {
             }
         }
+        return null
+    }
+
+    private fun loadFromDiskOrNetwork(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
+        readDiskTileOnly(layer, z, x, y)?.let { return it }
 
         var conn: HttpURLConnection? = null
         return try {
             val url = URL(buildTileUrl(layer, z, x, y))
             conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 7000
-                readTimeout = 9000
-                setRequestProperty("User-Agent", "MarsrutStudiyasi/2.0 (Android)")
+                connectTimeout = 6000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MarsrutStudiyasi/2.1")
             }
             if (conn.responseCode in 200..299) {
                 val bytes = conn.inputStream.readBytes()
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 if (bmp != null) {
+                    val layerDir = File(cacheRootDir, layer.name)
                     if (!layerDir.exists()) layerDir.mkdirs()
-                    FileOutputStream(file).use { it.write(bytes) }
+                    FileOutputStream(File(layerDir, "${z}_${x}_${y}.png")).use { it.write(bytes) }
                 }
                 bmp
             } else {
@@ -582,8 +632,8 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             try {
                 if (!cacheRootDir.exists()) return@execute
                 val files = cacheRootDir.walkTopDown().filter { it.isFile }.toList()
-                if (files.size > 1400) {
-                    files.sortedBy { it.lastModified() }.take(files.size - 1000).forEach { it.delete() }
+                if (files.size > 1600) {
+                    files.sortedBy { it.lastModified() }.take(files.size - 1100).forEach { it.delete() }
                 }
             } catch (_: Exception) {
             }
@@ -598,11 +648,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         if (scroller.computeScrollOffset()) {
             val currX = scroller.currX.toFloat()
             val currY = scroller.currY.toFloat()
-            val dx = lastTouchX - currX
-            val dy = lastTouchY - currY
-            lastTouchX = currX
-            lastTouchY = currY
-            if (abs(dx) < 250f && abs(dy) < 250f) {
+            val dx = lastFlingX - currX
+            val dy = lastFlingY - currY
+            lastFlingX = currX
+            lastFlingY = currY
+            if (abs(dx) < 280f && abs(dy) < 280f) {
                 panByPixels(dx.toDouble(), dy.toDouble())
             }
             postInvalidateOnAnimation()
@@ -613,21 +663,20 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
 
-        // Background + subtle vector grid while waiting for tiles
-        bgPaint.color = if (darkBackground) 0xFF0F172A.toInt() else 0xFFE2E8F0.toInt()
+        bgPaint.color = if (darkBackground) 0xFF0B1220.toInt() else 0xFFE8EEF5.toInt()
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
         drawTiles(canvas)
         drawRoutePolylines(canvas)
         drawMarkers(canvas)
 
-        // Subtle attribution bottom-left (above bottom card area? draw top/subtle bottom-left)
-        attributionPaint.color = if (darkBackground) 0x88CBD5E1.toInt() else 0x88334155.toInt()
-        canvas.drawText(tileLayer.attribution, 12f * density, 22f * density, attributionPaint)
+        attributionPaint.color = if (darkBackground) 0x99CBD5E1.toInt() else 0x99334155.toInt()
+        val attrY = (height - attributionBottomOffsetPx - 10f * density).coerceIn(28f * density, height - 10f * density)
+        canvas.drawText(tileLayer.attribution, 12f * density, attrY, attributionPaint)
     }
 
     private fun drawTiles(canvas: Canvas) {
-        val tileZ = zoom.roundToInt().coerceIn(2, maxNativeZoomFor(tileLayer))
+        val tileZ = floor(zoom + 0.35).toInt().coerceIn(2, maxNativeZoomFor(tileLayer))
         val tilesCount = 1 shl tileZ
         val totalWorldPx = tileDrawPx * 2.0.pow(zoom)
         val tileScreenSize = (totalWorldPx / tilesCount).toFloat()
@@ -642,24 +691,34 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         val startTileY = floor(topLeftWy / tileScreenSize).toInt().coerceIn(0, tilesCount - 1)
         val endTileY = floor((topLeftWy + height) / tileScreenSize).toInt().coerceIn(0, tilesCount - 1)
 
+        // Publish current viewport coordinates for LIFO relevancy filter
+        vpLayer = tileLayer
+        vpZoom = tileZ
+        vpTilesCount = tilesCount
+        vpMinTx = startTileX
+        vpMaxTx = endTileX
+        vpMinTy = startTileY
+        vpMaxTy = endTileY
+
         val srcRect = Rect()
         val dstRect = RectF()
-        gridPaint.color = if (darkBackground) 0xFF1E293B.toInt() else 0xFFCBD5E1.toInt()
+        val childDstRect = RectF()
+        gridPaint.color = if (darkBackground) 0xFF182235.toInt() else 0xFFD0D9E6.toInt()
 
         for (ty in startTileY..endTileY) {
             for (txRaw in startTileX..endTileX) {
                 val tx = ((txRaw % tilesCount) + tilesCount) % tilesCount
                 val left = (txRaw * tileScreenSize - topLeftWx).toFloat()
                 val top = (ty * tileScreenSize - topLeftWy).toFloat()
-                dstRect.set(left, top, left + tileScreenSize + 0.7f, top + tileScreenSize + 0.7f)
+                dstRect.set(left, top, left + tileScreenSize + 0.6f, top + tileScreenSize + 0.6f)
 
                 val bmp = getTileBitmapOrQueue(tileLayer, tileZ, tx, ty)
                 if (bmp != null) {
                     canvas.drawBitmap(bmp, null, dstRect, tilePaint)
                 } else {
-                    // Parent-tile smooth zoom fallback so zero blank tiles flash during pinch/pan
                     var drawnFallback = false
-                    for (dz in 1..3) {
+                    // Fallback A: parent tiles when zooming in (dz = 1..4)
+                    for (dz in 1..4) {
                         val pz = tileZ - dz
                         if (pz < 2) break
                         val factor = 1 shl dz
@@ -677,6 +736,30 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                             break
                         }
                     }
+
+                    // Fallback B: child tiles when zooming out quickly
+                    if (!drawnFallback && tileZ < maxNativeZoomFor(tileLayer)) {
+                        val cz = tileZ + 1
+                        val half = tileScreenSize * 0.5f
+                        var anyChild = false
+                        for (oy in 0..1) {
+                            for (ox in 0..1) {
+                                val childBmp = memCache.get(tileKey(tileLayer, cz, tx * 2 + ox, ty * 2 + oy))
+                                if (childBmp != null) {
+                                    childDstRect.set(
+                                        left + ox * half,
+                                        top + oy * half,
+                                        left + (ox + 1) * half + 0.5f,
+                                        top + (oy + 1) * half + 0.5f
+                                    )
+                                    canvas.drawBitmap(childBmp, null, childDstRect, tilePaint)
+                                    anyChild = true
+                                }
+                            }
+                        }
+                        if (anyChild) drawnFallback = true
+                    }
+
                     if (!drawnFallback) {
                         canvas.drawRect(dstRect, gridPaint)
                     }
@@ -698,7 +781,6 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     }
 
     private fun drawRoutePolylines(canvas: Canvas) {
-        // 1. Unselected alternatives underneath
         for (poly in altPolylines) {
             if (poly.isSelected) continue
             val path = buildPathFromCoords(poly.coords) ?: continue
@@ -708,25 +790,21 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             canvas.drawPath(path, altPaint)
         }
 
-        // 2. Main Route Casing + Green Line + Direction Chevrons
         buildPathFromCoords(mainRouteCoords)?.let { mainPath ->
             canvas.drawPath(mainPath, routeCasingPaint)
             canvas.drawPath(mainPath, routeMainPaint)
             drawDirectionArrows(canvas, mainRouteCoords)
         }
 
-        // 3. Red Dashed Replaced Span (above green!)
         buildPathFromCoords(redOldSpanCoords)?.let { redPath ->
             canvas.drawPath(redPath, redDashPaint)
         }
 
-        // 4. Amber Glowing Shortcut Pick Span (above green!)
         buildPathFromCoords(pickSpanCoords)?.let { pickPath ->
             canvas.drawPath(pickPath, pickGlowPaint)
             canvas.drawPath(pickPath, pickMainPaint)
         }
 
-        // 5. Selected Alternative / Preview Candidate ON TOP!
         for (poly in altPolylines) {
             if (!poly.isSelected) continue
             val path = buildPathFromCoords(poly.coords) ?: continue
@@ -758,7 +836,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             val mx = (a.x + b.x) * 0.5f
             val my = (a.y + b.y) * 0.5f
             if (mx < 0 || mx > width || my < 0 || my > height) continue
-            if (hypot((mx - lastArrowX).toDouble(), (my - lastArrowY).toDouble()) < minSpacing) continue
+            if (hypot(mx - lastArrowX, my - lastArrowY) < minSpacing) continue
 
             val angle = atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())
             val p1x = mx - (headSize * cos(angle - 0.55)).toFloat()
@@ -791,10 +869,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         for (m in markers) {
             val p = latLonToScreen(m.latitude, m.longitude)
             if (p.x < -60 || p.x > width + 60 || p.y < -60 || p.y > height + 60) continue
+            val isActivelyDragged = (draggingMarker?.id == m.id && wasDragged)
 
             when (m.kind) {
                 MapMarkerKind.VERTEX -> {
-                    val isSel = m.index == activeRoutePointIndex || m.selected
+                    val isSel = m.index == activeRoutePointIndex || m.selected || isActivelyDragged
                     val r = (if (isSel) 9.5f else 6.2f) * density
                     markerFillPaint.color = if (isSel) 0xFFF59E0B.toInt() else 0xFFEF4444.toInt()
                     markerStrokePaint.strokeWidth = (if (isSel) 2.6f else 1.8f) * density
@@ -802,7 +881,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     canvas.drawCircle(p.x, p.y, r, markerStrokePaint)
                 }
                 MapMarkerKind.RESHAPE_PLUS -> {
-                    val r = 11f * density
+                    val r = (if (isActivelyDragged) 13.5f else 11f) * density
                     canvas.drawCircle(p.x, p.y + 1.5f * density, r, markerShadowPaint)
                     markerFillPaint.color = 0xFFFFFFFF.toInt()
                     markerStrokePaint.strokeWidth = 2f * density
@@ -864,7 +943,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                         MapMarkerKind.START_A, MapMarkerKind.END_B -> 14.5f
                         else -> 13f
                     }
-                    drawPinBadge(canvas, p.x, p.y, radiusDp, color, m.label, m.selected)
+                    drawPinBadge(canvas, p.x, p.y, radiusDp, color, m.label, m.selected || isActivelyDragged)
                 }
             }
         }
@@ -883,7 +962,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         canvas.drawCircle(cx, cy + 2.2f * density, r + 1f * density, markerShadowPaint)
         if (selected) {
             markerFillPaint.color = 0x55F59E0B
-            canvas.drawCircle(cx, cy, r + 6f * density, markerFillPaint)
+            canvas.drawCircle(cx, cy, r + 6.5f * density, markerFillPaint)
         }
         markerFillPaint.color = fillColor
         markerStrokePaint.strokeWidth = 2.6f * density
@@ -896,70 +975,231 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     }
 
     // ---------------------------------------------------------------------
-    // Touch Handling, Hit Testing, and Diverging Polyline Selection
+    // Jump-Free Touch State Machine (Pan, Kinetic Fling, Pinch & 1-Finger Double-Tap-Drag Zoom)
     // ---------------------------------------------------------------------
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN) {
-            draggingMarker = null
-            wasDragged = false
-            dragStartX = event.x
-            dragStartY = event.y
 
-            if (event.pointerCount == 1) {
-                val hit = findHitMarker(event.x, event.y, draggableOnly = true)
-                if (hit != null) {
-                    draggingMarker = hit
+        // Feed ScaleGestureDetector only when multiple fingers or active pinch
+        if (touchMode == TouchMode.PINCH || event.pointerCount >= 2) {
+            scaleDetector.onTouchEvent(event)
+        }
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(pendingSingleTapRunnable)
+                scroller.forceFinished(true)
+                cameraAnimator?.cancel()
+                recycleVelocityTracker()
+                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+
+                val now = System.currentTimeMillis()
+                val nearLastTap = now - lastTapUpTimeMs <= doubleTapWindowMs &&
+                    hypot((event.x - lastTapUpX).toDouble(), (event.y - lastTapUpY).toDouble()) <= 44.0 * density
+
+                if (nearLastTap) {
+                    lastTapUpTimeMs = 0L
+                    touchMode = TouchMode.DOUBLE_TAP_ZOOM
+                    doubleTapStartX = event.x
+                    doubleTapStartY = event.y
+                    doubleTapStartZoom = zoom
+                    doubleTapSlid = false
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
-            }
-        }
 
-        if (draggingMarker != null) {
-            val dm = draggingMarker!!
-            when (action) {
-                MotionEvent.ACTION_POINTER_DOWN -> {
-                    // Cancel single-marker drag smoothly if user starts pinching
-                    draggingMarker = null
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val moved = hypot((event.x - dragStartX).toDouble(), (event.y - dragStartY).toDouble())
-                    if (!wasDragged && moved > touchSlopPx) {
-                        wasDragged = true
-                    }
-                    if (wasDragged) {
-                        val (lat, lon) = screenToLatLon(event.x, event.y)
-                        dm.latitude = lat
-                        dm.longitude = lon
-                        invalidate()
-                        listener?.onMarkerDragMove(dm, lat, lon)
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val finishedDrag = wasDragged
-                    val (lat, lon) = screenToLatLon(event.x, event.y)
-                    draggingMarker = null
+                val hit = findHitMarker(event.x, event.y, draggableOnly = true)
+                if (hit != null) {
+                    touchMode = TouchMode.MARKER_DRAG
+                    draggingMarker = hit
+                    dragStartX = event.x
+                    dragStartY = event.y
                     wasDragged = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    if (finishedDrag) {
-                        dm.latitude = lat
-                        dm.longitude = lon
-                        invalidate()
-                        listener?.onMarkerDragEnd(dm, lat, lon)
-                    } else {
-                        listener?.onMarkerTap(dm)
-                    }
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
+
+                touchMode = TouchMode.PAN
+                activePointerId = event.getPointerId(0)
+                prevPanX = event.x
+                prevPanY = event.y
+                panTotalDist = 0.0
+                panMoved = false
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(pendingSingleTapRunnable)
+                scroller.forceFinished(true)
+                cameraAnimator?.cancel()
+                draggingMarker = null
+                wasDragged = false
+                touchMode = TouchMode.PINCH
+                scaleDetector.onTouchEvent(event)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                when (touchMode) {
+                    TouchMode.MARKER_DRAG -> {
+                        val dm = draggingMarker ?: return true
+                        val moved = hypot((event.x - dragStartX).toDouble(), (event.y - dragStartY).toDouble())
+                        if (!wasDragged && moved > touchSlopPx) wasDragged = true
+                        if (wasDragged) {
+                            val (lat, lon) = screenToLatLon(event.x, event.y)
+                            dm.latitude = lat
+                            dm.longitude = lon
+                            invalidate()
+                            listener?.onMarkerDragMove(dm, lat, lon)
+                        }
+                    }
+
+                    TouchMode.DOUBLE_TAP_ZOOM -> {
+                        val dy = event.y - doubleTapStartY
+                        if (!doubleTapSlid && abs(dy) > touchSlopPx) doubleTapSlid = true
+                        if (doubleTapSlid) {
+                            val targetZoom = doubleTapStartZoom + (dy / (140f * density))
+                            zoomAroundScreenPoint(targetZoom, doubleTapStartX, doubleTapStartY)
+                        }
+                    }
+
+                    TouchMode.PINCH -> {
+                        // Already fed to scaleDetector above; keep pan anchor fresh cleanly
+                    }
+
+                    TouchMode.PAN -> {
+                        val idx = event.findPointerIndex(activePointerId)
+                        if (idx < 0) return true
+                        velocityTracker?.addMovement(event)
+                        val x = event.getX(idx)
+                        val y = event.getY(idx)
+                        val dx = (prevPanX - x).toDouble()
+                        val dy = (prevPanY - y).toDouble()
+                        prevPanX = x
+                        prevPanY = y
+                        panTotalDist += hypot(dx, dy)
+                        if (!panMoved && panTotalDist > touchSlopPx) panMoved = true
+                        if (panMoved) {
+                            panByPixels(dx, dy)
+                        }
+                    }
+
+                    TouchMode.NONE -> Unit
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (touchMode == TouchMode.PINCH) {
+                    val liftedIdx = event.actionIndex
+                    val remainingIdx = if (liftedIdx == 0) 1 else 0
+                    if (remainingIdx < event.pointerCount) {
+                        activePointerId = event.getPointerId(remainingIdx)
+                        prevPanX = event.getX(remainingIdx)
+                        prevPanY = event.getY(remainingIdx)
+                        panMoved = true // Prevent accidental single-tap on pinch end
+                    }
+                    if (event.pointerCount <= 2) {
+                        touchMode = TouchMode.PAN
+                        velocityTracker?.clear()
+                    }
+                } else if (touchMode == TouchMode.PAN) {
+                    val liftedIdx = event.actionIndex
+                    if (event.getPointerId(liftedIdx) == activePointerId) {
+                        val newIdx = if (liftedIdx == 0) 1 else 0
+                        if (newIdx < event.pointerCount) {
+                            activePointerId = event.getPointerId(newIdx)
+                            prevPanX = event.getX(newIdx)
+                            prevPanY = event.getY(newIdx)
+                        }
+                    }
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                when (touchMode) {
+                    TouchMode.MARKER_DRAG -> {
+                        val dm = draggingMarker
+                        val finishedDrag = wasDragged
+                        val (lat, lon) = screenToLatLon(event.x, event.y)
+                        draggingMarker = null
+                        wasDragged = false
+                        touchMode = TouchMode.NONE
+                        if (dm != null) {
+                            if (finishedDrag) {
+                                dm.latitude = lat
+                                dm.longitude = lon
+                                invalidate()
+                                listener?.onMarkerDragEnd(dm, lat, lon)
+                            } else {
+                                listener?.onMarkerTap(dm)
+                            }
+                        }
+                    }
+
+                    TouchMode.DOUBLE_TAP_ZOOM -> {
+                        touchMode = TouchMode.NONE
+                        if (!doubleTapSlid) {
+                            val targetZ = (zoom + 1.2).coerceAtMost(maxZoom)
+                            val (tapLat, tapLon) = screenToLatLon(doubleTapStartX, doubleTapStartY)
+                            animateTo((centerLat + tapLat) * 0.5, (centerLon + tapLon) * 0.5, targetZ)
+                        }
+                    }
+
+                    TouchMode.PAN -> {
+                        touchMode = TouchMode.NONE
+                        if (panMoved) {
+                            velocityTracker?.let { vt ->
+                                vt.computeCurrentVelocity(1000, 6500f * density)
+                                val vx = vt.getXVelocity(activePointerId)
+                                val vy = vt.getYVelocity(activePointerId)
+                                if (hypot(vx.toDouble(), vy.toDouble()) > 160.0 * density) {
+                                    lastFlingX = 0f
+                                    lastFlingY = 0f
+                                    scroller.fling(0, 0, vx.toInt(), vy.toInt(), -8000, 8000, -8000, 8000)
+                                    postInvalidateOnAnimation()
+                                }
+                            }
+                        } else {
+                            // Tapping markers / midpoints / alt lines fires immediately!
+                            if (!tryHandleDirectOverlayTap(event.x, event.y)) {
+                                lastTapUpTimeMs = System.currentTimeMillis()
+                                lastTapUpX = event.x
+                                lastTapUpY = event.y
+                                pendingSingleTapX = event.x
+                                pendingSingleTapY = event.y
+                                postDelayed(pendingSingleTapRunnable, doubleTapWindowMs)
+                            }
+                        }
+                    }
+
+                    TouchMode.PINCH, TouchMode.NONE -> {
+                        touchMode = TouchMode.NONE
+                    }
+                }
+                recycleVelocityTracker()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                draggingMarker = null
+                wasDragged = false
+                touchMode = TouchMode.NONE
+                recycleVelocityTracker()
+                return true
             }
         }
+        return super.onTouchEvent(event)
+    }
 
-        val scaleHandled = scaleDetector.onTouchEvent(event)
-        val gestHandled = gestureDetector.onTouchEvent(event)
-        return scaleHandled || gestHandled || super.onTouchEvent(event)
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     private fun findHitMarker(sx: Float, sy: Float, draggableOnly: Boolean): MapMarker? {
@@ -986,29 +1226,21 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         return null
     }
 
-    private fun handleSingleTap(sx: Float, sy: Float) {
-        // 1. Topmost marker tap
+    private fun tryHandleDirectOverlayTap(sx: Float, sy: Float): Boolean {
         findHitMarker(sx, sy, draggableOnly = false)?.let { m ->
             listener?.onMarkerTap(m)
-            return
+            return true
         }
-
-        // 2. Midpoint '+' handle in VERTEX mode
         findHitMidpoint(sx, sy)?.let { m ->
             listener?.onMarkerTap(m)
-            return
+            return true
         }
-
-        // 3. Alternative dashed polyline tap (prioritizing diverging lines over shared trunk!)
         val hitSelectable = findBestSelectableAltLine(sx, sy)
         if (hitSelectable >= 0) {
             listener?.onAlternativeLineTap(hitSelectable)
-            return
+            return true
         }
-
-        // 4. Plain map coordinate tap
-        val (lat, lon) = screenToLatLon(sx, sy)
-        listener?.onMapTap(lat, lon)
+        return false
     }
 
     private fun findBestSelectableAltLine(sx: Float, sy: Float): Int {
@@ -1024,7 +1256,6 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         if (matches.isEmpty()) return -1
         if (matches.size == 1) return matches[0].first.selectableIndex
 
-        // If user clicked a diverging segment away from the main trunk or where not all overlap, pick closest non-selected
         return matches.sortedWith(compareBy<Pair<PolylineOverlay, Double>> { it.first.isSelected }.thenBy { it.second }).first().first.selectableIndex
     }
 
