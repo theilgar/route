@@ -18,6 +18,7 @@ Android üçün yüngül və sürətli **marşrut çəkmə və redaktə** tətbi
 - **Hibrid Çəkmə və Redaktə:**
   - **Yol çək:** Maşın, Piyada, Velosiped (OSRM küçə marşrutlaması) və internet olmadıqda Düz xətt rejimi; dayancaq nöqtələrini sürükləyərək yolu yenidən hesablama.
   - **Nöqtələr:** GPU üzərində fərdi nöqtələri seçib sürükləmə, koordinat (`latitude` / `longitude`), gözləmə müddəti (`stickTime`) və ad redaktəsi, araya nöqtə əlavə etmə, əvvəldən/sondan kəsmə, 15m sıxlaşdırma, **Realistik GPS titrəmə (±2.5m)** və Douglas-Peucker sadələşdirmə.
+  - **Qısalt / Alt:** Marşrut üzərində `1–2` nöqtələri ilə istənilən hissəni seçib, həmin hissəni **Özüm çəkim** (`Maşın`, `Piyada`, `Velosiped`, `Düz xətt` aralıq nöqtələri ilə) və ya **Alternativ tap** (`Ən qısa`, `Ən sürətli`, `Magistralsız`) ilə əvəz edərək məsafə qənaətini canlı görüb tətbiq etmək (`Undo` dəstəyi ilə).
 - **Marşrut Alətləri və Hamar İnterfeys:** GPU açılıb-bağlanan tab və modal animasiyaları, ad dəyişmə, dublikat, istiqaməti tərsinə çevirmə, 2+ marşrutu birləşdirmə (OSRM boşluq bağlama ilə), ünvan/koordinat/Google Maps linki axtarışı, GPX və GeoJSON idxal/ixracı (son seçilmiş marşrut avtomatik `.bak` `current_route` kimi saxlanılır).
 
 ## Hazır APK

@@ -480,6 +480,9 @@ body.is-editing .map-fabs {
   top: auto;
   bottom: calc(146px + var(--safe-bottom));
 }
+body.is-editing.is-shortcut .map-fabs {
+  bottom: calc(238px + var(--safe-bottom));
+}
 
 /* ========== BOTTOM ROUTE CARD (Full-screen Map mode) ========== */
 .map-bottom-area {
@@ -643,29 +646,61 @@ body.is-editing .map-fabs {
 
 .editor-mode-switch {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
   background: var(--surface-2);
   padding: 4px;
   border-radius: 12px;
 }
 .ed-mode-btn {
-  height: 40px;
+  height: 38px;
+  padding: 0 6px;
   border: none;
   border-radius: 9px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 5px;
+  white-space: nowrap;
+  min-width: 0;
 }
 .ed-mode-btn.active {
   background: var(--accent);
   color: #ffffff;
+}
+.shortcut-seg {
+  grid-template-columns: repeat(3, 1fr);
+}
+.shortcut-seg .seg-tab {
+  height: 34px;
+  font-size: 12.5px;
+  padding: 0 4px;
+}
+.shortcut-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.shortcut-delta {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+}
+.shortcut-delta.saved {
+  color: var(--accent);
+}
+.wp-pin.focus-ring {
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.5), 0 3px 8px rgba(0, 0, 0, 0.45);
 }
 
 .editor-sub-controls {

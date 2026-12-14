@@ -159,15 +159,28 @@
   <div id="editorDock" class="editor-dock" style="display:none">
     <div class="editor-mode-switch">
       <button class="ed-mode-btn active" data-edmode="route">
-        <svg class="ico" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-        Avtomatik Yol
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+        Yol Çək
       </button>
       <button class="ed-mode-btn" data-edmode="vertex">
-        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.4" x2="10" y2="10.2"/><line x1="14" y1="13.8" x2="17.3" y2="16.6"/></svg>
-        Nöqtə-Nöqtə
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><line x1="6.7" y1="7.4" x2="10" y2="10.2"/><line x1="14" y1="13.8" x2="17.3" y2="16.6"/></svg>
+        Nöqtələr
+      </button>
+      <button class="ed-mode-btn" data-edmode="shortcut">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+        Qısalt / Alt
       </button>
     </div>
+    <div id="editorShortcutSeg" class="seg-tabs shortcut-seg" style="display:none">
+      <button class="seg-tab active" data-scsub="pick">1-2 Seç</button>
+      <button class="seg-tab" data-scsub="draw">Özüm çəkim</button>
+      <button class="seg-tab" data-scsub="alt">Alternativ tap</button>
+    </div>
     <div id="editorSubControls" class="editor-sub-controls"></div>
+    <div id="editorShortcutFooter" class="shortcut-foot" style="display:none">
+      <span id="shortcutDeltaLabel" class="shortcut-delta">Hissə seçin</span>
+      <button id="btnShortcutApply" class="btn btn-primary btn-sm" disabled>Tətbiq et</button>
+    </div>
   </div>
 
   <!-- ========== FULL-SCREEN PAGE: MARŞRUTLAR ========== -->
