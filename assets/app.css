@@ -1459,6 +1459,15 @@ body.is-editing.is-shortcut .editor-dock {
   border: 1px solid var(--border);
   font-size: 13.5px;
 }
+.ai-warn-box input {
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 13.5px;
+}
 
 .switch-row {
   display: flex;

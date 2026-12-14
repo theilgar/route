@@ -728,8 +728,9 @@ public class MainActivity extends Activity {
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod(method);
                     conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(35000);
-                    conn.setRequestProperty("User-Agent", "MarsrutStudiyasi/1.2 (Android Route Editor)");
+                    conn.setReadTimeout(55000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "MarsrutStudiyasi/1.6 (Android Route Editor)");
                     conn.setRequestProperty("Accept", "application/json, */*");
 
                     if (headersJson != null && !headersJson.isEmpty()) {
@@ -737,7 +738,10 @@ public class MainActivity extends Activity {
                         Iterator<String> keys = hdrs.keys();
                         while (keys.hasNext()) {
                             String k = keys.next();
-                            conn.setRequestProperty(k, hdrs.optString(k, ""));
+                            String v = hdrs.optString(k, "").replaceAll("[\\r\\n]", "").trim();
+                            if (!k.isEmpty() && !v.isEmpty()) {
+                                conn.setRequestProperty(k, v);
+                            }
                         }
                     }
 

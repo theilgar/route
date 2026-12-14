@@ -387,13 +387,21 @@
         <div class="field-group">
           <label>Model</label>
           <select id="setGeminiModel">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Sürətli)</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro (Güclü)</option>
+            <option value="auto">Avtomatik (Ən uyğun Flash model)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
             <option value="gemini-2.0-flash">gemini-2.0-flash</option>
           </select>
         </div>
-        <button id="btnSaveGeminiSettings" class="btn btn-primary">API Açarını Saxla</button>
-        <div class="muted-note">Açar yalnız cihazda saxlanılır və birbaşa Google Gemini-yə göndərilir.</div>
+        <div id="geminiTestStatus" class="ai-status" style="display:none"></div>
+        <div class="grid-2">
+          <button id="btnTestGeminiKey" class="btn btn-secondary">Açarı Yoxla</button>
+          <button id="btnSaveGeminiSettings" class="btn btn-primary">Saxla</button>
+        </div>
+        <div class="muted-note">Açar yalnız cihazda saxlanılır. Google AI Studio (aistudio.google.com)-dan məhdudiyyətsiz AIza... açarı istifadə edin.</div>
       </div>
 
       <div class="settings-card">
@@ -627,8 +635,12 @@
         </button>
       </div>
       <div id="aiMissingKeyBox" class="ai-warn-box" style="display:none">
-        <div class="muted-note">Gemini API açarı hələ əlavə edilməyib.</div>
-        <button id="btnAiGoSettings" class="btn btn-primary btn-sm" style="margin-top:8px">Ayarlarda API açarı əlavə et</button>
+        <div class="muted-note">Gemini API açarını daxil edin və ya yoxlayın (Google AI Studio AIza...):</div>
+        <div class="inline-row" style="margin-top:8px">
+          <input id="aiQuickKeyInput" type="password" placeholder="AIza..." />
+          <button id="btnAiSaveQuickKey" class="btn btn-primary btn-sm">Saxla</button>
+        </div>
+        <button id="btnAiGoSettings" class="btn btn-secondary btn-sm" style="margin-top:8px">Ayarlara keç</button>
       </div>
       <div class="ai-chips">
         <button class="chip-btn ai-sample" data-prompt="Hökməlidən Xırdalan KFC-yə və Masazıra 2 ayrı marşrut yarat">A-dan 2 fərqli B-yə</button>

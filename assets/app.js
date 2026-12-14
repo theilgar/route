@@ -125,7 +125,7 @@
     layerVersion: 5,
     cardCollapsed: false,
     geminiKey: '',
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: 'auto',
     routeEngine: 'auto',
     googleRoutesKey: '',
   };
@@ -509,7 +509,8 @@
     appState.ui.layer = (appState.ui.theme || 'dark') === 'dark' ? 'dark' : 'street';
   }
   if (typeof appState.ui.geminiKey !== 'string') appState.ui.geminiKey = '';
-  if (!appState.ui.geminiModel) appState.ui.geminiModel = 'gemini-2.5-flash';
+  else appState.ui.geminiKey = sanitizeApiKey(appState.ui.geminiKey);
+  if (!appState.ui.geminiModel) appState.ui.geminiModel = 'auto';
   if (!['auto', 'valhalla', 'google'].includes(appState.ui.routeEngine)) appState.ui.routeEngine = 'auto';
   if (typeof appState.ui.googleRoutesKey !== 'string') appState.ui.googleRoutesKey = '';
 
@@ -3041,7 +3042,9 @@
 
     el('setMapProvider').value = PROVIDER_LABELS[appState.ui.provider] ? appState.ui.provider : 'google';
     el('setGeminiKey').value = appState.ui.geminiKey || '';
-    el('setGeminiModel').value = appState.ui.geminiModel || 'gemini-2.5-flash';
+    const gModel = appState.ui.geminiModel || 'auto';
+    ensureGeminiModelOption(gModel);
+    el('setGeminiModel').value = gModel;
     el('setRouteEngine').value = appState.ui.routeEngine || 'auto';
     el('setGoogleRoutesKey').value = appState.ui.googleRoutesKey || '';
     const s = workspace.settings;
@@ -3842,9 +3845,185 @@
     box.style.color = isError ? 'var(--danger)' : 'var(--text)';
   }
 
+  function sanitizeApiKey(raw) {
+    let s = String(raw || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+      .replace(/^['"`]+|['"`]+$/g, '')
+      .trim();
+    const aiMatch = s.match(/AIza[0-9A-Za-z_-]{20,}/);
+    if (aiMatch) return aiMatch[0];
+    s = s.replace(/^(?:bearer|x-goog-api-key)\s*[:=]?\s*/i, '');
+    s = s.replace(/^(?:key|api_key)\s*=\s*/i, '');
+    return s.replace(/\s+/g, '');
+  }
+
+  function ensureGeminiModelOption(modelName) {
+    const sel = el('setGeminiModel');
+    if (!sel || !modelName) return;
+    const exists = Array.from(sel.options).some((opt) => opt.value === modelName);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = modelName;
+      opt.textContent = `${modelName} (Aşkarlandı)`;
+      sel.appendChild(opt);
+    }
+  }
+
+  function setGeminiTestStatus(msg, state) {
+    const box = el('geminiTestStatus');
+    if (!box) return;
+    if (!msg) {
+      box.style.display = 'none';
+      box.textContent = '';
+      box.style.borderColor = '';
+      box.style.color = '';
+      return;
+    }
+    box.style.display = 'block';
+    box.textContent = msg;
+    box.style.borderColor = state === 'err' ? 'var(--danger)' : (state === 'ok' ? 'var(--accent)' : 'var(--border)');
+    box.style.color = state === 'err' ? 'var(--danger)' : 'var(--text)';
+  }
+
+  function parseGeminiApiError(status, bodyText) {
+    let rawMsg = `HTTP ${status}`;
+    let reason = '';
+    try {
+      const parsed = JSON.parse(bodyText || '{}');
+      const err = parsed && parsed.error;
+      if (err) {
+        if (err.message) rawMsg = err.message;
+        if (Array.isArray(err.details)) {
+          const info = err.details.find((d) => d && d.reason);
+          if (info && info.reason) reason = String(info.reason);
+        }
+        if (!reason && err.status) reason = String(err.status);
+      }
+    } catch (e) {}
+
+    const low = `${reason} ${rawMsg}`.toLowerCase();
+    const isKeyInvalid = reason === 'API_KEY_INVALID' || low.includes('api key not valid') || low.includes('api key expired');
+    const isKeyBlocked = reason === 'API_KEY_SERVICE_BLOCKED' || reason === 'SERVICE_DISABLED' || status === 403
+      || low.includes('has not been used') || low.includes('are blocked') || low.includes('restriction');
+    const isKeyError = isKeyInvalid || isKeyBlocked;
+    const isModelError = status === 404 || low.includes('is not found') || low.includes('not supported for generatecontent');
+    const isQuotaError = status === 429 || reason === 'RESOURCE_EXHAUSTED' || low.includes('quota');
+    const isSchemaError = status === 400 && !isKeyError && (low.includes('schema') || low.includes('unknown name') || low.includes('thinking') || low.includes('generation_config'));
+
+    let displayMsg = rawMsg;
+    if (isKeyInvalid) {
+      displayMsg = `Gemini API açarı etibarsızdır. Google AI Studio (aistudio.google.com)-dan düzgün "AIza..." açarını boşluqsuz daxil edin. (${rawMsg})`;
+    } else if (isKeyBlocked) {
+      displayMsg = `Bu açar üçün Gemini API (Generative Language API) bağlıdır və ya tətbiq məhdudiyyəti qoyulub. Google AI Studio-dan məhdudiyyətsiz açar yaradın. (${rawMsg})`;
+    } else if (isModelError) {
+      displayMsg = `Seçilmiş model bu açar üçün mövcud deyil (${rawMsg}).`;
+    } else if (isQuotaError) {
+      displayMsg = `Bu model üçün limit (quota) dolub (${rawMsg}).`;
+    }
+
+    const errObj = new Error(displayMsg);
+    errObj.status = status;
+    errObj.reason = reason;
+    errObj.rawMsg = rawMsg;
+    errObj.isKeyError = isKeyError;
+    errObj.isModelError = isModelError;
+    errObj.isQuotaError = isQuotaError;
+    errObj.isSchemaError = isSchemaError;
+    return errObj;
+  }
+
+  function rankGeminiModel(name) {
+    const prefs = [
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview',
+      'gemini-3-flash',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.0-flash',
+      'gemini-2.5-pro',
+    ];
+    const idx = prefs.indexOf(name);
+    if (idx !== -1) return idx;
+    if (/gemini-3.*flash/i.test(name)) return 20;
+    if (/flash-lite/i.test(name)) return 30;
+    if (/flash/i.test(name)) return 40;
+    if (/gemini-3/i.test(name)) return 50;
+    if (/gemini-2\.5/i.test(name)) return 60;
+    return 100;
+  }
+
+  async function discoverGeminiModels(apiKey) {
+    const cleanKey = sanitizeApiKey(apiKey);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}&pageSize=100`;
+    const res = await httpGetText(url);
+    if (res.status < 200 || res.status >= 300) {
+      throw parseGeminiApiError(res.status, res.body);
+    }
+    let data;
+    try {
+      data = JSON.parse(res.body);
+    } catch (e) {
+      throw new Error('Gemini model siyahısı oxuna bilmədi');
+    }
+    const rawModels = Array.isArray(data && data.models) ? data.models : [];
+    const usable = rawModels
+      .filter((m) => m && Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => name && !/(?:tts|image|imagen|veo|embedding|aqa|robotics|computer-use|deep-research|audio|gemma)/i.test(name));
+    usable.sort((a, b) => rankGeminiModel(a) - rankGeminiModel(b));
+    return usable;
+  }
+
+  async function verifyGeminiKey(rawKey, sourceBox) {
+    const cleanKey = sanitizeApiKey(rawKey);
+    if (!cleanKey) {
+      if (sourceBox === 'settings') setGeminiTestStatus('Əvvəlcə API açarını daxil edin.', 'err');
+      else setAiStatus('Əvvəlcə API açarını daxil edin.', true);
+      return null;
+    }
+    appState.ui.geminiKey = cleanKey;
+    if (el('setGeminiKey')) el('setGeminiKey').value = cleanKey;
+    if (el('aiQuickKeyInput')) el('aiQuickKeyInput').value = cleanKey;
+    persistWorkspaceNow();
+
+    if (sourceBox === 'settings') setGeminiTestStatus('Gemini açarı yoxlanılır...', 'info');
+    else setAiStatus('Gemini açarı yoxlanılır...', false);
+
+    try {
+      const models = await discoverGeminiModels(cleanKey);
+      if (!models.length) {
+        throw new Error('Açar düzgündür, lakin uyğun mətn Gemini modeli tapılmadı');
+      }
+      const curChoice = appState.ui.geminiModel || 'auto';
+      const best = models[0];
+      if (curChoice !== 'auto' && !models.includes(curChoice)) {
+        appState.ui.geminiModel = 'auto';
+        el('setGeminiModel').value = 'auto';
+        persistWorkspaceNow();
+      }
+      models.slice(0, 6).forEach(ensureGeminiModelOption);
+      const okText = `Açar işləyir. Tövsiyə olunan model: ${best} (${models.length} aktiv model tapıldı).`;
+      if (sourceBox === 'settings') setGeminiTestStatus(okText, 'ok');
+      else {
+        el('aiMissingKeyBox').style.display = 'none';
+        setAiStatus(okText, false);
+      }
+      return models;
+    } catch (e) {
+      const msg = e.message || 'Yoxlama zamanı xəta baş verdi';
+      if (sourceBox === 'settings') setGeminiTestStatus(msg, 'err');
+      else setAiStatus(msg, true);
+      return null;
+    }
+  }
+
   function openAiModal() {
-    const hasKey = Boolean((appState.ui.geminiKey || '').trim());
-    el('aiMissingKeyBox').style.display = hasKey ? 'none' : 'block';
+    const key = sanitizeApiKey(appState.ui.geminiKey || el('setGeminiKey').value);
+    appState.ui.geminiKey = key;
+    el('aiQuickKeyInput').value = key;
+    el('aiMissingKeyBox').style.display = key ? 'none' : 'block';
     setAiStatus('', false);
     openModal('aiModal');
   }
@@ -3921,11 +4100,18 @@
 
   async function runGeminiRouteGenerator() {
     if (isBusyAi) return;
-    const apiKey = (appState.ui.geminiKey || el('setGeminiKey').value || '').trim();
+    const rawInputKey = appState.ui.geminiKey || (el('aiQuickKeyInput') && el('aiQuickKeyInput').value) || el('setGeminiKey').value;
+    const apiKey = sanitizeApiKey(rawInputKey);
     if (!apiKey) {
       el('aiMissingKeyBox').style.display = 'block';
-      setAiStatus('Əvvəlcə Fayl & Ayarlar bölməsindən Gemini API açarını daxil edin.', true);
+      setAiStatus('Əvvəlcə Gemini API açarını daxil edin (Google AI Studio AIza...).', true);
       return;
+    }
+    if (apiKey !== appState.ui.geminiKey) {
+      appState.ui.geminiKey = apiKey;
+      el('setGeminiKey').value = apiKey;
+      if (el('aiQuickKeyInput')) el('aiQuickKeyInput').value = apiKey;
+      schedulePersist();
     }
     const userPrompt = (el('aiPromptInput').value || '').trim();
     if (!userPrompt) {
@@ -3933,7 +4119,7 @@
       return;
     }
 
-    const model = appState.ui.geminiModel || el('setGeminiModel').value || 'gemini-2.5-flash';
+    const prefModel = appState.ui.geminiModel || el('setGeminiModel').value || 'auto';
     const includeCtx = el('aiIncludeCtx').checked;
     const initCenter = getInitialMapCenter();
     const center = map ? map.getCenter() : { lat: initCenter[1], lng: initCenter[0] };
@@ -3974,62 +4160,113 @@
     runBtn.textContent = 'AI planlaşdırır...';
     setAiStatus('Gemini AI ilə əlaqə saxlanılır...', false);
 
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: 'OBJECT',
-            properties: {
-              routes: {
-                type: 'ARRAY',
-                items: {
-                  type: 'OBJECT',
-                  properties: {
-                    name: { type: 'STRING' },
-                    profile: { type: 'STRING', enum: ['car', 'foot', 'bike', 'straight'] },
-                    strategy: { type: 'STRING', enum: ['fastest', 'shortest', 'no_highways', 'optimize_order'] },
-                    addReverseCopy: { type: 'BOOLEAN' },
-                    waypoints: {
-                      type: 'ARRAY',
-                      items: {
-                        type: 'OBJECT',
-                        properties: {
-                          query: { type: 'STRING' },
-                          label: { type: 'STRING' },
-                          lat: { type: 'NUMBER' },
-                          lon: { type: 'NUMBER' },
-                        },
-                        required: ['query', 'label'],
+    async function callGeminiModel(modelName, useSchema) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+      const genCfg = {
+        temperature: 0.2,
+        maxOutputTokens: 4096,
+        responseMimeType: 'application/json',
+      };
+      if (useSchema) {
+        genCfg.responseSchema = {
+          type: 'OBJECT',
+          properties: {
+            routes: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  name: { type: 'STRING' },
+                  profile: { type: 'STRING', enum: ['car', 'foot', 'bike', 'straight'] },
+                  strategy: { type: 'STRING', enum: ['fastest', 'shortest', 'no_highways', 'optimize_order'] },
+                  addReverseCopy: { type: 'BOOLEAN' },
+                  waypoints: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        query: { type: 'STRING' },
+                        label: { type: 'STRING' },
+                        lat: { type: 'NUMBER' },
+                        lon: { type: 'NUMBER' },
                       },
+                      required: ['query', 'label'],
                     },
                   },
-                  required: ['name', 'waypoints'],
                 },
+                required: ['name', 'waypoints'],
               },
-              note: { type: 'STRING' },
             },
-            required: ['routes'],
+            note: { type: 'STRING' },
           },
-        },
+          required: ['routes'],
+        };
+      }
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
+        generationConfig: genCfg,
       };
-
-      const res = await httpPostJson(endpoint, { 'x-goog-api-key': apiKey }, payload, 40000);
+      const res = await httpPostJson(endpoint, { 'x-goog-api-key': apiKey }, payload, 55000);
       if (res.status < 200 || res.status >= 300) {
-        let errDetail = `HTTP ${res.status}`;
-        try {
-          const parsedErr = JSON.parse(res.body);
-          if (parsedErr && parsedErr.error && parsedErr.error.message) {
-            errDetail = parsedErr.error.message;
-          }
-        } catch (e) {}
-        throw new Error('Gemini API xətası: ' + errDetail);
+        throw parseGeminiApiError(res.status, res.body);
+      }
+      return JSON.parse(res.body);
+    }
+
+    try {
+      let modelsToTry = [];
+      if (prefModel === 'auto') {
+        setAiStatus('Aktiv Gemini modeli seçilir...', false);
+        const discovered = await discoverGeminiModels(apiKey);
+        if (!discovered.length) {
+          throw new Error('Bu açar üçün uyğun Gemini modeli tapılmadı');
+        }
+        modelsToTry = discovered.slice(0, 3);
+      } else {
+        modelsToTry = [prefModel];
       }
 
-      const data = JSON.parse(res.body);
+      let data = null;
+      let lastErr = null;
+      let triedDiscovery = prefModel === 'auto';
+
+      for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+        const curModel = modelsToTry[mIdx];
+        setAiStatus(`Gemini (${curModel}) ilə plan hazırlanır...`, false);
+        try {
+          data = await callGeminiModel(curModel, true);
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (err && err.isKeyError) throw err;
+          if (err && err.isSchemaError) {
+            try {
+              data = await callGeminiModel(curModel, false);
+              break;
+            } catch (err2) {
+              lastErr = err2;
+              if (err2 && err2.isKeyError) throw err2;
+            }
+          }
+          if (!triedDiscovery && ((err && err.isModelError) || (err && err.isQuotaError))) {
+            triedDiscovery = true;
+            try {
+              const altModels = await discoverGeminiModels(apiKey);
+              altModels.forEach((am) => {
+                if (!modelsToTry.includes(am) && modelsToTry.length < 4) {
+                  modelsToTry.push(am);
+                }
+              });
+            } catch (discErr) {
+              if (discErr && discErr.isKeyError) throw discErr;
+            }
+          }
+        }
+      }
+
+      if (!data) {
+        throw lastErr || new Error('Gemini cavab vermədi');
+      }
       const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && Array.isArray(data.candidates[0].content.parts))
         ? data.candidates[0].content.parts
         : [];
@@ -4038,7 +4275,8 @@
         .map((p) => p.text)
         .join('')
         .trim();
-      if (!rawText) throw new Error('AI boş cavab qaytardı');
+      const finishReason = data.candidates && data.candidates[0] && data.candidates[0].finishReason;
+      if (!rawText) throw new Error('AI boş cavab qaytardı' + (finishReason ? ` (${finishReason})` : ''));
 
       const cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
       const plan = JSON.parse(cleanedJson);
@@ -4120,6 +4358,10 @@
       const warnSuffix = warnings.length ? ` (${warnings.length} atlandı)` : '';
       showToast(`${created.length} AI marşrutu yaradıldı${warnSuffix}`, 3400);
     } catch (e) {
+      if (e && e.isKeyError) {
+        el('aiQuickKeyInput').value = apiKey;
+        el('aiMissingKeyBox').style.display = 'block';
+      }
       setAiStatus(e.message || 'AI sorğusu zamanı xəta baş verdi', true);
     } finally {
       isBusyAi = false;
@@ -4541,25 +4783,55 @@
     schedulePersist();
     showToast('Marşrut mühərriki yeniləndi');
   });
+  el('setGoogleRoutesKey').addEventListener('change', () => {
+    appState.ui.googleRoutesKey = sanitizeApiKey(el('setGoogleRoutesKey').value);
+    el('setGoogleRoutesKey').value = appState.ui.googleRoutesKey;
+    schedulePersist();
+  });
   el('btnSaveRouteEngine').addEventListener('click', () => {
     appState.ui.routeEngine = el('setRouteEngine').value || 'auto';
-    appState.ui.googleRoutesKey = el('setGoogleRoutesKey').value.trim();
-    schedulePersist();
+    appState.ui.googleRoutesKey = sanitizeApiKey(el('setGoogleRoutesKey').value);
+    el('setGoogleRoutesKey').value = appState.ui.googleRoutesKey;
+    persistWorkspaceNow();
     showToast('Mühərrik və Google Routes açarı saxlanıldı');
   });
-  el('setGeminiModel').addEventListener('change', () => {
-    appState.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
+  el('setGeminiKey').addEventListener('input', () => {
+    appState.ui.geminiKey = sanitizeApiKey(el('setGeminiKey').value);
+    setGeminiTestStatus('', 'info');
     schedulePersist();
+  });
+  el('setGeminiKey').addEventListener('change', () => {
+    const clean = sanitizeApiKey(el('setGeminiKey').value);
+    el('setGeminiKey').value = clean;
+    appState.ui.geminiKey = clean;
+    persistWorkspaceNow();
+  });
+  el('setGeminiModel').addEventListener('change', () => {
+    appState.ui.geminiModel = el('setGeminiModel').value || 'auto';
+    persistWorkspaceNow();
     showToast('Gemini modeli seçildi');
   });
+  el('btnTestGeminiKey').addEventListener('click', () => {
+    verifyGeminiKey(el('setGeminiKey').value, 'settings');
+  });
   el('btnSaveGeminiSettings').addEventListener('click', () => {
-    appState.ui.geminiKey = el('setGeminiKey').value.trim();
-    appState.ui.geminiModel = el('setGeminiModel').value || 'gemini-2.5-flash';
-    schedulePersist();
-    showToast('Gemini API açarı yadda saxlanıldı');
+    const clean = sanitizeApiKey(el('setGeminiKey').value);
+    el('setGeminiKey').value = clean;
+    appState.ui.geminiKey = clean;
+    appState.ui.geminiModel = el('setGeminiModel').value || 'auto';
+    persistWorkspaceNow();
+    if (clean) {
+      verifyGeminiKey(clean, 'settings');
+    } else {
+      setGeminiTestStatus('Açar silindi', 'info');
+    }
+    showToast('Gemini API parametrləri saxlanıldı');
   });
 
   // Gemini AI Modal Actions
+  el('btnAiSaveQuickKey').addEventListener('click', () => {
+    verifyGeminiKey(el('aiQuickKeyInput').value, 'modal');
+  });
   el('btnAiGoSettings').addEventListener('click', () => {
     closeModal('aiModal');
     switchSettingsSubTab('settings');
