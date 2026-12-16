@@ -303,7 +303,7 @@ class WorkspaceScreens(
             simStatus.routePlaying && simStatus.activeRouteName.isNotBlank() ->
                 "${simStatus.activeRouteName} · ${BakCodec.formatDistance(simStatus.routeDoneM)} / ${BakCodec.formatDistance(simStatus.routeTotalM)} · ${"%.0f".format(java.util.Locale.US, simStatus.speedMs * 3.6)} km/s"
             simStatus.active ->
-                "%.5f, %.5f · %.0f km/s".format(java.util.Locale.US, simStatus.lat, simStatus.lon, simStatus.speedMs * 3.6)
+                "%.6f, %.6f · Sabit Aktiv".format(java.util.Locale.US, simStatus.lat, simStatus.lon)
             simStatus.joystickVisible -> "Üzən Joystick xidməti aktivdir"
             currentTab == 0 ->
                 "%.6f, %.6f · Sabit başlamağa hazırdır".format(java.util.Locale.US, simStatus.fixedALat, simStatus.fixedALon)
@@ -397,7 +397,7 @@ class WorkspaceScreens(
         val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         bottomBar.addView(makeNavItem(0, "Konum", AppIcon.GPS), lp)
         bottomBar.addView(makeNavItem(1, "Marşrutlar", AppIcon.ROUTES), lp)
-        bottomBar.addView(makeNavItem(2, "Fayl & Ayarlar", AppIcon.FOLDER), lp)
+        bottomBar.addView(makeNavItem(2, "Ayarlar", AppIcon.FOLDER), lp)
         if (lastRenderedTab != currentTab) {
             lastRenderedTab = currentTab
             val targetPill = (bottomBar.getChildAt(currentTab) as? LinearLayout)?.getChildAt(0)
@@ -570,7 +570,10 @@ class WorkspaceScreens(
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
-            setOnClickListener { cb.onOpenGoToBFromPointA(curLat, curLon, curLabel) }
+            setOnClickListener {
+                if (simStatus.routePlaying) cb.onOpenActiveLiveTarget()
+                else cb.onPickSavedPointAOnMap(curLat, curLon, curLabel)
+            }
         }
         val hRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val dot = View(ctx).apply {
@@ -772,7 +775,15 @@ class WorkspaceScreens(
                     }
                 )
                 rowCard.addView(
-                    UiKit.makeCircleIconButton(ctx, palette, AppIcon.MORE, 34f, Color.TRANSPARENT, palette.textMuted, 0) {
+                    UiKit.makeCircleIconButton(ctx, palette, AppIcon.TRASH, 32f, palette.dangerSoft, palette.danger, 0) {
+                        cb.onDeleteSavedPointA(item.lat, item.lon)
+                    },
+                    LinearLayout.LayoutParams(UiKit.dp(ctx, 32f), UiKit.dp(ctx, 32f)).apply {
+                        marginEnd = UiKit.dp(ctx, 2f)
+                    }
+                )
+                rowCard.addView(
+                    UiKit.makeCircleIconButton(ctx, palette, AppIcon.MORE, 32f, Color.TRANSPARENT, palette.textMuted, 0) {
                         showSavedPointActionsMenu(palette, item)
                     }
                 )

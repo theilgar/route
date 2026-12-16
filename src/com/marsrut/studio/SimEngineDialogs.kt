@@ -1002,7 +1002,8 @@ object SimEngineDialogs {
         onTeleportStart: (lat: Double, lon: Double, label: String) -> Unit,
         onTeleportWithJoystick: (lat: Double, lon: Double, label: String) -> Unit,
         onSetAsFixedA: ((lat: Double, lon: Double, label: String) -> Unit)? = null,
-        onGoToAsB: ((lat: Double, lon: Double, label: String) -> Unit)? = null
+        onGoToAsB: ((lat: Double, lon: Double, label: String) -> Unit)? = null,
+        onClearPin: (() -> Unit)? = null
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         box.addView(makeHeader(
@@ -1089,6 +1090,64 @@ object SimEngineDialogs {
                 )
             }
             box.addView(navRow)
+        }
+        if (onClearPin != null) {
+            box.addView(
+                UiKit.makeChipButton(ctx, palette, "Pini Xəritədən Sil", AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger, 11f, 12f, 8.5f, 12.5f) {
+                    dlg.dismiss()
+                    onClearPin()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = UiKit.dp(ctx, 8f)
+                }
+            )
+        }
+        dlg = UiKit.createBottomSheet(ctx, palette, box)
+        dlg.show()
+    }
+
+    fun showNavEndpointActionDialog(
+        ctx: Context,
+        palette: ThemePalette,
+        isEndpointB: Boolean,
+        label: String,
+        lat: Double,
+        lon: Double,
+        onRepositionOnMap: () -> Unit,
+        onTeleportAsFixedA: () -> Unit,
+        onDeletePoint: (() -> Unit)? = null
+    ) {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(makeHeader(
+            ctx, palette,
+            if (isEndpointB) "Hədəf B Nöqtəsi" else "Sabit A Nöqtəsi",
+            "${label.ifBlank { "Seçilmiş nöqtə" }} · %.5f, %.5f".format(java.util.Locale.US, lat, lon)
+        ))
+        lateinit var dlg: Dialog
+        fun addBtn(txt: String, ico: AppIcon, bg: Int, fg: Int, stroke: Int, act: () -> Unit) {
+            box.addView(
+                UiKit.makeChipButton(ctx, palette, txt, ico, bg, fg, stroke, 11f, 12f, 10f, 13.5f) {
+                    dlg.dismiss()
+                    act()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = UiKit.dp(ctx, 8f)
+                }
+            )
+        }
+        addBtn(
+            if (isEndpointB) "B Yerini Xəritədən Dəyiş" else "A Yerini Xəritədən Dəyiş",
+            AppIcon.GPS, palette.infoSoft, palette.info, palette.info, onRepositionOnMap
+        )
+        addBtn(
+            "Sabit A kimi Burada Başlat",
+            AppIcon.SHIELD, palette.accentSoft, palette.accent, palette.accent, onTeleportAsFixedA
+        )
+        if (onDeletePoint != null) {
+            addBtn(
+                if (isEndpointB) "B Nöqtəsini Sil" else "Sil",
+                AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger, onDeletePoint
+            )
         }
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()
@@ -1204,6 +1263,9 @@ object SimEngineDialogs {
         val etQuery = UiKit.makeEditText(ctx, palette, hint)
         val mainH = Handler(Looper.getMainLooper())
         fun runSearch() {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.hideSoftInputFromWindow(etQuery.windowToken, 0)
+            etQuery.clearFocus()
             val q = etQuery.text.toString().trim()
             if (q.isBlank()) {
                 resultsHost.visibility = View.GONE
@@ -1430,6 +1492,13 @@ object SimEngineDialogs {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         bPreviewCard.addView(tvBPreview)
+        bPreviewCard.addView(
+            UiKit.makeCircleIconButton(ctx, palette, AppIcon.CLOSE, 30f, palette.surface, palette.danger, palette.danger) {
+                chosenB = null
+                tvBPreview.text = ""
+                bPreviewCard.visibility = View.GONE
+            }
+        )
 
         fun applyPickedB(lat: Double, lon: Double, label: String) {
             chosenB = Triple(lat, lon, label)
@@ -1472,8 +1541,9 @@ object SimEngineDialogs {
         }
 
         box.addView(makeFieldLabel(ctx, palette, "Hərəkət üsulu"))
+        val tScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
         val tRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val tViews = mutableListOf<Pair<TransportProfile, LinearLayout>>()
+        val tViews = mutableListOf<Triple<TransportProfile, AppIcon, LinearLayout>>()
         val profiles = listOf(
             TransportProfile.CAR to AppIcon.CAR,
             TransportProfile.FOOT to AppIcon.FOOT,
@@ -1481,23 +1551,26 @@ object SimEngineDialogs {
             TransportProfile.STRAIGHT to AppIcon.STRAIGHT
         )
         fun refreshProfiles() {
-            for ((p, v) in tViews) {
+            for ((p, ico, v) in tViews) {
                 val sel = p == chosenProfile
+                val fg = if (sel) 0xFFFFFFFF.toInt() else palette.text
                 v.background = UiKit.rippleBox(ctx, if (sel) palette.accent else palette.cardElevated, palette.ripple, 10f, if (sel) 0 else palette.border, 1f)
-                (v.getChildAt(1) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+                (v.getChildAt(0) as? ImageView)?.setImageDrawable(VectorIconDrawable(ico, fg, 2.0f))
+                (v.getChildAt(1) as? TextView)?.setTextColor(fg)
             }
         }
         profiles.forEachIndexed { idx, (p, ico) ->
-            val btn = UiKit.makeChipButton(ctx, palette, p.labelAz, ico, palette.cardElevated, palette.text, palette.border, 10f, 7f, 6f, 11f) {
+            val btn = UiKit.makeChipButton(ctx, palette, p.labelAz, ico, palette.cardElevated, palette.text, palette.border, 10f, 11f, 6.5f, 12f) {
                 chosenProfile = p
                 refreshProfiles()
             }
-            tViews.add(p to btn)
-            tRow.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx > 0) marginStart = UiKit.dp(ctx, 5f)
+            tViews.add(Triple(p, ico, btn))
+            tRow.addView(btn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (idx > 0) marginStart = UiKit.dp(ctx, 6f)
             })
         }
-        box.addView(tRow)
+        tScroll.addView(tRow)
+        box.addView(tScroll)
         refreshProfiles()
 
         lateinit var dlg: Dialog
