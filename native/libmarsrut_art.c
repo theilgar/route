@@ -15,10 +15,12 @@
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 #define MAX_HOOKS 128
+#define MAX_PARAMS 64
 #define ACC_PUBLIC 0x0001u
 #define ACC_PRIVATE 0x0002u
 #define ACC_STATIC 0x0008u
 #define ACC_NATIVE 0x0100u
+#define ACC_ABSTRACT 0x0400u
 
 typedef struct {
     uint64_t hook_id;
@@ -35,11 +37,13 @@ typedef struct {
     int is_ctor;
     char ret_type;
     int param_count;
-    char param_types[32];
+    char param_types[MAX_PARAMS];
     jobject backup_method_ref;
     void* orig_art;
     void* backup_art;
 } HookSlot;
+
+typedef void (*ArtCopyFromFn)(void* dst, void* src, uint32_t ptr_size);
 
 extern void* const marsrut_hook_stubs[MAX_HOOKS];
 
@@ -54,8 +58,12 @@ static int g_off_acc = -1;
 static int g_off_jni = -1;
 static int g_off_quick = -1;
 static void* g_generic_jni_trampoline = NULL;
+static ArtCopyFromFn g_art_copy_from = NULL;
 
 static jclass g_bridge_cls = NULL;
+static jclass g_backup_bank_cls = NULL;
+static void* g_backup_slots[MAX_HOOKS];
+static int g_backup_slot_count = 0;
 static jmethodID g_on_dispatch_mid = NULL;
 static jfieldID g_art_method_fid = NULL;
 static jclass g_exec_cls = NULL, g_method_cls = NULL, g_ctor_cls = NULL, g_accobj_cls = NULL;
@@ -88,17 +96,50 @@ static char classify_java_type(const char* name) {
     return 'L';
 }
 
+static void clear_exception_if_any(JNIEnv* env) {
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+}
+
 static void init_cached_jni(JNIEnv* env) {
     if (g_obj_cls) return;
-    g_obj_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Object"));
-    g_bool_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Boolean"));
-    g_byte_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Byte"));
-    g_char_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Character"));
-    g_short_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Short"));
-    g_int_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Integer"));
-    g_long_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Long"));
-    g_float_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Float"));
-    g_double_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/Double"));
+    jclass tmp;
+    tmp = (*env)->FindClass(env, "java/lang/Object");
+    g_obj_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Boolean");
+    g_bool_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Byte");
+    g_byte_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Character");
+    g_char_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Short");
+    g_short_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Integer");
+    g_int_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Long");
+    g_long_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Float");
+    g_float_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/Double");
+    g_double_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
 
     g_bool_valOf = (*env)->GetStaticMethodID(env, g_bool_cls, "valueOf", "(Z)Ljava/lang/Boolean;");
     g_byte_valOf = (*env)->GetStaticMethodID(env, g_byte_cls, "valueOf", "(B)Ljava/lang/Byte;");
@@ -118,10 +159,21 @@ static void init_cached_jni(JNIEnv* env) {
     g_float_val = (*env)->GetMethodID(env, g_float_cls, "floatValue", "()F");
     g_double_val = (*env)->GetMethodID(env, g_double_cls, "doubleValue", "()D");
 
-    g_exec_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/reflect/Executable"));
-    g_method_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/reflect/Method"));
-    g_ctor_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/reflect/Constructor"));
-    g_accobj_cls = (jclass)(*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/reflect/AccessibleObject"));
+    tmp = (*env)->FindClass(env, "java/lang/reflect/Executable");
+    g_exec_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/reflect/Method");
+    g_method_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/reflect/Constructor");
+    g_ctor_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
+
+    tmp = (*env)->FindClass(env, "java/lang/reflect/AccessibleObject");
+    g_accobj_cls = tmp ? (jclass)(*env)->NewGlobalRef(env, tmp) : NULL;
+    if (tmp) (*env)->DeleteLocalRef(env, tmp);
 
     g_art_method_fid = (*env)->GetFieldID(env, g_exec_cls, "artMethod", "J");
     g_acc_fid = (*env)->GetFieldID(env, g_exec_cls, "accessFlags", "I");
@@ -134,19 +186,32 @@ static void init_cached_jni(JNIEnv* env) {
 }
 
 void marsrut_jni_dispatch(JniCallFrame* f) {
+    if (!f) return;
+    f->ret_i = 0;
+    f->ret_f = 0.0;
     int idx = (int)f->hook_id;
     if (idx < 0 || idx >= MAX_HOOKS || !g_slots[idx].used) return;
     HookSlot* s = &g_slots[idx];
     JNIEnv* env = (JNIEnv*)f->x[0];
+    if (!env) return;
     jobject thiz = s->is_static ? NULL : (jobject)f->x[1];
 
-    jobjectArray args = (s->param_count > 0)
-            ? (*env)->NewObjectArray(env, s->param_count, g_obj_cls, NULL)
-            : NULL;
+    int pcount = s->param_count;
+    if (pcount > MAX_PARAMS) pcount = MAX_PARAMS;
+
+    jobjectArray args = NULL;
+    if (pcount > 0) {
+        args = (*env)->NewObjectArray(env, pcount, g_obj_cls, NULL);
+        if (!args || (*env)->ExceptionCheck(env)) {
+            if (args) (*env)->DeleteLocalRef(env, args);
+            return;
+        }
+    }
+
     int ri = 2; // x2..x7
     int rf = 0; // d0..d7
     int stk = 0;
-    for (int i = 0; i < s->param_count; i++) {
+    for (int i = 0; i < pcount; i++) {
         char t = s->param_types[i];
         jobject elem = NULL;
         if (t == 'F' || t == 'D') {
@@ -185,9 +250,18 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
                 default: break;
             }
         }
+        if ((*env)->ExceptionCheck(env)) {
+            if (elem && t != 'L' && t != '[') (*env)->DeleteLocalRef(env, elem);
+            if (args) (*env)->DeleteLocalRef(env, args);
+            return;
+        }
         if (elem) {
             (*env)->SetObjectArrayElement(env, args, i, elem);
             if (t != 'L' && t != '[') (*env)->DeleteLocalRef(env, elem);
+            if ((*env)->ExceptionCheck(env)) {
+                if (args) (*env)->DeleteLocalRef(env, args);
+                return;
+            }
         }
     }
 
@@ -196,10 +270,14 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
 
     // Leave any Java exception pending so ART GenericJniMethodEnd throws it naturally.
     if ((*env)->ExceptionCheck(env)) {
+        if (res) (*env)->DeleteLocalRef(env, res);
         return;
     }
 
-    if (s->ret_type == 'V') return;
+    if (s->ret_type == 'V') {
+        if (res) (*env)->DeleteLocalRef(env, res);
+        return;
+    }
     if (s->ret_type == 'L' || s->ret_type == '[') {
         f->ret_i = (uint64_t)res;
         return;
@@ -214,10 +292,14 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
         case 'J': f->ret_i = (uint64_t)(*env)->CallLongMethod(env, res, g_long_val); break;
         case 'F': {
             float fv = (*env)->CallFloatMethod(env, res, g_float_val);
-            memcpy(&f->ret_f, &fv, sizeof(float));
+            if (!(*env)->ExceptionCheck(env)) memcpy(&f->ret_f, &fv, sizeof(float));
             break;
         }
-        case 'D': f->ret_f = (*env)->CallDoubleMethod(env, res, g_double_val); break;
+        case 'D': {
+            double dv = (*env)->CallDoubleMethod(env, res, g_double_val);
+            if (!(*env)->ExceptionCheck(env)) f->ret_f = dv;
+            break;
+        }
     }
     (*env)->DeleteLocalRef(env, res);
 }
@@ -258,6 +340,82 @@ static void* resolve_quick_generic_jni_trampoline(void) {
     return NULL;
 }
 
+static int init_backup_bank_slots(JNIEnv* env, jclass bridgeCls) {
+    if (g_backup_slot_count == MAX_HOOKS && g_backup_bank_cls != NULL) {
+        return 1;
+    }
+    jclass clsCls = (*env)->FindClass(env, "java/lang/Class");
+    jclass clCls = (*env)->FindClass(env, "java/lang/ClassLoader");
+    jmethodID getClMid = clsCls ? (*env)->GetMethodID(env, clsCls, "getClassLoader", "()Ljava/lang/ClassLoader;") : NULL;
+    jmethodID loadClsMid = clCls ? (*env)->GetMethodID(env, clCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : NULL;
+    jobject modCl = (getClMid && bridgeCls) ? (*env)->CallObjectMethod(env, bridgeCls, getClMid) : NULL;
+    clear_exception_if_any(env);
+
+    jclass bankCls = NULL;
+    if (modCl && loadClsMid) {
+        jstring bankName = (*env)->NewStringUTF(env, "com.marsrut.studio.hook.BackupBank");
+        bankCls = (jclass)(*env)->CallObjectMethod(env, modCl, loadClsMid, bankName);
+        if (bankName) (*env)->DeleteLocalRef(env, bankName);
+        clear_exception_if_any(env);
+    }
+    if (!bankCls) {
+        bankCls = (*env)->FindClass(env, "com/marsrut/studio/hook/BackupBank");
+        clear_exception_if_any(env);
+    }
+    if (modCl) (*env)->DeleteLocalRef(env, modCl);
+    if (clCls) (*env)->DeleteLocalRef(env, clCls);
+    if (clsCls) (*env)->DeleteLocalRef(env, clsCls);
+
+    if (!bankCls) {
+        ALOGE("Failed to load BackupBank class");
+        return 0;
+    }
+
+    // Ensure BackupBank completes <clinit> cleanly before any ArtMethod slot is reused.
+    jmethodID touchMid = (*env)->GetStaticMethodID(env, bankCls, "touch", "()V");
+    if (!touchMid || (*env)->ExceptionCheck(env)) {
+        clear_exception_if_any(env);
+        (*env)->DeleteLocalRef(env, bankCls);
+        ALOGE("BackupBank.touch() missing");
+        return 0;
+    }
+    (*env)->CallStaticVoidMethod(env, bankCls, touchMid);
+    if ((*env)->ExceptionCheck(env)) {
+        clear_exception_if_any(env);
+        (*env)->DeleteLocalRef(env, bankCls);
+        ALOGE("BackupBank.touch() threw");
+        return 0;
+    }
+
+    g_backup_bank_cls = (jclass)(*env)->NewGlobalRef(env, bankCls);
+    (*env)->DeleteLocalRef(env, bankCls);
+    if (!g_backup_bank_cls) return 0;
+
+    int count = 0;
+    for (int i = 0; i < MAX_HOOKS; i++) {
+        char mname[16];
+        snprintf(mname, sizeof(mname), "b%d", i);
+        jmethodID mid = (*env)->GetStaticMethodID(env, g_backup_bank_cls, mname, "()V");
+        if (!mid || (*env)->ExceptionCheck(env)) {
+            clear_exception_if_any(env);
+            break;
+        }
+        jobject rm = (*env)->ToReflectedMethod(env, g_backup_bank_cls, mid, JNI_TRUE);
+        if (!rm || (*env)->ExceptionCheck(env)) {
+            clear_exception_if_any(env);
+            if (rm) (*env)->DeleteLocalRef(env, rm);
+            break;
+        }
+        void* slotArt = (void*)(uintptr_t)(*env)->GetLongField(env, rm, g_art_method_fid);
+        (*env)->DeleteLocalRef(env, rm);
+        if (!slotArt) break;
+        g_backup_slots[i] = slotArt;
+        count++;
+    }
+    g_backup_slot_count = count;
+    return count == MAX_HOOKS;
+}
+
 static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass probeCls) {
     pthread_mutex_lock(&g_mutex);
     if (g_generic_jni_trampoline != NULL) {
@@ -277,7 +435,7 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
 
     JNINativeMethod nm = { "m3", "(IJ)V", (void*)probe_native_dummy };
     if ((*env)->RegisterNatives(env, probeCls, &nm, 1) != 0) {
-        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        clear_exception_if_any(env);
         pthread_mutex_unlock(&g_mutex);
         return JNI_FALSE;
     }
@@ -292,6 +450,9 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
     uintptr_t p1 = (uintptr_t)(*env)->GetLongField(env, r1, g_art_method_fid);
     uintptr_t p2 = (uintptr_t)(*env)->GetLongField(env, r2, g_art_method_fid);
     uintptr_t p3 = (uintptr_t)(*env)->GetLongField(env, r3, g_art_method_fid);
+    if (r1) (*env)->DeleteLocalRef(env, r1);
+    if (r2) (*env)->DeleteLocalRef(env, r2);
+    if (r3) (*env)->DeleteLocalRef(env, r3);
 
     uintptr_t d12 = p2 > p1 ? p2 - p1 : p1 - p2;
     uintptr_t d23 = p3 > p2 ? p3 - p2 : p2 - p3;
@@ -322,11 +483,19 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
     if (!g_generic_jni_trampoline && g_off_quick > 0) {
         g_generic_jni_trampoline = *(void**)(p3 + g_off_quick);
     }
+    g_art_copy_from = (ArtCopyFromFn)find_sym_via_self_maps(
+            "/libart.so", "_ZN3art9ArtMethod8CopyFromEPS0_NS_11PointerSizeE");
+    int bankOk = init_backup_bank_slots(env, cls);
 
-    ALOGI("ART probed: size=%zu acc=%d jni=%d quick=%d tramp=%p",
-          g_art_size, g_off_acc, g_off_jni, g_off_quick, g_generic_jni_trampoline);
+    ALOGI("ART probed: size=%zu acc=%d jni=%d quick=%d tramp=%p copyFrom=%p bank=%d/%d",
+          g_art_size, g_off_acc, g_off_jni, g_off_quick, g_generic_jni_trampoline,
+          (void*)g_art_copy_from, g_backup_slot_count, MAX_HOOKS);
 
-    int ok = (g_art_size >= 24 && g_off_acc >= 0 && g_off_jni >= 0 && g_off_quick >= 0 && g_generic_jni_trampoline != NULL);
+    int ok = (g_art_size >= 24 && g_off_acc >= 0 && g_off_jni >= 0 && g_off_quick >= 0 &&
+              g_generic_jni_trampoline != NULL && bankOk);
+    if (!ok) {
+        g_generic_jni_trampoline = NULL;
+    }
     pthread_mutex_unlock(&g_mutex);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -340,6 +509,10 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
     }
 
     uintptr_t origPtr = (uintptr_t)(*env)->GetLongField(env, member, g_art_method_fid);
+    if (!origPtr) {
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
     for (int i = 0; i < g_next_slot; i++) {
         if ((uintptr_t)g_slots[i].orig_art == origPtr) {
             if (outSlotIdx && (*env)->GetArrayLength(env, outSlotIdx) > 0) {
@@ -352,7 +525,21 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
         }
     }
 
-    int idx = g_next_slot++;
+    uint32_t origFlags = *(uint32_t*)(origPtr + g_off_acc);
+    if ((origFlags & ACC_ABSTRACT) != 0) {
+        ALOGE("Skipping abstract method hook");
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+
+    int idx = g_next_slot;
+    void* backupArt = (idx < g_backup_slot_count) ? g_backup_slots[idx] : NULL;
+    if (!backupArt) {
+        ALOGE("No BackupBank ArtMethod slot available for idx=%d", idx);
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+
     HookSlot* s = &g_slots[idx];
     memset(s, 0, sizeof(*s));
     s->used = 1;
@@ -364,11 +551,19 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
 
     jmethodID getParamTypes = (*env)->GetMethodID(env, g_exec_cls, "getParameterTypes", "()[Ljava/lang/Class;");
     jobjectArray ptArr = (jobjectArray)(*env)->CallObjectMethod(env, member, getParamTypes);
-    s->param_count = (*env)->GetArrayLength(env, ptArr);
+    int rawParamCount = ptArr ? (*env)->GetArrayLength(env, ptArr) : 0;
+    if (rawParamCount > MAX_PARAMS) {
+        if (ptArr) (*env)->DeleteLocalRef(env, ptArr);
+        memset(s, 0, sizeof(*s));
+        ALOGE("Too many parameters (%d > %d)", rawParamCount, MAX_PARAMS);
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+    s->param_count = rawParamCount;
 
     jclass clsCls = (*env)->FindClass(env, "java/lang/Class");
     jmethodID getNameMid = (*env)->GetMethodID(env, clsCls, "getName", "()Ljava/lang/String;");
-    for (int i = 0; i < s->param_count && i < 32; i++) {
+    for (int i = 0; i < s->param_count; i++) {
         jobject pcls = (*env)->GetObjectArrayElement(env, ptArr, i);
         jstring pname = (jstring)(*env)->CallObjectMethod(env, pcls, getNameMid);
         const char* utf = (*env)->GetStringUTFChars(env, pname, NULL);
@@ -377,6 +572,7 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
         (*env)->DeleteLocalRef(env, pname);
         (*env)->DeleteLocalRef(env, pcls);
     }
+    if (ptArr) (*env)->DeleteLocalRef(env, ptArr);
 
     if (s->is_ctor) {
         s->ret_type = 'V';
@@ -390,51 +586,63 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
         (*env)->DeleteLocalRef(env, rname);
         (*env)->DeleteLocalRef(env, rcls);
     }
+    if (clsCls) (*env)->DeleteLocalRef(env, clsCls);
 
     void* origArt = (void*)origPtr;
-    void* backupArt = NULL;
-    if (posix_memalign(&backupArt, 16, g_art_size) != 0 || !backupArt) {
-        s->used = 0;
-        g_next_slot--;
-        pthread_mutex_unlock(&g_mutex);
-        return NULL;
+    if (g_art_copy_from) {
+        g_art_copy_from(backupArt, origArt, (uint32_t)sizeof(void*));
+    } else {
+        memcpy(backupArt, origArt, g_art_size);
     }
-    memcpy(backupArt, origArt, g_art_size);
     s->orig_art = origArt;
     s->backup_art = backupArt;
 
     // Make backup direct (ACC_PRIVATE for non-static non-ctor virtual methods, else ACC_PUBLIC)
     uint32_t bflags = *(uint32_t*)((uintptr_t)backupArt + g_off_acc);
     if (!s->is_static && !s->is_ctor) {
-        bflags = (bflags & ~0x0005u) | ACC_PRIVATE | 0x00080000u;
+        bflags = (bflags & ~0x0005u) | ACC_PRIVATE;
     } else {
-        bflags = (bflags & ~0x0006u) | ACC_PUBLIC | 0x00080000u;
+        bflags = (bflags & ~0x0006u) | ACC_PUBLIC;
+    }
+    if ((bflags & ACC_NATIVE) == 0) {
+        bflags |= 0x00080000u; // kAccSkipAccessChecks (valid only on non-native ArtMethod)
     }
     *(uint32_t*)((uintptr_t)backupArt + g_off_acc) = bflags;
+    __builtin___clear_cache((char*)backupArt, (char*)backupArt + g_art_size);
 
     jobject backupMethod = (*env)->AllocObject(env, g_method_cls);
     (*env)->SetIntField(env, backupMethod, g_acc_fid, ((*env)->GetIntField(env, member, g_acc_fid) & ~0x0006) | 0x0001);
-    (*env)->SetObjectField(env, backupMethod, g_decl_fid, (*env)->GetObjectField(env, member, g_decl_fid));
-    (*env)->SetObjectField(env, backupMethod, g_decl_ov_fid, (*env)->GetObjectField(env, member, g_decl_ov_fid));
+    jobject declClsObj = (*env)->GetObjectField(env, member, g_decl_fid);
+    jobject declOvObj = (*env)->GetObjectField(env, member, g_decl_ov_fid);
+    jobject paramsObj = (*env)->GetObjectField(env, member, g_params_fid);
+    (*env)->SetObjectField(env, backupMethod, g_decl_fid, declClsObj);
+    (*env)->SetObjectField(env, backupMethod, g_decl_ov_fid, declOvObj);
     (*env)->SetIntField(env, backupMethod, g_dex_idx_fid, (*env)->GetIntField(env, member, g_dex_idx_fid));
     (*env)->SetBooleanField(env, backupMethod, g_has_real_fid, (*env)->GetBooleanField(env, member, g_has_real_fid));
-    (*env)->SetObjectField(env, backupMethod, g_params_fid, (*env)->GetObjectField(env, member, g_params_fid));
+    (*env)->SetObjectField(env, backupMethod, g_params_fid, paramsObj);
     (*env)->SetBooleanField(env, backupMethod, g_ov_fid, JNI_TRUE);
     (*env)->SetLongField(env, backupMethod, g_art_method_fid, (jlong)(uintptr_t)backupArt);
+    if (declClsObj) (*env)->DeleteLocalRef(env, declClsObj);
+    if (declOvObj) (*env)->DeleteLocalRef(env, declOvObj);
+    if (paramsObj) (*env)->DeleteLocalRef(env, paramsObj);
+
     s->backup_method_ref = (*env)->NewGlobalRef(env, backupMethod);
 
-    // Patch orig ArtMethod -> native trampoline, clearing FastNative/Intrinsic/Nterp fast flags
-    *(void**)((uintptr_t)origArt + g_off_jni) = marsrut_hook_stubs[idx];
-    *(void**)((uintptr_t)origArt + g_off_quick) = g_generic_jni_trampoline;
-    uint32_t flags = *(uint32_t*)((uintptr_t)origArt + g_off_acc);
-    flags = (flags & 0xF001003Fu) | ACC_NATIVE;
-    *(uint32_t*)((uintptr_t)origArt + g_off_acc) = flags;
-    __builtin___clear_cache((char*)origArt, (char*)origArt + g_art_size);
+    g_next_slot++;
 
     if (outSlotIdx && (*env)->GetArrayLength(env, outSlotIdx) > 0) {
         jint val = idx;
         (*env)->SetIntArrayRegion(env, outSlotIdx, 0, 1, &val);
     }
+
+    // Publish backup state cleanly before redirecting orig ArtMethod to generic JNI stub.
+    __sync_synchronize();
+    *(void**)((uintptr_t)origArt + g_off_jni) = marsrut_hook_stubs[idx];
+    *(void**)((uintptr_t)origArt + g_off_quick) = g_generic_jni_trampoline;
+    uint32_t flags = (origFlags & 0x000310FFu) | ACC_NATIVE;
+    *(uint32_t*)((uintptr_t)origArt + g_off_acc) = flags;
+    __builtin___clear_cache((char*)origArt, (char*)origArt + g_art_size);
+    __sync_synchronize();
 
     pthread_mutex_unlock(&g_mutex);
     return backupMethod;
@@ -498,24 +706,26 @@ static void* find_elf_mem_sym(uintptr_t base, const char* sym_name) {
     if (gnu_hash_raw) {
         const uint32_t* gh = (const uint32_t*)(gnu_hash_raw < base ? load_bias + gnu_hash_raw : gnu_hash_raw);
         uint32_t nbuckets = gh[0], symoffset = gh[1], bloom_size = gh[2];
-        const uint64_t* bloom = (const uint64_t*)(gh + 4);
-        const uint32_t* buckets = (const uint32_t*)(bloom + bloom_size);
-        const uint32_t* chains = buckets + nbuckets;
+        if (nbuckets > 0 && bloom_size > 0) {
+            const uint64_t* bloom = (const uint64_t*)(gh + 4);
+            const uint32_t* buckets = (const uint32_t*)(bloom + bloom_size);
+            const uint32_t* chains = buckets + nbuckets;
 
-        uint32_t h = gnu_hash_str(sym_name);
-        uint32_t symidx = buckets[h % nbuckets];
-        if (symidx >= symoffset) {
-            uint32_t h1 = h | 1u;
-            for (;;) {
-                uint32_t ch = chains[symidx - symoffset];
-                if ((ch | 1u) == h1) {
-                    const char* cand = strtab + syms[symidx].st_name;
-                    if (strcmp(cand, sym_name) == 0 && syms[symidx].st_value != 0) {
-                        return (void*)(load_bias + syms[symidx].st_value);
+            uint32_t h = gnu_hash_str(sym_name);
+            uint32_t symidx = buckets[h % nbuckets];
+            if (symidx >= symoffset) {
+                uint32_t h1 = h | 1u;
+                for (;;) {
+                    uint32_t ch = chains[symidx - symoffset];
+                    if ((ch | 1u) == h1) {
+                        const char* cand = strtab + syms[symidx].st_name;
+                        if (strcmp(cand, sym_name) == 0 && syms[symidx].st_value != 0) {
+                            return (void*)(load_bias + syms[symidx].st_value);
+                        }
                     }
+                    if (ch & 1u) break;
+                    symidx++;
                 }
-                if (ch & 1u) break;
-                symidx++;
             }
         }
     }
@@ -714,11 +924,15 @@ int marsrut_inject_entry(const char* spec) {
     }
 
     WorkerArgs* wa = (WorkerArgs*)calloc(1, sizeof(WorkerArgs));
-    if (!wa) return -2;
+    if (!wa) {
+        g_injected_started = 0;
+        return -2;
+    }
 
     const char* sep = strchr(spec, '|');
     if (!sep) {
         free(wa);
+        g_injected_started = 0;
         return -3;
     }
     size_t tlen = (size_t)(sep - spec);
@@ -734,6 +948,7 @@ int marsrut_inject_entry(const char* spec) {
     pthread_attr_destroy(&attr);
     if (rc != 0) {
         free(wa);
+        g_injected_started = 0;
         return -4;
     }
     return 1;

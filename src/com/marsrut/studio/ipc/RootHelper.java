@@ -252,8 +252,34 @@ public final class RootHelper {
             return new RootResult(false, -1, "", sLastError);
         }
         int existingMode = SystemBridge.getHookBackendMode();
+        ApplicationInfo ai = ctx.getApplicationInfo();
+        String nativeDir = ai != null ? ai.nativeLibraryDir : null;
+        String apkSrc = ai != null ? ai.sourceDir : null;
+
         if (existingMode != SystemBridge.HOOK_MODE_NONE) {
             if (existingMode == SystemBridge.HOOK_MODE_NATIVE) {
+                if (!sNativeInjected) {
+                    String verifyScript =
+                            "SYS_PID=\"$(pidof system_server 2>/dev/null | awk '{print $1}')\"\n"
+                            + "STAMP=\"$(cat /data/local/tmp/marsrut_rt/engine_stamp.txt 2>/dev/null || true)\"\n"
+                            + "EXP_PREFIX=\"v2|${SYS_PID}|\"\n"
+                            + "case \"$STAMP\" in\n"
+                            + "  \"${EXP_PREFIX}\"*) ;;\n"
+                            + "  *) echo \"STALE_NATIVE_ENGINE:$STAMP\" >&2; exit 41 ;;\n"
+                            + "esac\n"
+                            + "if [ \"$STAMP\" != \"${EXP_PREFIX}\"" + shQuote(apkSrc) + " ]; then\n"
+                            + "  echo \"UPGRADED_APK_NEEDS_REBOOT:$STAMP\" >&2; exit 42;\n"
+                            + "fi\n";
+                    RootResult ver = runSu(verifyScript, 8L);
+                    if (!ver.ok && (ver.exitCode == 41 || ver.exitCode == 42)) {
+                        sNativeInjected = false;
+                        String msg = (ver.exitCode == 41)
+                                ? "system_server yaddaşında köhnə native mühərrik (v1) aktivdir. Yeni stabil mühərrikin yüklənməsi üçün cihazı yenidən başladın."
+                                : "Yenilənmiş APK quraşdırılıb, lakin əvvəlki modul hələ system_server yaddaşındadır. Tam yenilənmə üçün cihazı yenidən başladın.";
+                        sLastError = msg;
+                        return new RootResult(false, ver.exitCode, ver.output, msg);
+                    }
+                }
                 ensureSelinuxPermissiveForSim(ctx);
             }
             if (state != null) SystemBridge.pushState(state);
@@ -262,9 +288,6 @@ public final class RootHelper {
             return new RootResult(true, 0, "ALREADY_ACTIVE", "");
         }
 
-        ApplicationInfo ai = ctx.getApplicationInfo();
-        String nativeDir = ai != null ? ai.nativeLibraryDir : null;
-        String apkSrc = ai != null ? ai.sourceDir : null;
         if (nativeDir == null || apkSrc == null) {
             sLastError = "Tətbiqin nativeLibraryDir / sourceDir yolu tapılmadı";
             return new RootResult(false, -1, "", sLastError);
@@ -319,6 +342,10 @@ public final class RootHelper {
         sb.append("  echo \"system_server injeksiya xətası ($SYS_RC): $SYS_OUT\" >&2\n");
         sb.append("  exit \"$SYS_RC\"\n");
         sb.append("fi\n");
+        sb.append("SYS_PID=\"$(pidof system_server 2>/dev/null | awk '{print $1}')\"\n");
+        sb.append("printf '%s' \"v2|${SYS_PID}|\" > \"$RT/engine_stamp.txt\"\n");
+        sb.append("printf '%s' ").append(shQuote(apkSrc)).append(" >> \"$RT/engine_stamp.txt\"\n");
+        sb.append("chmod 0644 \"$RT/engine_stamp.txt\"\n");
         sb.append("echo \"SYS=$SYS_OUT\"\n");
         sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
         sb.append("  GPIDS=\"$(pidof \"$GPROC\" 2>/dev/null || true)\"\n");
