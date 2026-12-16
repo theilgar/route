@@ -956,6 +956,35 @@ object UiKit {
         dlg = createBottomSheet(ctx, palette, box)
         dlg.show()
     }
+
+    /** Shared bottom-sheet modal header with title and optional muted subtitle. */
+    fun makeModalHeader(ctx: Context, palette: ThemePalette, title: String, subtitle: String? = null): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(ctx).apply {
+                text = title
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            })
+            if (!subtitle.isNullOrBlank()) {
+                addView(TextView(ctx).apply {
+                    text = subtitle
+                    setTextColor(palette.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(0, dp(ctx, 3f), 0, 0)
+                })
+            }
+        }
+    }
+
+    /** Shared muted field caption used above inputs inside modals. */
+    fun makeFieldLabel(ctx: Context, palette: ThemePalette, txt: String): TextView = TextView(ctx).apply {
+        text = txt
+        setTextColor(palette.textMuted)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setPadding(dp(ctx, 2f), dp(ctx, 8f), 0, dp(ctx, 4f))
+    }
 }
 
 /** Floating animated non-blocking banner toast displayed cleanly above content. */

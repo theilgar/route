@@ -36,7 +36,6 @@ enum class MapMarkerKind {
     ALT_BADGE,
     SEARCH_PIN,
     MY_LOCATION,
-    PLAYBACK_CURSOR,
     LIVE_SIM_CURSOR,
     TELEPORT_PIN
 }
@@ -920,14 +919,6 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     markerStrokePaint.strokeWidth = 2.5f * density
                     canvas.drawCircle(p.x, p.y, 8f * density, markerFillPaint)
                     canvas.drawCircle(p.x, p.y, 8f * density, markerStrokePaint)
-                }
-                MapMarkerKind.PLAYBACK_CURSOR -> {
-                    markerFillPaint.color = 0x4410B981
-                    canvas.drawCircle(p.x, p.y, 20f * density, markerFillPaint)
-                    markerFillPaint.color = 0xFF10B981.toInt()
-                    markerStrokePaint.strokeWidth = 3f * density
-                    canvas.drawCircle(p.x, p.y, 10.5f * density, markerFillPaint)
-                    canvas.drawCircle(p.x, p.y, 10.5f * density, markerStrokePaint)
                 }
                 MapMarkerKind.LIVE_SIM_CURSOR -> {
                     markerFillPaint.color = 0x448B5CF6

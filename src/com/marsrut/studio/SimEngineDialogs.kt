@@ -32,33 +32,6 @@ object SimEngineDialogs {
 
     private data class AppEntry(val label: String, val pkg: String, val isSystem: Boolean)
 
-    private fun makeHeader(ctx: Context, palette: ThemePalette, title: String, subtitle: String? = null): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
-            })
-            if (!subtitle.isNullOrBlank()) {
-                addView(TextView(ctx).apply {
-                    text = subtitle
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
-                })
-            }
-        }
-    }
-
-    private fun makeFieldLabel(ctx: Context, palette: ThemePalette, txt: String): TextView = TextView(ctx).apply {
-        text = txt
-        setTextColor(palette.textMuted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setPadding(UiKit.dp(ctx, 2f), UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 4f))
-    }
-
     @Suppress("DEPRECATION")
     fun showAppPickerSheet(
         ctx: Context,
@@ -68,7 +41,7 @@ object SimEngineDialogs {
         onSave: (globalMode: Boolean, targetPackages: Set<String>) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Hədəf Tətbiqlər (Scope)",
             "Qlobal rejimdə bütün tətbiqlər, seçmə rejimdə yalnız işarələnənlər saxta konum alır"
@@ -267,7 +240,7 @@ object SimEngineDialogs {
         val draft = settings.copy()
         var suppress = false
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Sürət, Real Dalğalanma & Təkrar",
             "Dəyişikliklər slider hərəkət edən kimi anında tətbiq olunur"
@@ -336,7 +309,7 @@ object SimEngineDialogs {
         box.addView(presetRow)
 
         // 2. Speed Dynamics Profile Selector
-        box.addView(makeFieldLabel(ctx, palette, "Real Sürət Dinamikası Profili"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Real Sürət Dinamikası Profili"))
         val profChipsHost = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, UiKit.dp(ctx, 2f), 0, UiKit.dp(ctx, 6f))
@@ -668,7 +641,7 @@ object SimEngineDialogs {
         onSave: (jitterEnabled: Boolean, jitterRadiusM: Float, accuracyM: Float, altM: Double, intervalMs: Long) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Anti-Drift & GPS Dəqiqliyi",
             "Sabit duruşda mikro-titrəyiş və siqnal yeniləmə tezliyi"
@@ -683,7 +656,7 @@ object SimEngineDialogs {
         }
         box.addView(swJitter)
 
-        box.addView(makeFieldLabel(ctx, palette, "Titrəyiş radiusu (metr, 0 = tam sabit)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Titrəyiş radiusu (metr, 0 = tam sabit)"))
         val etRadius = UiKit.makeEditText(
             ctx, palette, "1.2",
             String.format(java.util.Locale.US, "%.1f", simState.jitterRadiusMeters),
@@ -691,7 +664,7 @@ object SimEngineDialogs {
         )
         box.addView(etRadius)
 
-        box.addView(makeFieldLabel(ctx, palette, "GPS Dəqiqliyi / Accuracy (metr)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "GPS Dəqiqliyi / Accuracy (metr)"))
         val etAcc = UiKit.makeEditText(
             ctx, palette, "4.5",
             String.format(java.util.Locale.US, "%.1f", simState.accuracy),
@@ -699,7 +672,7 @@ object SimEngineDialogs {
         )
         box.addView(etAcc)
 
-        box.addView(makeFieldLabel(ctx, palette, "Hündürlük / Altitude (metr)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Hündürlük / Altitude (metr)"))
         val etAlt = UiKit.makeEditText(
             ctx, palette, "28.0",
             String.format(java.util.Locale.US, "%.1f", simState.alt),
@@ -707,7 +680,7 @@ object SimEngineDialogs {
         )
         box.addView(etAlt)
 
-        box.addView(makeFieldLabel(ctx, palette, "Yeniləmə intervalı (ms)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Yeniləmə intervalı (ms)"))
         val etIv = UiKit.makeEditText(
             ctx, palette, "250",
             currentIntervalMs.toString(),
@@ -764,7 +737,7 @@ object SimEngineDialogs {
         onSave: (enabled: Boolean, strideHz: Float, resetCounter: Boolean) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Addım Sensoru (Step Counter)",
             "Hərəkət zamanı STEP_COUNTER və STEP_DETECTOR sensorlarını simulyasiya edir"
@@ -779,7 +752,7 @@ object SimEngineDialogs {
         }
         box.addView(swStep)
 
-        box.addView(makeFieldLabel(ctx, palette, "Addım tezliyi (Hz / saniyədə addım)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Addım tezliyi (Hz / saniyədə addım)"))
         val hzVal = if (settings.mockStrideFrequency > 0.1) settings.mockStrideFrequency.toFloat() else simState.stepStrideHz
         val etHz = UiKit.makeEditText(
             ctx, palette, "2.5",
@@ -840,7 +813,7 @@ object SimEngineDialogs {
         ) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Wi-Fi & Mobil Qüllə (CellInfo) Spoof",
             "Tətbiqlərə hədəf ərazinin Wi-Fi və mobil şəbəkə siqnalını göstərir"
@@ -862,9 +835,9 @@ object SimEngineDialogs {
         val etFreq = UiKit.makeEditText(ctx, palette, "Freq (5180)", simState.wifiFreq.toString(), true,
             InputType.TYPE_CLASS_NUMBER)
 
-        box.addView(makeFieldLabel(ctx, palette, "SSID"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "SSID"))
         box.addView(etSsid)
-        box.addView(makeFieldLabel(ctx, palette, "BSSID (MAC)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "BSSID (MAC)"))
         box.addView(etBssid)
 
         val wifiSub = LinearLayout(ctx).apply {
@@ -1006,17 +979,17 @@ object SimEngineDialogs {
         onClearPin: (() -> Unit)? = null
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Konum & A → B Nöqtə Seçimi",
             "Sabit teleport başlat və ya nöqtəni Başlanğıc (A) / Hədəf (B) olaraq təyin et"
         ))
 
-        box.addView(makeFieldLabel(ctx, palette, "Məkan adı / qeyd (ixtiyari)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Məkan adı / qeyd (ixtiyari)"))
         val etLbl = UiKit.makeEditText(ctx, palette, "Məs: Bulvar, Ofis...", labelHint)
         box.addView(etLbl)
 
-        box.addView(makeFieldLabel(ctx, palette, "Koordinatlar (Enlik, Uzunluq)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Koordinatlar (Enlik, Uzunluq)"))
         val coordRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val etLat = UiKit.makeEditText(
             ctx, palette, "40.4093",
@@ -1118,7 +1091,7 @@ object SimEngineDialogs {
         onDeletePoint: (() -> Unit)? = null
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             if (isEndpointB) "Hədəf B Nöqtəsi" else "Sabit A Nöqtəsi",
             "${label.ifBlank { "Seçilmiş nöqtə" }} · %.5f, %.5f".format(java.util.Locale.US, lat, lon)
@@ -1161,7 +1134,7 @@ object SimEngineDialogs {
         onPick: (lat: Double, lon: Double, label: String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, title, "Son seçilmiş/saxlanmış məkanlardan birini seçin və ya koordinat daxil edin"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, "Son seçilmiş/saxlanmış məkanlardan birini seçin və ya koordinat daxil edin"))
 
         lateinit var dlg: Dialog
         val coordRow = LinearLayout(ctx).apply {
@@ -1354,7 +1327,7 @@ object SimEngineDialogs {
         onPickFromMap: (startNow: Boolean) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Sabit A Nöqtəsi Təyin Et",
             "Ünvan axtarın, koordinat daxil edin və ya xəritədən seçin (Fake Location kimi)"
@@ -1373,11 +1346,11 @@ object SimEngineDialogs {
             topMargin = UiKit.dp(ctx, 10f)
         })
 
-        box.addView(makeFieldLabel(ctx, palette, "Məkan adı"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Məkan adı"))
         etName = UiKit.makeEditText(ctx, palette, "Məs: Ev, İş, Metro", "")
         box.addView(etName)
 
-        box.addView(makeFieldLabel(ctx, palette, "Koordinatlar (Enlik, Uzunluq)"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Koordinatlar (Enlik, Uzunluq)"))
         val coordRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         etLat = UiKit.makeEditText(
             ctx, palette, "40.409264",
@@ -1442,7 +1415,7 @@ object SimEngineDialogs {
         onPickBFromMap: (profile: TransportProfile) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Ünvana Get (B Hədəfi)",
             "Cari sabit A nöqtəsindən seçilən B ünvanına hərəkət et və çatanda orada sabit qal"
@@ -1522,7 +1495,7 @@ object SimEngineDialogs {
             kotlin.math.abs(it.lat - pointALat) > 0.0001 || kotlin.math.abs(it.lon - pointALon) > 0.0001
         }
         if (otherFavs.isNotEmpty()) {
-            box.addView(makeFieldLabel(ctx, palette, "Saxlanmış nöqtələrdən tez seç"))
+            box.addView(UiKit.makeFieldLabel(ctx, palette, "Saxlanmış nöqtələrdən tez seç"))
             val fScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
             val fRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             for (gp in otherFavs.take(8)) {
@@ -1540,7 +1513,7 @@ object SimEngineDialogs {
             box.addView(fScroll)
         }
 
-        box.addView(makeFieldLabel(ctx, palette, "Hərəkət üsulu"))
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Hərəkət üsulu"))
         val tScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
         val tRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val tViews = mutableListOf<Triple<TransportProfile, AppIcon, LinearLayout>>()
@@ -1617,7 +1590,7 @@ object SimEngineDialogs {
         onUpdated: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(
+        box.addView(UiKit.makeModalHeader(
             ctx, palette,
             "Tamamlanma Bildirişi & Səsi",
             "Sonlu marşrut B nöqtəsinə çatanda bildiriş, telefon səsi və vibrasiya"

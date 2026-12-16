@@ -84,18 +84,6 @@ public final class NativeHookBridge implements HookApi.Backend {
                     || "com.google.android.gms.persistent".equals(targetPkg)) {
                 GmsHooks.init(cl);
                 safeLogInfo("GmsHooks active via native ptrace ART engine for " + targetPkg);
-            } else if ("__test__".equals(targetPkg)) {
-                Class<?> tgtCls = HookApi.findClassIfExists("PtraceTarget", cl);
-                if (tgtCls != null) {
-                    HookApi.hookAllMethods(tgtCls, "getCoords", new HookApi.MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(HookApi.MethodHookParam param) {
-                            Object orig = param.getResult();
-                            param.setResult("99.900,88.800 [PTRACE_HOOKED orig=" + orig + "]");
-                        }
-                    });
-                    safeLogInfo("PtraceTarget test hook active");
-                }
             } else if (targetPkg != null && !targetPkg.isEmpty()) {
                 AppHooks.init(cl, targetPkg);
                 safeLogInfo("AppHooks active via native ptrace ART engine for " + targetPkg);

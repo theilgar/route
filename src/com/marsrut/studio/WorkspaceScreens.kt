@@ -21,21 +21,17 @@ interface WorkspaceCallbacks {
     fun onStartInteractiveNewRoute()
     fun onCreateTemplateRoute()
     fun onOpenAiPlanner()
-    fun onOpenMergeRoutes()
     fun onSetActiveRoute(routeId: String)
     fun onUndoRouteFromCard(routeId: String)
     fun onRenameRoute(routeId: String)
     fun onDuplicateRoute(routeId: String)
     fun onDeleteRoute(routeId: String)
     fun onDeleteAllRoutes()
-    fun onTransferBatch(selectedIds: List<String>)
     fun onDeleteBatch(selectedIds: List<String>)
 
     fun onOpenBakFile()
     fun onOverwriteBakFile()
     fun onSaveAsBakFile()
-    fun onExportGpx()
-    fun onExportGeoJson()
     fun onSelectRouteEngine(engine: String)
     fun onGoogleRoutesKeyChanged(key: String)
     fun onGeminiKeyChanged(key: String)
@@ -233,7 +229,7 @@ class WorkspaceScreens(
             append(simStatus.routePaused).append('|').append(simStatus.activeRouteId).append('|')
             append(simStatus.joystickVisible).append('|').append(simStatus.hookMode).append('|')
             append(simStatus.hookActive).append('|').append(simStatus.rootUidGranted).append('|')
-            append(simStatus.rootMockReady).append('|').append(simStatus.mockDenied).append('|')
+            append(simStatus.mockDenied).append('|')
             append(simStatus.injectError).append('|').append(simStatus.selinuxLabel).append('|')
             append(simStatus.runMode).append('|').append(simStatus.globalMode).append('|')
             append(simStatus.targetCount).append('|').append(simStatus.wifiEnabled).append('|')
@@ -350,7 +346,6 @@ class WorkspaceScreens(
                 onEmptyRoute = { cb.onCreateTemplateRoute() },
                 onAiPlan = { cb.onOpenAiPlanner() },
                 onOpenFile = { cb.onOpenBakFile() },
-                onMergeRoutes = { cb.onOpenMergeRoutes() },
                 onDeleteAll = { cb.onDeleteAllRoutes() }
             )
         }
@@ -956,12 +951,6 @@ class WorkspaceScreens(
                     )
                 }
                 batchBar.addView(
-                    UiKit.makeChipButton(ctx, palette, "Köçür", AppIcon.USER, palette.accent, 0xFFFFFFFF.toInt(), 0, 9f, 8f, 5f, 11.5f) {
-                        cb.onTransferBatch(selectedBatchIds.toList())
-                    },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) }
-                )
-                batchBar.addView(
                     UiKit.makeChipButton(ctx, palette, "Sil", AppIcon.TRASH, palette.danger, 0xFFFFFFFF.toInt(), 0, 9f, 8f, 5f, 11.5f) {
                         cb.onDeleteBatch(selectedBatchIds.toList())
                     }
@@ -1026,7 +1015,6 @@ class WorkspaceScreens(
             simStatus.hookMode == 2 -> "Native Root ptrace"
             simStatus.hookActive -> "LSPosed Sistem Hook"
             simStatus.rootUidGranted -> "Root UID 0 Hazır"
-            simStatus.runMode == "noroot" -> "Rootsuz Mock Rejimi"
             else -> "Konum İdarəetmə Mərkəzi"
         }
 
@@ -1507,14 +1495,6 @@ class WorkspaceScreens(
             grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "Fərqli .bak Kimi Saxla", "Yeni marşrut ehtiyat faylı yarat (.bak)", "", palette.accent) {
                 cb.onSaveAsBakFile()
             })
-            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
-            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "GPX İxrac", "Standart GPS track formatı (.gpx)", "", palette.textMuted) {
-                cb.onExportGpx()
-            })
-            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
-            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "GeoJSON İxrac", "Qat və xəritə proqramları üçün (.geojson)", "", palette.textMuted) {
-                cb.onExportGeoJson()
-            })
         })
     }
 
@@ -1526,7 +1506,6 @@ class WorkspaceScreens(
             simStatus.hookActive -> "LSPosed Sistem Aktiv"
             simStatus.mockDenied -> "İnjeksiya Xətası"
             simStatus.rootUidGranted -> "UID 0 Hazır"
-            simStatus.rootMockReady -> "TestProvider Aktiv"
             else -> "Yoxla"
         }
         val statusSub = when {
@@ -1544,7 +1523,6 @@ class WorkspaceScreens(
         val runModeLabel = when (simStatus.runMode) {
             "root" -> "Root Rejimi"
             "xposed" -> "LSPosed"
-            "noroot" -> "Rootsuz"
             else -> "Avtomatik"
         }
         val scopeTrailing = if (simStatus.globalMode) "Qlobal" else "${simStatus.targetCount} tətbiq"
@@ -1567,7 +1545,7 @@ class WorkspaceScreens(
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.USER,
                 "Root İcazəsi (KernelSU / Magisk)",
-                if (simStatus.rootUidGranted) "Mock Location, Overlay və Lokasiya icazələri Root ilə verildi"
+                if (simStatus.rootUidGranted) "Root (UID 0), Overlay və Lokasiya icazələri verildi"
                 else "Toxunaraq su Root icazəsi istəyin və icazələri avtomatik açın",
                 if (simStatus.rootUidGranted) "UID 0 Aktiv" else "İcazə İstə",
                 if (simStatus.rootUidGranted) palette.accent else palette.purple,
@@ -1577,7 +1555,7 @@ class WorkspaceScreens(
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.BOLT,
                 "İş Rejimi",
-                "Native ptrace (inj64) və ya LSPosed / Rootsuz Mock keçidi",
+                "Native ptrace (inj64) və ya LSPosed keçidi",
                 runModeLabel, palette.purple
             ) {
                 DialogViews.showSingleChoiceSheet(
@@ -1585,8 +1563,7 @@ class WorkspaceScreens(
                     listOf(
                         Triple("auto", "Avtomatik (Tövsiyə)", "Əvvəl LSPosed Hook, yoxdursa su + SELinux Permissive + inj64"),
                         Triple("root", "Root Rejimi (inj64 + Permissive)", "Simulyasiya boyu setenforce 0 + system_server & GMS injeksiya (Stopda bərpa)"),
-                        Triple("xposed", "LSPosed Sistem Hook", "Yalnız Zygisk/LSPosed Binder IPC ilə işlə"),
-                        Triple("noroot", "Rootsuz (Tərtibatçı Seçimləri)", "su istəmədən Developer Mock Location (TestProvider) ilə işlə")
+                        Triple("xposed", "LSPosed Sistem Hook", "Yalnız Zygisk/LSPosed Binder IPC ilə işlə")
                     ),
                     simStatus.runMode
                 ) { cb.onSelectEngineRunMode(it) }

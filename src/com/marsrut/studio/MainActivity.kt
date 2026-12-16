@@ -18,7 +18,6 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -57,9 +56,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     companion object {
         private const val REQ_OPEN_FILE = 1001
         private const val REQ_SAVE_FILE = 1002
-        private const val REQ_SAVE_COPY = 1003
-        private const val REQ_EXPORT_GPX = 1004
-        private const val REQ_EXPORT_GEOJSON = 1005
         private const val REQ_LOCATION = 2001
         private const val REQ_ENGINE_LOCATION = 2002
         private const val REQ_OVERLAY_JOYSTICK = 2004
@@ -150,7 +146,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 routeDoneM = intent.getDoubleExtra("routeDoneM", 0.0),
                 routeTotalM = intent.getDoubleExtra("routeTotalM", 0.0),
                 joystick = intent.getBooleanExtra("joystick", false),
-                rootMockReady = intent.getBooleanExtra("rootMockReady", SimForegroundService.sRootMockGranted),
                 mockDenied = deniedNow,
                 injectError = errMsg,
                 selinuxPermissive = sePerm,
@@ -189,36 +184,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var optPreview = OptPreviewState()
     private var navPlan = NavPlanState()
     private var cardCollapsed = false
-
-    // Playback state
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var playbackActive = false
-    private var playbackPlaying = false
-    private var playbackDistanceM = 0.0
-    private var playbackSpeedMultiplier = 10
-    private var playbackLastTickMs = 0L
-    private var playbackTotalM = 0.0
-    private var playbackCumDists: DoubleArray = DoubleArray(0)
-
-    private val playbackRunnable = object : Runnable {
-        override fun run() {
-            if (!playbackActive || !playbackPlaying || playbackTotalM <= 1.0) return
-            val now = System.currentTimeMillis()
-            val dtSec = ((now - playbackLastTickMs).coerceIn(16L, 250L)) / 1000.0
-            playbackLastTickMs = now
-
-            val baseMetersPerSec = (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(6.0)
-            playbackDistanceM += baseMetersPerSec * playbackSpeedMultiplier * dtSec
-            if (playbackDistanceM >= playbackTotalM) {
-                playbackDistanceM = playbackTotalM
-                playbackPlaying = false
-                renderBottomDock()
-            } else {
-                updatePlaybackCursorOnly()
-                mainHandler.postDelayed(this, 33L)
-            }
-        }
-    }
 
     private var pendingExportText: String = ""
 
@@ -287,7 +252,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onPause() {
         super.onPause()
         saveWorkspaceToDisk()
-        pausePlayback()
     }
 
     @Deprecated("Deprecated in Java")
@@ -297,7 +261,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             navPlan.active -> exitNavPlannerMode()
             editActive -> exitEditorMode()
             optPreview.active -> cancelOptimalPreview()
-            playbackActive -> stopPlayback()
             mapOpen -> closeMapOverlay()
             workspaceScreens.exitBatchModeIfActive(state) -> {}
             else -> super.onBackPressed()
@@ -557,7 +520,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun closeMapOverlay() {
         hideKeyboard()
-        stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
         navPlan.active = false
@@ -861,13 +823,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             })
         }
 
-        // Playback Bar when active
-        if (playbackActive && playbackTotalM > 1.0) {
-            box.addView(buildPlaybackControls(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(this@MainActivity, 10f)
-            })
-        }
-
         val isSimPlayingThis = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == route.id
 
         // Row 1: Primary Konum & Simulation Controls (always visible, zero scroll!)
@@ -932,9 +887,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         row2.addView(UiKit.makeChipButton(this, palette, "Qısalt / Alt", AppIcon.BRANCH, palette.warningSoft, palette.warning, palette.warning, 10f, 10f, 6.5f, 12f) {
             enterEditorMode(EditMode.SHORTCUT)
         }, lp)
-        row2.addView(UiKit.makeChipButton(this, palette, if (playbackActive) "Önizləməni Durdur" else "Önizləmə", if (playbackActive) AppIcon.STOP else AppIcon.PLAY, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
-            if (playbackActive) stopPlayback() else startPlayback(route)
-        }, lp)
         row2.addView(UiKit.makeChipButton(this, palette, "Optimal", AppIcon.BOLT, palette.infoSoft, palette.info, palette.info, 10f, 10f, 6.5f, 12f) {
             startOptimalPreview(route)
         }, lp)
@@ -956,7 +908,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "Native Root ptrace · ${simStatus.selinuxLabel}"
             simStatus.hookMode == 2 -> "Native Root ptrace"
             simStatus.hookActive -> "LSPosed Aktiv"
-            simStatus.rootMockReady -> "Developer Mock"
             simStatus.mockDenied -> "İnjeksiya Xətası"
             else -> "Konum Xidməti"
         }
@@ -1026,66 +977,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    private fun buildPlaybackControls(palette: ThemePalette): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = UiKit.roundBox(this@MainActivity, palette.cardElevated, 13f, palette.border, 1f)
-            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f))
-
-            val ctrlRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            ctrlRow.addView(UiKit.makeCircleIconButton(
-                this@MainActivity, palette, if (playbackPlaying) AppIcon.PAUSE else AppIcon.PLAY, 34f, palette.accent, 0xFFFFFFFF.toInt(), 0
-            ) {
-                if (playbackPlaying) pausePlayback() else resumePlayback()
-            }, LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 34f), UiKit.dp(this@MainActivity, 34f)).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) })
-
-            ctrlRow.addView(TextView(this@MainActivity).apply {
-                text = "${BakCodec.formatDistance(playbackDistanceM)} / ${BakCodec.formatDistance(playbackTotalM)}"
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            for (spd in listOf(1, 3, 10, 25)) {
-                val sel = playbackSpeedMultiplier == spd
-                ctrlRow.addView(UiKit.makeChipButton(
-                    this@MainActivity, palette, "${spd}x", null,
-                    if (sel) palette.accent else palette.surface, if (sel) 0xFFFFFFFF.toInt() else palette.textMuted,
-                    if (sel) 0 else palette.border, 8f, 8f, 4f, 11.5f
-                ) {
-                    playbackSpeedMultiplier = spd
-                    renderBottomDock()
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = UiKit.dp(this@MainActivity, 4f) })
-            }
-            addView(ctrlRow)
-
-            val sb = SeekBar(this@MainActivity).apply {
-                max = 1000
-                progress = ((playbackDistanceM / max(1.0, playbackTotalM)) * 1000).roundToInt().coerceIn(0, 1000)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                        if (fromUser) {
-                            playbackDistanceM = (p / 1000.0) * playbackTotalM
-                            updatePlaybackCursorOnly()
-                        }
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar?) {}
-                    override fun onStopTrackingTouch(s: SeekBar?) { renderBottomDock() }
-                })
-            }
-            addView(sb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(this@MainActivity, 4f) })
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Whole-Route Optimal Preview Panel
     // ---------------------------------------------------------------------
 
     private fun startOptimalPreview(route: RouteModel) {
-        stopPlayback()
         val wps = BakCodec.deriveWaypointsFromRoute(route, maxHandles = 10)
         if (wps.size < 2) {
             showToast("Optimal hesablama üçün ən az 2 nöqtə lazımdır", isError = true)
@@ -1246,7 +1142,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onOpenNavPlanner() {
-        stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
@@ -1271,7 +1166,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) {
-        stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
@@ -1284,7 +1178,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) {
-        stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
@@ -1551,7 +1444,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 completeSimplePickA(lat, lon, label)
             },
             onPickFromMap = { startNow ->
-                stopPlayback()
                 editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
@@ -1584,7 +1476,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 executeMoveSimpleAToB(aLat, aLon, cleanA, bLat, bLon, bLabel, profile)
             },
             onPickBFromMap = { profile ->
-                stopPlayback()
                 editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
@@ -1635,7 +1526,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
-        stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
@@ -2062,7 +1952,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun enterEditorMode(mode: EditMode) {
         val route = selectedRoute() ?: return
-        stopPlayback()
         optPreview = OptPreviewState()
         editActive = true
         editMode = mode
@@ -2781,12 +2670,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             } else if (optPreview.active) {
                 buildCandidateOverlays(optPreview.candidates, optPreview.selectedIdx, altLines, markers)
             }
-
-            if (playbackActive && playbackCumDists.isNotEmpty()) {
-                BakCodec.sampleAtDistance(route.points, playbackCumDists, playbackDistanceM)?.let { (pLat, pLon) ->
-                    markers.add(MapMarker("playback", MapMarkerKind.PLAYBACK_CURSOR, pLat, pLon))
-                }
-            }
         }
 
         myLocation?.let { loc ->
@@ -3211,7 +3094,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     // ---------------------------------------------------------------------
-    // Vertex Helpers & Playback Helpers
+    // Vertex Helpers
     // ---------------------------------------------------------------------
 
     private fun openSelectedVertexModal(route: RouteModel, idx: Int) {
@@ -3251,53 +3134,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         selectedVertexIdx = idx
         BakCodec.syncRouteEndpoints(route)
         refreshWorkspaceAndMap()
-    }
-
-    private fun startPlayback(route: RouteModel) {
-        if (route.points.size < 2) {
-            showToast("Oynatmaq üçün ən az 2 nöqtə lazımdır", isError = true)
-            return
-        }
-        playbackCumDists = BakCodec.buildCumulativeDistances(route.points)
-        playbackTotalM = playbackCumDists.lastOrNull() ?: 0.0
-        if (playbackTotalM <= 1.0) return
-        playbackActive = true
-        playbackDistanceM = 0.0
-        playbackPlaying = true
-        playbackLastTickMs = System.currentTimeMillis()
-        renderBottomDock()
-        syncMapOverlays()
-        mainHandler.removeCallbacks(playbackRunnable)
-        mainHandler.postDelayed(playbackRunnable, 33L)
-    }
-
-    private fun pausePlayback() {
-        playbackPlaying = false
-        mainHandler.removeCallbacks(playbackRunnable)
-        if (mapOpen && playbackActive) renderBottomDock()
-    }
-
-    private fun resumePlayback() {
-        if (!playbackActive) return
-        if (playbackDistanceM >= playbackTotalM) playbackDistanceM = 0.0
-        playbackPlaying = true
-        playbackLastTickMs = System.currentTimeMillis()
-        renderBottomDock()
-        mainHandler.postDelayed(playbackRunnable, 33L)
-    }
-
-    private fun stopPlayback() {
-        playbackActive = false
-        playbackPlaying = false
-        mainHandler.removeCallbacks(playbackRunnable)
-        if (mapOpen) {
-            renderBottomDock()
-            syncMapOverlays()
-        }
-    }
-
-    private fun updatePlaybackCursorOnly() {
-        syncMapOverlays()
     }
 
     // ---------------------------------------------------------------------
@@ -3428,30 +3264,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         )
     }
 
-    override fun onOpenMergeRoutes() {
-        val prof = activeProfile()
-        if (prof.routes.size < 2) {
-            showToast("Birləşdirmək üçün ən az 2 marşrut lazımdır", isError = true)
-            return
-        }
-        DialogViews.showMergeRoutesDialog(this, ThemePalette.of(state.ui.theme), prof.routes) { selected, title ->
-            val combinedPts = mutableListOf<RoutePoint>()
-            for (r in selected) {
-                for (pt in r.points) {
-                    val last = combinedPts.lastOrNull()
-                    if (last == null || BakCodec.haversineMeters(last.latitude, last.longitude, pt.latitude, pt.longitude) > 3.0) {
-                        combinedPts.add(pt.copyPoint(BakCodec.generateId(combinedPts.size)))
-                    }
-                }
-            }
-            val merged = BakCodec.createEmptyRoute(title, combinedPts)
-            prof.routes.add(0, merged)
-            prof.selectedRouteId = merged.id
-            showToast("Marşrutlar birləşdirildi")
-            refreshWorkspaceAndMap()
-        }
-    }
-
     override fun onSetActiveRoute(routeId: String) {
         activeProfile().activeRouteId = routeId
         showToast("Aktiv marşrut dəyişdirildi")
@@ -3508,38 +3320,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             undoStacks.clear()
             prof.activeRouteId = null
             prof.selectedRouteId = null
-            refreshWorkspaceAndMap()
-        }
-    }
-
-    override fun onTransferBatch(selectedIds: List<String>) {
-        if (selectedIds.isEmpty()) return
-        DialogViews.showCrossProfileTransferDialog(this, ThemePalette.of(state.ui.theme), state, selectedIds.size) { targetId, newName, moveMode ->
-            val srcProf = activeProfile()
-            val targetProf = if (targetId != null) {
-                state.profiles.firstOrNull { it.id == targetId }
-            } else if (!newName.isNullOrBlank()) {
-                val created = ProfileWorkspace(id = BakCodec.generateId(), name = newName, lastBakName = BakCodec.suggestedBakFilename(newName))
-                state.profiles.add(created)
-                created
-            } else null
-
-            if (targetProf == null) return@showCrossProfileTransferDialog
-            val moving = srcProf.routes.filter { selectedIds.contains(it.id) }
-            for (r in moving) {
-                val cloned = BakCodec.cloneRoute(r).apply {
-                    if (!moveMode) id = BakCodec.generateId(undoSequence.incrementAndGet())
-                }
-                targetProf.routes.add(cloned)
-            }
-            if (moveMode) {
-                srcProf.routes.removeAll { selectedIds.contains(it.id) }
-                if (!srcProf.routes.any { it.id == srcProf.activeRouteId }) srcProf.activeRouteId = srcProf.routes.firstOrNull()?.id
-                if (!srcProf.routes.any { it.id == srcProf.selectedRouteId }) srcProf.selectedRouteId = srcProf.routes.firstOrNull()?.id
-            }
-            if (targetProf.activeRouteId == null) targetProf.activeRouteId = targetProf.routes.firstOrNull()?.id
-            if (targetProf.selectedRouteId == null) targetProf.selectedRouteId = targetProf.activeRouteId
-            showToast("${moving.size} marşrut '${targetProf.name}' profilinə ${if (moveMode) "köçürüldü" else "kopyalandı"}")
             refreshWorkspaceAndMap()
         }
     }
@@ -3654,28 +3434,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             putExtra(Intent.EXTRA_TITLE, suggested)
         }
         startActivityForResult(i, REQ_SAVE_FILE)
-    }
-
-    override fun onExportGpx() {
-        val prof = activeProfile()
-        pendingExportText = BakCodec.buildGpxText(prof.routes)
-        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/gpx+xml"
-            putExtra(Intent.EXTRA_TITLE, "${prof.name}.gpx")
-        }
-        startActivityForResult(i, REQ_EXPORT_GPX)
-    }
-
-    override fun onExportGeoJson() {
-        val prof = activeProfile()
-        pendingExportText = BakCodec.buildGeoJsonText(prof.routes)
-        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/geo+json"
-            putExtra(Intent.EXTRA_TITLE, "${prof.name}.geojson")
-        }
-        startActivityForResult(i, REQ_EXPORT_GEOJSON)
     }
 
     override fun onSelectRouteEngine(engine: String) {
@@ -3804,7 +3562,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 DialogViews.showImportChoiceDialog(this, ThemePalette.of(state.ui.theme), bundle, activeProfile().name) { mode ->
                     applyImportedBundle(bundle, mode)
                 }
-            } else if (requestCode == REQ_SAVE_FILE || requestCode == REQ_SAVE_COPY || requestCode == REQ_EXPORT_GPX || requestCode == REQ_EXPORT_GEOJSON) {
+            } else if (requestCode == REQ_SAVE_FILE) {
                 try {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 } catch (_: Exception) {
@@ -3988,7 +3746,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             if (mode == "root" || RootHelper.sRootUidGranted) {
                 thread {
                     RootHelper.requestRootAndGrantPermissions(this)
-                    SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
                     runOnUiThread {
                         refreshSimStatusSnapshot()
                         val nowFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -4118,7 +3875,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         routeDoneM: Double = simStatus.routeDoneM,
         routeTotalM: Double = simStatus.routeTotalM,
         joystick: Boolean = SimForegroundService.sJoystickVisible,
-        rootMockReady: Boolean = SimForegroundService.sRootMockGranted,
         mockDenied: Boolean = SimForegroundService.sMockSecurityDenied,
         injectError: String = SimForegroundService.sLastInjectError,
         selinuxPermissive: Boolean = RootHelper.sSelinuxPermissive,
@@ -4146,7 +3902,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             selinuxLabel = selinuxLabel,
             selfXposed = isModuleLoadedByXposed(),
             rootUidGranted = RootHelper.sRootUidGranted,
-            rootMockReady = rootMockReady || RootHelper.sRootMockGranted,
             mockDenied = mockDenied,
             injectError = injectError,
             runMode = prefsStore.getRunMode(),
@@ -4285,7 +4040,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             if (mode == "root" || mode == "auto" || RootHelper.sRootUidGranted) {
                 thread {
                     val granted = RootHelper.requestRootAndGrantPermissions(this)
-                    SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
                     runOnUiThread {
                         refreshSimStatusSnapshot()
                         if (!mapOpen) workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
@@ -4533,13 +4287,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun requestRootAccessAsync(showSuccessToast: Boolean = true) {
         thread {
             val ok = RootHelper.requestRootAndGrantPermissions(this)
-            SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
             runOnUiThread {
                 refreshSimStatusSnapshot()
                 workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
                 if (ok) {
                     if (showSuccessToast) {
-                        showToast("Root icazəsi (UID 0), Mock və Overlay icazələri aktiv edildi!")
+                        showToast("Root icazəsi (UID 0) və Overlay icazələri aktiv edildi!")
                     }
                     if (SimForegroundService.sLiveState.active) {
                         sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
@@ -4693,7 +4446,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             val selfXp = isModuleLoadedByXposed()
             if (prefsStore.getRunMode() == "root") {
                 RootHelper.requestRootAndGrantPermissions(this)
-                SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
             }
             runOnUiThread {
                 hookModeCached = mode

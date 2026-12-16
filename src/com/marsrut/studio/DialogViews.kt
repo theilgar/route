@@ -43,29 +43,9 @@ enum class RouteCardMenuAction {
 }
 
 /**
- * Clean native bottom-sheet modals for profiles, imports, merging, tools, vertices, and Gemini AI planner.
+ * Clean native bottom-sheet modals for profiles, imports, tools, vertices, and Gemini AI planner.
  */
 object DialogViews {
-
-    private fun makeHeader(ctx: Context, palette: ThemePalette, title: String, subtitle: String? = null): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            })
-            if (!subtitle.isNullOrBlank()) {
-                addView(TextView(ctx).apply {
-                    text = subtitle
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
-                })
-            }
-        }
-    }
 
     private fun makeOptionRow(
         ctx: Context,
@@ -124,7 +104,7 @@ object DialogViews {
         onEmptyRoute: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Yeni Marşrut Yarat", "Xəritədə interaktiv çəkin və ya boş şablon açın"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Yeni Marşrut Yarat", "Xəritədə interaktiv çəkin və ya boş şablon açın"))
         lateinit var dlg: Dialog
 
         val opt1 = makeOptionRow(
@@ -158,7 +138,7 @@ object DialogViews {
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         box.addView(
-            makeHeader(
+            UiKit.makeModalHeader(
                 ctx, palette,
                 "Fayl İdxalı: ${bundle.fileName}",
                 "${bundle.routes.size} marşrut tapıldı. Necə əlavə olunsun?"
@@ -205,7 +185,7 @@ object DialogViews {
         onDeleteProfile: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Profillər", "Hər profilin öz .bak faylı və marşrut siyahısı var"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Profillər", "Hər profilin öz .bak faylı və marşrut siyahısı var"))
         lateinit var dlg: Dialog
 
         for (prof in state.profiles) {
@@ -320,67 +300,6 @@ object DialogViews {
         dlg.show()
     }
 
-    fun showCrossProfileTransferDialog(
-        ctx: Context,
-        palette: ThemePalette,
-        state: AppState,
-        selectedCount: Int,
-        onTransfer: (targetProfileId: String?, newProfileName: String?, moveInsteadOfCopy: Boolean) -> Unit
-    ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Marşrutları Profilə Köçür", "$selectedCount marşrut seçilib"))
-        lateinit var dlg: Dialog
-
-        var moveMode = false
-        val segRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, UiKit.dp(ctx, 10f), 0, UiKit.dp(ctx, 8f))
-        }
-        lateinit var btnCopyMode: LinearLayout
-        lateinit var btnMoveMode: LinearLayout
-
-        fun refreshSeg() {
-            btnCopyMode.background = UiKit.rippleBox(
-                ctx, if (!moveMode) palette.accent else palette.cardElevated, palette.ripple, 10f,
-                if (!moveMode) 0 else palette.border
-            )
-            (btnCopyMode.getChildAt(0) as? TextView)?.setTextColor(if (!moveMode) 0xFFFFFFFF.toInt() else palette.text)
-            btnMoveMode.background = UiKit.rippleBox(
-                ctx, if (moveMode) palette.accent else palette.cardElevated, palette.ripple, 10f,
-                if (moveMode) 0 else palette.border
-            )
-            (btnMoveMode.getChildAt(0) as? TextView)?.setTextColor(if (moveMode) 0xFFFFFFFF.toInt() else palette.text)
-        }
-
-        btnCopyMode = UiKit.makeChipButton(ctx, palette, "Kopyala") { moveMode = false; refreshSeg() }
-        btnMoveMode = UiKit.makeChipButton(ctx, palette, "Köçür (Buradan sil)") { moveMode = true; refreshSeg() }
-        segRow.addView(btnCopyMode, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 40f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) })
-        segRow.addView(btnMoveMode, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 40f), 1.3f))
-        box.addView(segRow)
-        refreshSeg()
-
-        val otherProfiles = state.profiles.filter { it.id != state.activeProfileId }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(ctx, 8f)
-        }
-        for (p in otherProfiles) {
-            box.addView(makeOptionRow(ctx, palette, AppIcon.USER, p.name, "${p.routes.size} marşrut", palette.info) {
-                dlg.dismiss()
-                onTransfer(p.id, null, moveMode)
-            }, lp)
-        }
-
-        box.addView(makeOptionRow(ctx, palette, AppIcon.PLUS, "Yeni Profilə Göndər...", "Yeni profil yaradıb ora köçürür", palette.accent) {
-            dlg.dismiss()
-            UiKit.showPromptDialog(ctx, palette, "Yeni Hədəf Profil", "Profil adı", "") { name ->
-                if (name.isNotBlank()) onTransfer(null, name, moveMode)
-            }
-        }, lp)
-
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
-    }
-
     fun showRouteToolsDialog(
         ctx: Context,
         palette: ThemePalette,
@@ -388,7 +307,7 @@ object DialogViews {
         onAction: (RouteToolAction) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))}"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))}"))
         lateinit var dlg: Dialog
 
         val items = listOf(
@@ -416,54 +335,6 @@ object DialogViews {
         dlg.show()
     }
 
-    fun showMergeRoutesDialog(
-        ctx: Context,
-        palette: ThemePalette,
-        routes: List<RouteModel>,
-        onMerge: (selectedRoutes: List<RouteModel>, mergedName: String) -> Unit
-    ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Marşrutları Birləşdir", "Ardıcıl birləşdiriləcək ən az 2 marşrut seçin"))
-        lateinit var dlg: Dialog
-
-        val checks = mutableListOf<Pair<CheckBox, RouteModel>>()
-        for (r in routes) {
-            val cb = CheckBox(ctx).apply {
-                text = "${r.name} (${BakCodec.formatDistance(BakCodec.routeDistanceMeters(r))})"
-                setTextColor(palette.text)
-                buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setPadding(UiKit.dp(ctx, 8f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 8f))
-            }
-            checks.add(cb to r)
-            box.addView(cb)
-        }
-
-        val etName = UiKit.makeEditText(ctx, palette, "Birləşmiş marşrut adı", "Birləşmiş Marşrut")
-        box.addView(etName, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(ctx, 10f)
-            bottomMargin = UiKit.dp(ctx, 12f)
-        })
-
-        val btnMerge = UiKit.makeChipButton(
-            ctx, palette, "Seçilmişləri Birləşdir", AppIcon.CHECK,
-            fillColor = palette.accent, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0, padVDp = 11f
-        ) {
-            val picked = checks.filter { it.first.isChecked }.map { it.second }
-            if (picked.size < 2) {
-                Toast.makeText(ctx, "Ən az 2 marşrut seçin", Toast.LENGTH_SHORT).show()
-                return@makeChipButton
-            }
-            val title = etName.text.toString().trim().ifBlank { "${picked.first().name} +" }
-            dlg.dismiss()
-            onMerge(picked, title)
-        }
-        box.addView(btnMerge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
-    }
-
     fun showVertexInspectorDialog(
         ctx: Context,
         palette: ThemePalette,
@@ -475,7 +346,7 @@ object DialogViews {
         onTruncateAfter: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar"))
         lateinit var dlg: Dialog
 
         val etName = UiKit.makeEditText(ctx, palette, "Nöqtə adı (isteğe bağlı)", point.name)
@@ -531,7 +402,7 @@ object DialogViews {
         onRoutesReady: (AiPlanResult, replaceExisting: Boolean) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A->B və çoxlu ssenarili marşrutlar yaradın"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A->B və çoxlu ssenarili marşrutlar yaradın"))
         lateinit var dlg: Dialog
 
         var activeKey = BakCodec.sanitizeApiKey(currentGeminiKey)
@@ -673,11 +544,10 @@ object DialogViews {
         onEmptyRoute: () -> Unit,
         onAiPlan: () -> Unit,
         onOpenFile: () -> Unit,
-        onMergeRoutes: () -> Unit,
         onDeleteAll: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, "Marşrut Əməliyyatları", "Yeni marşrut yaradın və ya fayldan əlavə edin"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Əməliyyatları", "Yeni marşrut yaradın və ya fayldan əlavə edin"))
         lateinit var dlg: Dialog
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 8f)
@@ -686,9 +556,6 @@ object DialogViews {
         box.addView(makeOptionRow(ctx, palette, AppIcon.SPARKLES, "AI Marşrut Planlayıcısı", "Gemini AI ilə mətn əsasında marşrutlar yarat", palette.purple) { dlg.dismiss(); onAiPlan() }, lp)
         box.addView(makeOptionRow(ctx, palette, AppIcon.POINTS, "Mərkəzdə Şablon Yarat", "Xəritə mərkəzində 2 nöqtəli marşrut aç", palette.info) { dlg.dismiss(); onEmptyRoute() }, lp)
         box.addView(makeOptionRow(ctx, palette, AppIcon.OPEN_FILE, "Fayl Aç (.bak / GPX / GeoJSON)", "Cihazdan marşrut faylı idxal et", palette.warning) { dlg.dismiss(); onOpenFile() }, lp)
-        if (routeCount >= 2) {
-            box.addView(makeOptionRow(ctx, palette, AppIcon.BRANCH, "Marşrutları Birləşdir", "2 və ya daha çox marşrutu ardıcıl birləşdir", palette.info) { dlg.dismiss(); onMergeRoutes() }, lp)
-        }
         if (routeCount > 0) {
             box.addView(makeOptionRow(ctx, palette, AppIcon.TRASH, "Hamısını Sil ($routeCount)", "Aktiv profildəki bütün marşrutları təmizlə", palette.danger) { dlg.dismiss(); onDeleteAll() }, lp)
         }
@@ -707,7 +574,7 @@ object DialogViews {
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val distStr = BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))
-        box.addView(makeHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə"))
         box.addView(UiKit.makeDivider(ctx, palette, 8f))
         lateinit var dlg: Dialog
 
@@ -761,7 +628,7 @@ object DialogViews {
         onSelect: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, title, subtitle.ifBlank { null }))
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle.ifBlank { null }))
         box.addView(UiKit.makeDivider(ctx, palette, 8f))
         lateinit var dlg: Dialog
         for ((id, lbl, sub) in options) {
@@ -794,7 +661,7 @@ object DialogViews {
         onSave: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeHeader(ctx, palette, title, subtitle))
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle))
         lateinit var dlg: Dialog
 
         var plain = false

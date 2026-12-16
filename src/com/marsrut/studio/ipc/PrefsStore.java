@@ -168,8 +168,14 @@ public final class PrefsStore {
 
     public boolean isThemeDark() { return prefs.getBoolean(KEY_THEME_DARK, true); }
     public void setThemeDark(boolean v) { prefs.edit().putBoolean(KEY_THEME_DARK, v).apply(); }
-    public String getRunMode() { return prefs.getString(KEY_RUN_MODE, "auto"); }
-    public void setRunMode(String v) { prefs.edit().putString(KEY_RUN_MODE, v).apply(); }
+    public String getRunMode() {
+        String mode = prefs.getString(KEY_RUN_MODE, "auto");
+        return "noroot".equals(mode) ? "auto" : mode;
+    }
+    public void setRunMode(String v) {
+        String norm = "noroot".equals(v) ? "auto" : v;
+        prefs.edit().putString(KEY_RUN_MODE, norm).apply();
+    }
     public long getUpdateIntervalMs() { return prefs.getLong(KEY_UPDATE_INTERVAL_MS, 250L); }
     public void setUpdateIntervalMs(long v) { prefs.edit().putLong(KEY_UPDATE_INTERVAL_MS, Math.max(100L, Math.min(5000L, v))).apply(); }
     public boolean isMockGpsSignal() { return prefs.getBoolean(KEY_MOCK_GPS_SIGNAL, true); }

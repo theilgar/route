@@ -119,7 +119,6 @@ data class SimUiStatus(
     val selinuxLabel: String = "",
     val selfXposed: Boolean = false,
     val rootUidGranted: Boolean = false,
-    val rootMockReady: Boolean = false,
     val mockDenied: Boolean = false,
     val injectError: String = "",
     val runMode: String = "auto",

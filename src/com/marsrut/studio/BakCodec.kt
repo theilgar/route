@@ -490,37 +490,6 @@ object BakCodec {
         return out
     }
 
-    fun buildCumulativeDistances(points: List<RoutePoint>): DoubleArray {
-        val cum = DoubleArray(max(1, points.size))
-        cum[0] = 0.0
-        for (i in 1 until points.size) {
-            cum[i] = cum[i - 1] + haversineMeters(
-                points[i - 1].latitude, points[i - 1].longitude,
-                points[i].latitude, points[i].longitude
-            )
-        }
-        return cum
-    }
-
-    fun sampleAtDistance(points: List<RoutePoint>, cumDists: DoubleArray, targetMeters: Double): Pair<Double, Double>? {
-        if (points.isEmpty()) return null
-        if (points.size == 1 || targetMeters <= 0.0) return Pair(points[0].latitude, points[0].longitude)
-        val total = cumDists.last()
-        if (targetMeters >= total) return Pair(points.last().latitude, points.last().longitude)
-        var lo = 0
-        var hi = cumDists.size - 1
-        while (lo < hi - 1) {
-            val mid = (lo + hi) shr 1
-            if (cumDists[mid] <= targetMeters) lo = mid else hi = mid
-        }
-        val d0 = cumDists[lo]
-        val d1 = cumDists[hi]
-        val frac = if (d1 > d0) (targetMeters - d0) / (d1 - d0) else 0.0
-        val lat = points[lo].latitude + (points[hi].latitude - points[lo].latitude) * frac
-        val lon = points[lo].longitude + (points[hi].longitude - points[lo].longitude) * frac
-        return Pair(lat, lon)
-    }
-
     fun decodePolyline(encoded: String, precision: Double = 1e6): List<RouteWaypoint> {
         if (encoded.isBlank()) return emptyList()
         val coords = mutableListOf<RouteWaypoint>()
@@ -883,33 +852,7 @@ object BakCodec {
         }.toString()
     }
 
-    // --- GPX / GeoJSON Codecs ---
-
-    private fun escapeXml(str: String): String = str
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-
-    fun buildGpxText(routes: List<RouteModel>): String {
-        val sb = StringBuilder()
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<gpx version=\"1.1\" creator=\"MarsrutStudiyasi\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-        for (r in routes) {
-            if (r.points.isEmpty()) continue
-            sb.append("  <trk>\n")
-            sb.append("    <name>${escapeXml(r.name)}</name>\n")
-            sb.append("    <trkseg>\n")
-            for (p in r.points) {
-                sb.append("      <trkpt lat=\"${p.latitude}\" lon=\"${p.longitude}\"><ele>${p.altitude}</ele></trkpt>\n")
-            }
-            sb.append("    </trkseg>\n")
-            sb.append("  </trk>\n")
-        }
-        sb.append("</gpx>")
-        return sb.toString()
-    }
+    // --- GPX / GeoJSON Import Codecs ---
 
     fun parseGpxText(xmlText: String, fallbackName: String = "GPX"): MutableList<RouteModel> {
         val factory = DocumentBuilderFactory.newInstance()
@@ -976,32 +919,6 @@ object BakCodec {
 
         if (routes.isEmpty()) throw IllegalArgumentException("GPX faylında marşrut nöqtələri tapılmadı.")
         return routes
-    }
-
-    fun buildGeoJsonText(routes: List<RouteModel>): String {
-        val features = JSONArray()
-        for (r in routes) {
-            if (r.points.isEmpty()) continue
-            val coords = JSONArray()
-            for (p in r.points) coords.put(JSONArray().put(p.longitude).put(p.latitude))
-            features.put(JSONObject().apply {
-                put("type", "Feature")
-                put("properties", JSONObject().apply {
-                    put("id", r.id)
-                    put("name", r.name)
-                    put("pointCount", r.points.size)
-                    put("distanceMeters", routeDistanceMeters(r.points).roundToInt())
-                })
-                put("geometry", JSONObject().apply {
-                    put("type", "LineString")
-                    put("coordinates", coords)
-                })
-            })
-        }
-        return JSONObject().apply {
-            put("type", "FeatureCollection")
-            put("features", features)
-        }.toString(2)
     }
 
     fun parseGeoJsonText(text: String, fallbackName: String = "GeoJSON"): MutableList<RouteModel> {

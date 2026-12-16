@@ -12,11 +12,10 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Root (su) command helper for KernelSU / Magisk superuser elevation,
- * live SELinux Permissive + policy/restore lifecycle, and clean mock reset.
+ * live SELinux Permissive + policy/restore lifecycle, and clean session reset.
  */
 public final class RootHelper {
     public static volatile boolean sRootUidGranted = false;
-    public static volatile boolean sRootMockGranted = false;
     public static volatile boolean sNativeInjected = false;
     public static volatile boolean sSelinuxPermissive = false;
     public static volatile boolean sSelinuxSwitchedByApp = false;
@@ -92,14 +91,13 @@ public final class RootHelper {
     }
 
     /**
-     * Triggers superuser prompt if needed and grants mock_location, SYSTEM_ALERT_WINDOW,
+     * Triggers superuser prompt if needed and grants SYSTEM_ALERT_WINDOW,
      * fine/coarse location, and post notifications permissions atomically.
      */
     public static synchronized boolean requestRootAndGrantPermissions(Context ctx) {
         if (ctx == null) return false;
         String pkg = ctx.getPackageName();
         String cmd = "id -u && "
-                + "appops set " + pkg + " android:mock_location default 2>/dev/null; "
                 + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow && "
                 + "pm grant " + pkg + " android.permission.ACCESS_FINE_LOCATION 2>/dev/null; "
                 + "pm grant " + pkg + " android.permission.ACCESS_COARSE_LOCATION 2>/dev/null; "
@@ -111,7 +109,6 @@ public final class RootHelper {
         boolean okMarker = out.contains("__ROOT_OK__");
         if (res.ok && (isZeroUid || okMarker)) {
             sRootUidGranted = true;
-            sRootMockGranted = okMarker || isZeroUid;
             sLastError = "";
             return true;
         }
@@ -120,7 +117,6 @@ public final class RootHelper {
             RootResult idRes = runSu("id -u", 5L);
             if (idRes.ok && idRes.output.trim().startsWith("0")) {
                 sRootUidGranted = true;
-                sRootMockGranted = true;
                 sLastError = "";
                 return true;
             }
@@ -233,25 +229,22 @@ public final class RootHelper {
         return "Enforcing".equalsIgnoreCase(s) || "1".equals(s);
     }
 
-    public static void cleanupRootMock(Context ctx) {
+    public static void cleanupRootSession(Context ctx) {
         if (ctx == null) return;
         Context appCtx = ctx.getApplicationContext();
         PrefsStore prefs = appCtx != null ? new PrefsStore(appCtx) : null;
         boolean needRestoreSe = sSelinuxSwitchedByApp || (prefs != null && prefs.wasSelinuxEnforcing());
         if (!sRootUidGranted && !needRestoreSe) return;
-        String pkg = ctx.getPackageName();
         runSu(
-                "appops set " + pkg + " android:mock_location default 2>/dev/null || true; "
-                        + "rm -f /data/local/tmp/marsrut_rt/marsrut_state.json /data/local/tmp/marsrut_state.json 2>/dev/null || true",
+                "rm -f /data/local/tmp/marsrut_rt/marsrut_state.json /data/local/tmp/marsrut_state.json 2>/dev/null || true",
                 5L);
-        sRootMockGranted = false;
         restoreSelinuxIfNeeded(appCtx != null ? appCtx : ctx);
     }
 
     /**
      * Switches SELinux to Permissive for the simulation session (with ksud/magiskpolicy + chcon
      * fallback when blocked by GKI kernel), stages inj64 + libmarsrut_art.so, and performs live
-     * ptrace + ART Method hooking inside system_server and running GMS processes. Never falls back to TestProvider.
+     * ptrace + ART Method hooking inside system_server and running GMS processes.
      */
     public static synchronized RootResult injectNativeEngine(Context ctx, SimState state) {
         if (ctx == null) {
@@ -265,7 +258,6 @@ public final class RootHelper {
             }
             if (state != null) SystemBridge.pushState(state);
             sNativeInjected = (existingMode == SystemBridge.HOOK_MODE_NATIVE);
-            sRootMockGranted = true;
             sLastError = "";
             return new RootResult(true, 0, "ALREADY_ACTIVE", "");
         }
@@ -298,7 +290,6 @@ public final class RootHelper {
         sb.append("appops set \"$PKG\" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n");
         sb.append("appops set \"$PKG\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true\n");
         sb.append("cmd deviceidle whitelist +\"$PKG\" 2>/dev/null || true\n");
-        sb.append("appops set \"$PKG\" android:mock_location default 2>/dev/null || true\n");
         sb.append("pm grant \"$PKG\" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true\n");
         sb.append("pm grant \"$PKG\" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true\n");
         sb.append("pm grant \"$PKG\" android.permission.POST_NOTIFICATIONS 2>/dev/null || true\n");
@@ -366,7 +357,6 @@ public final class RootHelper {
             if (mode != SystemBridge.HOOK_MODE_NONE) {
                 if (state != null) SystemBridge.pushState(state);
                 sNativeInjected = (mode == SystemBridge.HOOK_MODE_NATIVE);
-                sRootMockGranted = true;
                 sLastError = "";
                 return new RootResult(true, 0, res.output, "");
             }

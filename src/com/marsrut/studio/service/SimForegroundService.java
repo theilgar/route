@@ -18,9 +18,6 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.location.Criteria;
-import android.location.Location;
-import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -67,7 +64,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Foreground location simulation engine, Root AppOps / TestProvider fallback,
+ * Foreground location simulation engine, SELinux/Root ptrace & LSPosed hook bridge,
  * and floating Rocker Joystick overlay service for Marşrut Studiyası.
  */
 public class SimForegroundService extends Service implements SensorEventListener {
@@ -99,7 +96,6 @@ public class SimForegroundService extends Service implements SensorEventListener
     public static volatile boolean sJoystickVisible = false;
     public static volatile boolean sRoutePlaying = false;
     public static volatile boolean sRoutePaused = false;
-    public static volatile boolean sRootMockGranted = false;
     public static volatile boolean sMockSecurityDenied = false;
     public static volatile int sHookMode = SystemBridge.HOOK_MODE_NONE;
     public static volatile String sLastInjectError = "";
@@ -117,13 +113,11 @@ public class SimForegroundService extends Service implements SensorEventListener
     private static long sRoutePauseUntilMs = 0L;
 
     private final ExecutorService rootExec = Executors.newSingleThreadExecutor();
-    private final Object norootLock = new Object();
     private PrefsStore prefs;
     private Handler handler;
     private HandlerThread pushThread;
     private Handler pushHandler;
     private PowerManager.WakeLock simWakeLock;
-    private LocationManager locationManager;
     private SensorManager sensorManager;
     private final float[] rotMat = new float[9];
     private final float[] orientVals = new float[3];
@@ -132,7 +126,6 @@ public class SimForegroundService extends Service implements SensorEventListener
     private volatile long lastHookPingMs = 0L;
     private volatile boolean pendingSavePrefs = false;
 
-    private boolean testProvidersAdded = false;
     private final AtomicBoolean injectInFlight = new AtomicBoolean(false);
 
     // Floating Rocker Views
@@ -230,7 +223,6 @@ public class SimForegroundService extends Service implements SensorEventListener
             simWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MarsrutStudio::SimLock");
             simWakeLock.setReferenceCounted(false);
         }
-        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         if (sLiveState.seq == 0L) {
@@ -364,7 +356,6 @@ public class SimForegroundService extends Service implements SensorEventListener
             joyNormY = 0f;
             syncPopupControls();
             pushNow(true);
-            removeNorootTestProviders();
             if (!sJoystickVisible) releaseWakeLock();
             if ((rootWasUsedForMock && RootHelper.sRootUidGranted)
                     || RootHelper.sSelinuxSwitchedByApp
@@ -372,8 +363,7 @@ public class SimForegroundService extends Service implements SensorEventListener
                 rootWasUsedForMock = false;
                 final Context appCtx = SimForegroundService.this.getApplicationContext();
                 rootExec.execute(() -> {
-                    RootHelper.cleanupRootMock(appCtx);
-                    sRootMockGranted = false;
+                    RootHelper.cleanupRootSession(appCtx);
                     handler.post(this::broadcastState);
                 });
             }
@@ -422,10 +412,6 @@ public class SimForegroundService extends Service implements SensorEventListener
 
     private void ensureFallbackReadyIfNeeded() {
         String runMode = prefs.getRunMode();
-        if ("noroot".equals(runMode)) {
-            return;
-        }
-        removeNorootTestProviders();
         int curMode = SystemBridge.getHookBackendMode();
         sHookMode = curMode;
         lastHookPingMs = System.currentTimeMillis();
@@ -433,7 +419,6 @@ public class SimForegroundService extends Service implements SensorEventListener
             return;
         }
         if (curMode != SystemBridge.HOOK_MODE_NONE) {
-            sRootMockGranted = true;
             sMockSecurityDenied = false;
             sLastInjectError = "";
             if (curMode == SystemBridge.HOOK_MODE_NATIVE) {
@@ -457,7 +442,6 @@ public class SimForegroundService extends Service implements SensorEventListener
                 if (injRes.ok) {
                     int mode = SystemBridge.getHookBackendMode();
                     sHookMode = mode != SystemBridge.HOOK_MODE_NONE ? mode : SystemBridge.HOOK_MODE_NATIVE;
-                    sRootMockGranted = true;
                     sMockSecurityDenied = false;
                     sLastInjectError = "";
                     rootWasUsedForMock = true;
@@ -497,7 +481,6 @@ public class SimForegroundService extends Service implements SensorEventListener
 
     private void onNativeInjectFailed(String errorMsg) {
         sHookMode = SystemBridge.HOOK_MODE_NONE;
-        sRootMockGranted = false;
         sMockSecurityDenied = true;
         sLastInjectError = errorMsg;
         handler.post(() -> {
@@ -860,31 +843,23 @@ public class SimForegroundService extends Service implements SensorEventListener
     private void dispatchStateToBackendAsync(final boolean savePrefs) {
         if (savePrefs) pendingSavePrefs = true;
         final SimState snap = sLiveState.copy();
-        final String runMode = prefs.getRunMode();
         if (pushHandler == null) return;
         pushHandler.removeCallbacksAndMessages(null);
         pushHandler.post(() -> {
             boolean doSave = pendingSavePrefs;
             pendingSavePrefs = false;
-            if ("noroot".equals(runMode)) {
-                if (snap.active) {
-                    pushNorootFallback(snap);
-                }
-            } else {
-                removeNorootTestProviders();
-                long now = System.currentTimeMillis();
-                int mode = sHookMode;
-                if (mode == SystemBridge.HOOK_MODE_NONE || (now - lastHookPingMs) >= 1500L) {
-                    mode = SystemBridge.getHookBackendMode();
-                    sHookMode = mode;
+            long now = System.currentTimeMillis();
+            int mode = sHookMode;
+            if (mode == SystemBridge.HOOK_MODE_NONE || (now - lastHookPingMs) >= 1500L) {
+                mode = SystemBridge.getHookBackendMode();
+                sHookMode = mode;
+                lastHookPingMs = now;
+            }
+            if (mode != SystemBridge.HOOK_MODE_NONE) {
+                boolean ok = SystemBridge.pushState(snap);
+                if (!ok) {
+                    sHookMode = SystemBridge.getHookBackendMode();
                     lastHookPingMs = now;
-                }
-                if (mode != SystemBridge.HOOK_MODE_NONE) {
-                    boolean ok = SystemBridge.pushState(snap);
-                    if (!ok) {
-                        sHookMode = SystemBridge.getHookBackendMode();
-                        lastHookPingMs = now;
-                    }
                 }
             }
             if (doSave) {
@@ -921,7 +896,6 @@ public class SimForegroundService extends Service implements SensorEventListener
         i.putExtra("routePermille", permille);
         i.putExtra("joystick", sJoystickVisible);
         i.putExtra("rootUidGranted", RootHelper.sRootUidGranted);
-        i.putExtra("rootMockReady", sRootMockGranted || RootHelper.sRootMockGranted || testProvidersAdded);
         i.putExtra("mockDenied", sMockSecurityDenied);
         i.putExtra("injectError", sLastInjectError);
         i.putExtra("selinuxPermissive", RootHelper.sSelinuxPermissive);
@@ -930,66 +904,6 @@ public class SimForegroundService extends Service implements SensorEventListener
         i.putExtra("hookMode", hookMode);
         i.putExtra("hookActive", hookMode != SystemBridge.HOOK_MODE_NONE);
         sendBroadcast(i);
-    }
-
-    @SuppressWarnings("deprecation")
-    private void pushNorootFallback(SimState snap) {
-        if (locationManager == null || snap == null) return;
-        synchronized (norootLock) {
-            try {
-                if (!testProvidersAdded) {
-                    String[] coreProviders = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
-                    for (String p : coreProviders) {
-                        try {
-                            locationManager.removeTestProvider(p);
-                        } catch (Throwable ignored) {}
-                        locationManager.addTestProvider(
-                                p, false, false, false, false, true, true, true,
-                                Criteria.POWER_LOW,
-                                Criteria.ACCURACY_FINE);
-                        locationManager.setTestProviderEnabled(p, true);
-                    }
-                    try {
-                        locationManager.removeTestProvider("fused");
-                    } catch (Throwable ignored) {}
-                    try {
-                        locationManager.addTestProvider(
-                                "fused", false, false, false, false, true, true, true,
-                                Criteria.POWER_LOW,
-                                Criteria.ACCURACY_FINE);
-                        locationManager.setTestProviderEnabled("fused", true);
-                    } catch (Throwable ignored) {}
-                    testProvidersAdded = true;
-                    sRootMockGranted = true;
-                    sMockSecurityDenied = false;
-                    if (RootHelper.sRootUidGranted) rootWasUsedForMock = true;
-                }
-                Location gps = GeoMath.buildSpoofedLocation(LocationManager.GPS_PROVIDER, snap, null);
-                Location net = GeoMath.buildSpoofedLocation(LocationManager.NETWORK_PROVIDER, snap, null);
-                locationManager.setTestProviderLocation(LocationManager.GPS_PROVIDER, gps);
-                locationManager.setTestProviderLocation(LocationManager.NETWORK_PROVIDER, net);
-                try {
-                    Location fused = GeoMath.buildSpoofedLocation("fused", snap, null);
-                    locationManager.setTestProviderLocation("fused", fused);
-                } catch (Throwable ignored) {}
-            } catch (SecurityException se) {
-                sMockSecurityDenied = true;
-            } catch (Throwable ignored) {}
-        }
-    }
-
-    private void removeNorootTestProviders() {
-        if (!testProvidersAdded || locationManager == null) return;
-        synchronized (norootLock) {
-            if (!testProvidersAdded) return;
-            for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused"}) {
-                try {
-                    locationManager.setTestProviderEnabled(p, false);
-                    locationManager.removeTestProvider(p);
-                } catch (Throwable ignored) {}
-            }
-            testProvidersAdded = false;
-        }
     }
 
     // =========================================================================
@@ -1333,7 +1247,6 @@ public class SimForegroundService extends Service implements SensorEventListener
                 if (!c) {
                     sRoutePlaying = false;
                     sLiveState.speed = 0f;
-                    removeNorootTestProviders();
                 } else {
                     ensureFallbackReadyIfNeeded();
                 }
@@ -2007,7 +1920,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             } else if (hookMode == SystemBridge.HOOK_MODE_XPOSED) {
                 title = "LSPosed Konum Aktiv";
             } else {
-                title = "Developer Mock Konum Aktiv";
+                title = "Konum Hazırlanır";
             }
         } else {
             title = "Joystick xidməti aktivdir";
@@ -2062,7 +1975,6 @@ public class SimForegroundService extends Service implements SensorEventListener
     public void onDestroy() {
         hideJoystickOverlay();
         releaseWakeLock();
-        removeNorootTestProviders();
         if (handler != null) handler.removeCallbacksAndMessages(null);
         if (pushHandler != null) pushHandler.removeCallbacksAndMessages(null);
         if (pushThread != null) pushThread.quitSafely();
