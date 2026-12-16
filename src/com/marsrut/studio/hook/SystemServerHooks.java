@@ -194,7 +194,8 @@ public final class SystemServerHooks {
                                 reply.writeInt(1);
                                 param.setResult(true);
                                 if (next.active && sPushHandler != null) {
-                                    sPushHandler.post(() -> pushToMatchingRegistrations());
+                                    sPushHandler.removeCallbacks(sImmediatePushTask);
+                                    sPushHandler.post(sImmediatePushTask);
                                 }
                                 return;
                             }
@@ -307,39 +308,50 @@ public final class SystemServerHooks {
 
     /**
      * Global mode hardening at the native GNSS HAL boundary before LPM processes hardware fixes.
+     * Hooks both reportLocation (AOSP GNSS HAL) and onReportLocation (OEM wrappers).
      */
     private static void hookGnssLocationProvider(ClassLoader cl) {
         Class<?> gnssClass = HookApi.findClassIfExists(
                 "com.android.server.location.gnss.GnssLocationProvider", cl);
         if (gnssClass == null) return;
 
-        HookApi.hookAllMethods(gnssClass, "onReportLocation", new HookApi.MethodHook() {
+        HookApi.MethodHook singleGnssHook = new HookApi.MethodHook() {
             @Override
             protected void beforeHookedMethod(HookApi.MethodHookParam param) {
                 SimState cur = sState;
                 if (!cur.active || !cur.globalMode) return;
-                if (param.args.length >= 2 && param.args[1] instanceof Location) {
-                    param.args[1] = GeoMath.buildSpoofedLocation("gps", cur, (Location) param.args[1]);
+                for (int i = 0; i < param.args.length; i++) {
+                    if (param.args[i] instanceof Location) {
+                        param.args[i] = GeoMath.buildSpoofedLocation("gps", cur, (Location) param.args[i]);
+                    } else if (param.args[i] instanceof Location[]) {
+                        Location[] arr = (Location[]) param.args[i];
+                        if (arr.length > 0) {
+                            Location[] out = new Location[arr.length];
+                            for (int j = 0; j < arr.length; j++) {
+                                out[j] = GeoMath.buildSpoofedLocation("gps", cur, arr[j]);
+                            }
+                            param.args[i] = out;
+                        }
+                    }
                 }
             }
-        });
+        };
 
-        HookApi.hookAllMethods(gnssClass, "onReportLocations", new HookApi.MethodHook() {
-            @Override
-            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
-                SimState cur = sState;
-                if (!cur.active || !cur.globalMode) return;
-                if (param.args.length < 1 || !(param.args[0] instanceof Location[])) return;
-                Location[] arr = (Location[]) param.args[0];
-                if (arr.length == 0) return;
-                Location[] out = new Location[arr.length];
-                for (int i = 0; i < arr.length; i++) {
-                    out[i] = GeoMath.buildSpoofedLocation("gps", cur, arr[i]);
-                }
-                param.args[0] = out;
-            }
-        });
+        HookApi.hookAllMethods(gnssClass, "onReportLocation", singleGnssHook);
+        HookApi.hookAllMethods(gnssClass, "reportLocation", singleGnssHook);
+        HookApi.hookAllMethods(gnssClass, "onReportLocations", singleGnssHook);
+        HookApi.hookAllMethods(gnssClass, "reportLocations", singleGnssHook);
     }
+
+    private static final Runnable sImmediatePushTask = () -> {
+        try {
+            if (sState.active) {
+                pushToMatchingRegistrations();
+            }
+        } catch (Throwable t) {
+            HookApi.log(t);
+        }
+    };
 
     private static void ensureTickerStarted() {
         if (sTickerRunning) return;
@@ -352,19 +364,20 @@ public final class SystemServerHooks {
             sPushHandler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
+                    boolean isAct = sState.active;
                     try {
-                        if (sState.active) {
+                        if (isAct) {
                             pushToMatchingRegistrations();
                         }
                     } catch (Throwable t) {
                         HookApi.log(t);
                     } finally {
                         if (sPushHandler != null) {
-                            sPushHandler.postDelayed(this, 1000L);
+                            sPushHandler.postDelayed(this, isAct ? 250L : 1000L);
                         }
                     }
                 }
-            }, 1000L);
+            }, 250L);
         }
     }
 
@@ -382,9 +395,32 @@ public final class SystemServerHooks {
             for (Object lpm : managers) {
                 if (lpm == null) continue;
                 String name = (String) HookApi.getObjectField(lpm, "mName");
+                if ("passive".equals(name)) {
+                    if (cur.globalMode) {
+                        try {
+                            Location passiveLoc = GeoMath.buildSpoofedLocation("passive", cur, null);
+                            HookApi.callMethod(lpm, "setLastLocation", passiveLoc);
+                        } catch (Throwable ignored) {}
+                    }
+                    continue;
+                }
                 if (!"gps".equals(name) && !"network".equals(name) && !"fused".equals(name)) {
                     continue;
                 }
+
+                if (cur.globalMode) {
+                    Location spoofed = GeoMath.buildSpoofedLocation(name, cur, null);
+                    try {
+                        HookApi.callMethod(lpm, "setLastLocation", spoofed);
+                    } catch (Throwable ignored) {}
+                    boolean reported = false;
+                    try {
+                        HookApi.callMethod(lpm, "onReportLocation", LocationResult.create(spoofed));
+                        reported = true;
+                    } catch (Throwable ignored) {}
+                    if (reported) continue;
+                }
+
                 Object lock = HookApi.getObjectField(lpm, "mMultiplexerLock");
                 Object guard = HookApi.getObjectField(lpm, "mReentrancyGuard");
                 Object regs = HookApi.getObjectField(lpm, "mRegistrations");

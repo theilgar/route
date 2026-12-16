@@ -296,6 +296,8 @@ public final class RootHelper {
         sb.append("if [ \"$UID_CHECK\" != \"0\" ]; then echo \"Root UID 0 icazəsi verilmədi (uid=$UID_CHECK)\" >&2; exit 20; fi\n");
         sb.append("PKG=").append(shQuote(pkg)).append("\n");
         sb.append("appops set \"$PKG\" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n");
+        sb.append("appops set \"$PKG\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true\n");
+        sb.append("cmd deviceidle whitelist +\"$PKG\" 2>/dev/null || true\n");
         sb.append("appops set \"$PKG\" android:mock_location default 2>/dev/null || true\n");
         sb.append("pm grant \"$PKG\" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true\n");
         sb.append("pm grant \"$PKG\" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true\n");

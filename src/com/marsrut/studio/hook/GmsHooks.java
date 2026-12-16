@@ -1,23 +1,36 @@
 package com.marsrut.studio.hook;
 
 import android.location.Location;
+import android.os.Handler;
+import android.os.HandlerThread;
 import com.marsrut.studio.engine.GeoMath;
 import com.marsrut.studio.ipc.SystemBridge;
 import com.marsrut.studio.model.SimState;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Hooks Google Play Services FusedLocationManager inside com.google.android.gms
- * to enforce per-app and global spoofing on FusedLocationProviderClient requests.
+ * to enforce fast (40ms TTL + active 200ms push) per-app and global spoofing on FusedLocationProviderClient requests.
  */
 public final class GmsHooks {
     private static final ConcurrentHashMap<String, CachedEntry> sCache = new ConcurrentHashMap<>();
-    private static final long CACHE_TTL_MS = 150L;
+    private static final long CACHE_TTL_MS = 40L;
+    private static final Map<Object, RegRecord> sTrackedRegs = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final ThreadLocal<Boolean> sInSelfPush = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static volatile Handler sGmsPushHandler;
+    private static volatile boolean sTickerRunning = false;
+    private static volatile boolean sFusedHooked = false;
+    private static volatile long sLastPushedSeq = -1L;
 
     private GmsHooks() {}
 
@@ -30,10 +43,112 @@ public final class GmsHooks {
         }
     }
 
+    private static final class RegRecord {
+        final Method method;
+        final Class<?> wrapperCls;
+        volatile boolean lastFlag;
+
+        RegRecord(Method method, Class<?> wrapperCls, boolean lastFlag) {
+            this.method = method;
+            this.wrapperCls = wrapperCls;
+            this.lastFlag = lastFlag;
+        }
+    }
+
     public static void init(ClassLoader cl) {
-        hookFusedLocationManager(cl);
         hookLocationMockFlag();
-        HookApi.log("Marsrut[gms]: initialized hooks");
+        if (!tryHookFused(cl)) {
+            scanLoadedAppClassLoaders();
+        }
+        ensureGmsPushTicker();
+        HookApi.log("Marsrut[gms]: initialized hooks (fused=" + sFusedHooked + ")");
+    }
+
+    private static void scanLoadedAppClassLoaders() {
+        try {
+            Class<?> atCls = Class.forName("android.app.ActivityThread");
+            Object at = atCls.getDeclaredMethod("currentActivityThread").invoke(null);
+            if (at == null) return;
+            for (String fieldName : new String[]{"mPackages", "mResourcePackages"}) {
+                Object mapObj = HookApi.getObjectField(at, fieldName);
+                if (!(mapObj instanceof Map)) continue;
+                for (Object val : ((Map<?, ?>) mapObj).values()) {
+                    Object loadedApk = (val instanceof WeakReference) ? ((WeakReference<?>) val).get() : null;
+                    if (loadedApk == null) continue;
+                    Object clObj = HookApi.getObjectField(loadedApk, "mClassLoader");
+                    if (clObj instanceof ClassLoader && tryHookFused((ClassLoader) clObj)) {
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void ensureGmsPushTicker() {
+        if (sTickerRunning) return;
+        synchronized (GmsHooks.class) {
+            if (sTickerRunning) return;
+            HandlerThread ht = new HandlerThread("MarsrutGmsPush");
+            ht.start();
+            sGmsPushHandler = new Handler(ht.getLooper());
+            sTickerRunning = true;
+            sGmsPushHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    long nextDelay = 1000L;
+                    try {
+                        if (!sFusedHooked) {
+                            scanLoadedAppClassLoaders();
+                        }
+                        if (!sTrackedRegs.isEmpty()) {
+                            SimState s = queryFresh("");
+                            if (s != null && s.active) {
+                                nextDelay = 200L;
+                                if (s.seq != sLastPushedSeq || s.speed > 0.1f) {
+                                    sLastPushedSeq = s.seq;
+                                    pushToTrackedGmsRegs(s);
+                                }
+                            } else {
+                                nextDelay = 600L;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    } finally {
+                        if (sGmsPushHandler != null) {
+                            sGmsPushHandler.postDelayed(this, nextDelay);
+                        }
+                    }
+                }
+            }, 300L);
+        }
+    }
+
+    private static void pushToTrackedGmsRegs(SimState s) {
+        List<Map.Entry<Object, RegRecord>> snapshot;
+        synchronized (sTrackedRegs) {
+            if (sTrackedRegs.isEmpty()) return;
+            snapshot = new ArrayList<>(sTrackedRegs.entrySet());
+        }
+        sInSelfPush.set(Boolean.TRUE);
+        try {
+            for (Map.Entry<Object, RegRecord> e : snapshot) {
+                Object reg = e.getKey();
+                RegRecord rec = e.getValue();
+                if (reg == null || rec == null) continue;
+                try {
+                    String clientPkg = extractClientPackage(reg);
+                    if (!s.isPackageTargeted(clientPkg)) continue;
+                    Object wrapper = buildFreshWrapper(rec.wrapperCls, s);
+                    if (wrapper != null) {
+                        rec.method.setAccessible(true);
+                        rec.method.invoke(reg, wrapper, rec.lastFlag);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } finally {
+            sInSelfPush.set(Boolean.FALSE);
+        }
     }
 
     private static void hookLocationMockFlag() {
@@ -57,7 +172,8 @@ public final class GmsHooks {
         });
     }
 
-    private static void hookFusedLocationManager(ClassLoader cl) {
+    private static synchronized boolean tryHookFused(ClassLoader cl) {
+        if (sFusedHooked || cl == null) return sFusedHooked;
         Class<?> regBase = HookApi.findClassIfExists(
                 "com.google.android.gms.location.fused.manager.FusedLocationManager$Registration", cl);
         Class<?> locReg = HookApi.findClassIfExists(
@@ -65,20 +181,28 @@ public final class GmsHooks {
         Class<?> curReg = HookApi.findClassIfExists(
                 "com.google.android.gms.location.fused.manager.FusedLocationManager$CurrentLocationRegistration", cl);
 
-        if (locReg == null && regBase == null) return;
+        if (locReg == null && regBase == null) return false;
 
         Class<?>[] targetClasses = new Class<?>[]{locReg, curReg};
-        for (Class<?> cls : targetClasses) {
+        for (final Class<?> cls : targetClasses) {
             if (cls == null) continue;
-            for (Method m : cls.getDeclaredMethods()) {
+            final boolean isContinuous = (cls == locReg);
+            for (final Method m : cls.getDeclaredMethods()) {
                 Class<?>[] pts = m.getParameterTypes();
                 if (pts.length == 2 && pts[1] == boolean.class && !pts[0].isPrimitive()) {
                     final Class<?> wrapperCls = pts[0];
                     HookApi.hookMethod(m, new HookApi.MethodHook() {
                         @Override
                         protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                            if (Boolean.TRUE.equals(sInSelfPush.get())) return;
                             try {
                                 String clientPkg = extractClientPackage(param.thisObject);
+                                if (isContinuous && param.thisObject != null) {
+                                    boolean flag = (param.args.length >= 2 && param.args[1] instanceof Boolean)
+                                            ? (Boolean) param.args[1]
+                                            : false;
+                                    sTrackedRegs.put(param.thisObject, new RegRecord(m, wrapperCls, flag));
+                                }
                                 SimState s = queryCached(clientPkg);
                                 if (s == null || !s.isPackageTargeted(clientPkg)) return;
                                 Object wrapper = param.args[0];
@@ -119,6 +243,8 @@ public final class GmsHooks {
                 }
             }
         }
+        sFusedHooked = true;
+        return true;
     }
 
     private static Class<?> findOuterManagerClass(Class<?> locReg, Class<?> regBase) {
@@ -140,18 +266,62 @@ public final class GmsHooks {
         return null;
     }
 
-    private static Object replaceLocationsInWrapper(Class<?> wrapperCls, Object wrapper, SimState s) {
+    private static Object buildFreshWrapper(Class<?> wrapperCls, SimState s) {
         Location spoofed = GeoMath.buildSpoofedLocation("fused", s, null);
         for (Method m : wrapperCls.getDeclaredMethods()) {
-            if (Modifier.isStatic(m.getModifiers())
-                    && m.getReturnType() == wrapperCls
-                    && m.getParameterCount() == 1
-                    && m.getParameterTypes()[0] == Location.class) {
+            if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != wrapperCls) continue;
+            Class<?>[] pts = m.getParameterTypes();
+            if (pts.length == 1 && pts[0] == Location.class) {
                 try {
+                    m.setAccessible(true);
                     return m.invoke(null, spoofed);
+                } catch (Throwable ignored) {}
+            } else if (pts.length == 1 && List.class.isAssignableFrom(pts[0])) {
+                try {
+                    m.setAccessible(true);
+                    List<Location> lst = toCompatibleList(pts[0], wrapperCls.getClassLoader(), Collections.singletonList(spoofed));
+                    if (lst != null) return m.invoke(null, lst);
                 } catch (Throwable ignored) {}
             }
         }
+        for (Constructor<?> ctor : wrapperCls.getDeclaredConstructors()) {
+            Class<?>[] pts = ctor.getParameterTypes();
+            if (pts.length == 1 && pts[0] == Location.class) {
+                try {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(spoofed);
+                } catch (Throwable ignored) {}
+            } else if (pts.length == 1 && List.class.isAssignableFrom(pts[0])) {
+                try {
+                    ctor.setAccessible(true);
+                    List<Location> lst = toCompatibleList(pts[0], wrapperCls.getClassLoader(), Collections.singletonList(spoofed));
+                    if (lst != null) return ctor.newInstance(lst);
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static List<Location> toCompatibleList(Class<?> targetType, ClassLoader cl, List<Location> src) {
+        if (targetType.isAssignableFrom(ArrayList.class)) {
+            return new ArrayList<>(src);
+        }
+        try {
+            Class<?> imm = Class.forName("com.google.common.collect.ImmutableList", false, cl);
+            if (targetType.isAssignableFrom(imm)) {
+                Method copyOf = imm.getMethod("copyOf", java.util.Collection.class);
+                @SuppressWarnings("unchecked")
+                List<Location> res = (List<Location>) copyOf.invoke(null, src);
+                return res;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Object replaceLocationsInWrapper(Class<?> wrapperCls, Object wrapper, SimState s) {
+        Object fresh = buildFreshWrapper(wrapperCls, s);
+        if (fresh != null) return fresh;
+
         try {
             for (Field f : wrapperCls.getDeclaredFields()) {
                 f.setAccessible(true);
@@ -163,8 +333,9 @@ public final class GmsHooks {
                         for (int i = 0; i < list.size(); i++) {
                             out.add(GeoMath.buildSpoofedLocation("fused", s, (Location) list.get(i)));
                         }
-                        if (f.getType().isAssignableFrom(ArrayList.class)) {
-                            f.set(wrapper, out);
+                        List<Location> compat = toCompatibleList(f.getType(), wrapperCls.getClassLoader(), out);
+                        if (compat != null) {
+                            f.set(wrapper, compat);
                             return wrapper;
                         }
                     }
@@ -218,6 +389,17 @@ public final class GmsHooks {
         return null;
     }
 
+    private static SimState queryFresh(String pkg) {
+        String key = pkg != null ? pkg : "";
+        SimState fresh = SystemBridge.queryStateForPackage(key);
+        if (fresh != null) {
+            sCache.put(key, new CachedEntry(fresh, System.currentTimeMillis()));
+        } else {
+            sCache.remove(key);
+        }
+        return fresh;
+    }
+
     private static SimState queryCached(String pkg) {
         String key = pkg != null ? pkg : "";
         long now = System.currentTimeMillis();
@@ -225,12 +407,6 @@ public final class GmsHooks {
         if (ce != null && (now - ce.timeMs) < CACHE_TTL_MS) {
             return ce.state;
         }
-        SimState fresh = SystemBridge.queryStateForPackage(key);
-        if (fresh != null) {
-            sCache.put(key, new CachedEntry(fresh, now));
-        } else {
-            sCache.remove(key);
-        }
-        return fresh;
+        return queryFresh(key);
     }
 }
