@@ -921,17 +921,17 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     canvas.drawCircle(p.x, p.y, 8f * density, markerStrokePaint)
                 }
                 MapMarkerKind.LIVE_SIM_CURSOR -> {
-                    markerFillPaint.color = 0x448B5CF6
+                    markerFillPaint.color = 0x4410B981
                     canvas.drawCircle(p.x, p.y, 22f * density, markerFillPaint)
-                    markerFillPaint.color = 0xFF8B5CF6.toInt()
+                    markerFillPaint.color = 0xFF10B981.toInt()
                     markerStrokePaint.strokeWidth = 2.8f * density
                     canvas.drawCircle(p.x, p.y, 11.5f * density, markerFillPaint)
                     canvas.drawCircle(p.x, p.y, 11.5f * density, markerStrokePaint)
-                    markerFillPaint.color = 0xFF10B981.toInt()
-                    canvas.drawCircle(p.x, p.y, 4.8f * density, markerFillPaint)
+                    markerFillPaint.color = 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(p.x, p.y, 4.4f * density, markerFillPaint)
                 }
                 MapMarkerKind.TELEPORT_PIN -> {
-                    drawPinBadge(canvas, p.x, p.y, 14.5f, 0xFF8B5CF6.toInt(), m.label.ifBlank { "TP" }, true)
+                    drawPinBadge(canvas, p.x, p.y, 14.5f, 0xFF059669.toInt(), m.label.ifBlank { "TP" }, true)
                 }
                 MapMarkerKind.ALT_BADGE -> {
                     markerTextPaint.textSize = 11.5f * density

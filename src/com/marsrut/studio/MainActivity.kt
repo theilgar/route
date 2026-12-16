@@ -262,6 +262,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             editActive -> exitEditorMode()
             optPreview.active -> cancelOptimalPreview()
             mapOpen -> closeMapOverlay()
+            workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
             workspaceScreens.exitBatchModeIfActive(state) -> {}
             else -> super.onBackPressed()
         }
@@ -755,7 +756,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
                 )
                 emptyRow.addView(
-                    UiKit.makeChipButton(this, palette, "Teleport", AppIcon.SHIELD, palette.purpleSoft, palette.purple, palette.purple, 11f, 10f, 8.5f, 12.5f) {
+                    UiKit.makeChipButton(this, palette, "Teleport", AppIcon.SHIELD, palette.cardElevated, palette.text, palette.border, 11f, 10f, 8.5f, 12.5f) {
                         openTeleportDialog(mapCanvas.centerLat, mapCanvas.centerLon, "Xəritə Mərkəzi")
                     },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -804,7 +805,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         head.addView(titleCol)
         if (isActive) {
-            head.addView(UiKit.makeBadge(this, "Aktiv", palette.accent, 0xFFFFFFFF.toInt()), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            head.addView(UiKit.makeBadge(this, "SEÇİLMİŞ", palette.cardElevated, palette.textMuted, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = UiKit.dp(this@MainActivity, 8f)
             })
         }
@@ -838,7 +839,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             this, palette,
             if (isSimPlayingThis) "Dayandır" else "Başlat",
             if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
-            if (isSimPlayingThis) palette.danger else palette.purple,
+            if (isSimPlayingThis) palette.danger else palette.accent,
             0xFFFFFFFF.toInt(), 0, 11f, 8f, 8f, 12f
         ) {
             if (isSimPlayingThis) onStopSimulation() else startRouteSimulation(route)
@@ -855,7 +856,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         row1.addView(UiKit.makeChipButton(
             this, palette, "Teleport", AppIcon.SHIELD,
-            palette.purpleSoft, palette.purple, palette.purple, 11f, 8f, 8f, 12f
+            palette.cardElevated, palette.text, palette.border, 11f, 8f, 8f, 12f
         ) {
             val pt = teleportPin ?: searchPin?.let { Triple(it.latitude, it.longitude, it.shortName) }
                 ?: route.points.firstOrNull()?.let { Triple(it.latitude, it.longitude, route.name) }
@@ -891,7 +892,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             startOptimalPreview(route)
         }, lp)
         if (!isActive) {
-            row2.addView(UiKit.makeChipButton(this, palette, "Aktiv et", AppIcon.CHECK, palette.accentSoft, palette.accent, palette.accent, 10f, 10f, 6.5f, 12f) {
+            row2.addView(UiKit.makeChipButton(this, palette, "Standart et", AppIcon.CHECK, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
                 onSetActiveRoute(route.id)
             }, lp)
         }
@@ -905,9 +906,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun buildLiveSimBanner(palette: ThemePalette): LinearLayout {
         val engineTag = when {
             simStatus.hookMode == 2 && simStatus.selinuxLabel.isNotBlank() ->
-                "Native Root ptrace · ${simStatus.selinuxLabel}"
+                "Native Root · ${simStatus.selinuxLabel}"
             simStatus.hookMode == 2 -> "Native Root ptrace"
-            simStatus.hookActive -> "LSPosed Aktiv"
+            simStatus.hookActive -> "LSPosed Qoşulub"
             simStatus.mockDenied -> "İnjeksiya Xətası"
             else -> "Konum Xidməti"
         }
@@ -915,13 +916,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             simStatus.routePlaying ->
                 "${BakCodec.formatDistance(simStatus.routeDoneM)} / ${BakCodec.formatDistance(simStatus.routeTotalM)} · %.1f m/s".format(Locale.US, simStatus.speedMs)
             simStatus.active ->
-                "Sabit nöqtə: %.5f, %.5f".format(Locale.US, simStatus.lat, simStatus.lon)
-            else -> "Üzən Joystick xidməti aktivdir"
+                "Sabit nöqtə işləyir: %.5f, %.5f".format(Locale.US, simStatus.lat, simStatus.lon)
+            else -> "Üzən Joystick açıqdır"
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.roundBox(this@MainActivity, palette.purpleSoft, 13f, palette.purple, 1f)
+            background = UiKit.roundBox(this@MainActivity, palette.accentSoft, 13f, palette.accent, 1f)
             setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 7f))
             isClickable = true
             isFocusable = true
@@ -942,8 +943,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 addView(TextView(this@MainActivity).apply {
-                    text = engineTag + if (simStatus.routePaused) " (Fasilədə)" else ""
-                    setTextColor(palette.purple)
+                    text = engineTag + if (simStatus.routePaused) " (Fasilədə)" else if (simStatus.active) " · İŞLƏYİR" else ""
+                    setTextColor(palette.accent)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 })
@@ -960,7 +961,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     UiKit.makeCircleIconButton(
                         this@MainActivity, palette,
                         if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
-                        32f, palette.surface, palette.purple, palette.purple
+                        32f, palette.surface, palette.accent, palette.accent
                     ) {
                         sendSimServiceAction(SimForegroundService.ACTION_PAUSE_RESUME)
                     },
@@ -1843,9 +1844,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             this, palette,
             if (navPlan.stayAtB) "B-də sabit qal (1x)" else "Dövr (Sonsuz)",
             AppIcon.REVERSE,
-            if (navPlan.stayAtB) palette.purpleSoft else palette.cardElevated,
-            if (navPlan.stayAtB) palette.purple else palette.textMuted,
-            if (navPlan.stayAtB) palette.purple else palette.border,
+            if (navPlan.stayAtB) palette.accentSoft else palette.cardElevated,
+            if (navPlan.stayAtB) palette.accent else palette.textMuted,
+            if (navPlan.stayAtB) palette.accent else palette.border,
             9f, 8f, 4.5f, 11.2f
         ) {
             navPlan.stayAtB = !navPlan.stayAtB
@@ -1933,7 +1934,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             } else {
                 actRow.addView(UiKit.makeChipButton(
                     this, palette, "B-yə Get · Başlat", AppIcon.PLAY,
-                    palette.purple, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8f, 12.5f
+                    palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8f, 12.5f
                 ) { startNavPlanPlayback() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f).apply {
                     marginEnd = UiKit.dp(this@MainActivity, 8f)
                 })
@@ -3266,7 +3267,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onSetActiveRoute(routeId: String) {
         activeProfile().activeRouteId = routeId
-        showToast("Aktiv marşrut dəyişdirildi")
+        showToast("Standart marşrut dəyişdirildi")
         refreshWorkspaceAndMap()
     }
 

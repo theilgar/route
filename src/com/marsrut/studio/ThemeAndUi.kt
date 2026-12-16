@@ -146,7 +146,8 @@ enum class AppIcon {
     LIST_CHECK,
     SHIELD,
     WIFI,
-    BELL
+    BELL,
+    MENU
 }
 
 /**
@@ -485,6 +486,11 @@ class VectorIconDrawable(
                 canvas.drawLine(12f, 3.2f, 12f, 5f, strokePaint)
                 canvas.drawPath(body, strokePaint)
                 canvas.drawPath(clapper, strokePaint)
+            }
+            AppIcon.MENU -> {
+                canvas.drawLine(4f, 6.5f, 20f, 6.5f, strokePaint)
+                canvas.drawLine(4f, 12f, 20f, 12f, strokePaint)
+                canvas.drawLine(4f, 17.5f, 20f, 17.5f, strokePaint)
             }
         }
         canvas.restore()

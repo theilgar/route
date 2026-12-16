@@ -337,7 +337,7 @@ object SimEngineDialogs {
                 val sel = draft.speedProfile == code
                 chip.background = UiKit.rippleBox(
                     ctx,
-                    if (sel) palette.purple else palette.cardElevated,
+                    if (sel) palette.accent else palette.cardElevated,
                     palette.ripple,
                     10f,
                     if (sel) 0 else palette.border,
@@ -485,11 +485,11 @@ object SimEngineDialogs {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        tvWavePct = UiKit.makeBadge(ctx, "±${draft.naturalWavePct}%", palette.purpleSoft, palette.purple, 99f)
+        tvWavePct = UiKit.makeBadge(ctx, "±${draft.naturalWavePct}%", palette.accentSoft, palette.accent, 99f)
         wRow.addView(tvWavePct)
         dynCard.addView(wRow)
         sbWave = UiKit.makeStyledSlider(
-            ctx, palette, 0, 25, draft.naturalWavePct.coerceIn(0, 25), palette.purple,
+            ctx, palette, 0, 25, draft.naturalWavePct.coerceIn(0, 25), palette.accent,
             onChanged = { v ->
                 if (v > 0 && draft.speedProfile == "fixed") draft.speedProfile = "city"
                 draft.naturalWavePct = v
@@ -1026,7 +1026,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Sabit Teleport", AppIcon.SHIELD, palette.purple, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Sabit Teleport", AppIcon.SHIELD, palette.accent, 0xFFFFFFFF.toInt(), 0) {
                 val (nLat, nLon, nLbl) = readCoords()
                 dlg.dismiss()
                 onTeleportStart(nLat, nLon, nLbl)
@@ -1560,7 +1560,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.PLAY, palette.purple, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.PLAY, palette.accent, 0xFFFFFFFF.toInt(), 0) {
                 val rawCoord = BakCodec.parseCoordInput(etSearch.text.toString())
                 val finalB = chosenB ?: rawCoord?.let {
                     Triple(it.latitude, it.longitude, "Koordinat: %.5f, %.5f".format(java.util.Locale.US, it.latitude, it.longitude))

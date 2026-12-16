@@ -1916,14 +1916,14 @@ public class SimForegroundService extends Service implements SensorEventListener
         } else if (sLiveState.active) {
             int hookMode = SystemBridge.getHookBackendMode();
             if (hookMode == SystemBridge.HOOK_MODE_NATIVE) {
-                title = "Native Root Konum Aktiv";
+                title = "Native Root Konum İşləyir";
             } else if (hookMode == SystemBridge.HOOK_MODE_XPOSED) {
-                title = "LSPosed Konum Aktiv";
+                title = "LSPosed Konum İşləyir";
             } else {
                 title = "Konum Hazırlanır";
             }
         } else {
-            title = "Joystick xidməti aktivdir";
+            title = "Üzən Joystick Açıqdır";
         }
 
         String text = sRoutePlaying

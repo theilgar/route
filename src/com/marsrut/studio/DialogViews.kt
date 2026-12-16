@@ -225,7 +225,7 @@ object DialogViews {
                 }
                 addView(infoCol)
                 if (isActive) {
-                    addView(UiKit.makeBadge(ctx, "Aktiv", palette.accent, 0xFFFFFFFF.toInt()))
+                    addView(UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.accent, 0xFFFFFFFF.toInt()))
                 }
             }
             card.addView(topRow)
@@ -485,7 +485,7 @@ object DialogViews {
 
         val btnGen = UiKit.makeChipButton(
             ctx, palette, "AI ilə Marşrutları Yarat", AppIcon.SPARKLES,
-            fillColor = palette.purple, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0, padVDp = 12f
+            fillColor = palette.accent, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0, padVDp = 12f
         ) {
             val enteredKey = if (keyContainer.visibility == View.VISIBLE) etKey.text.toString() else activeKey
             val cleanKey = BakCodec.sanitizeApiKey(enteredKey)
@@ -553,11 +553,11 @@ object DialogViews {
             topMargin = UiKit.dp(ctx, 8f)
         }
         box.addView(makeOptionRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Yol Çək", "Nöqtələr qoyaraq avtomatik yol çək", palette.accent) { dlg.dismiss(); onInteractiveDraw() }, lp)
-        box.addView(makeOptionRow(ctx, palette, AppIcon.SPARKLES, "AI Marşrut Planlayıcısı", "Gemini AI ilə mətn əsasında marşrutlar yarat", palette.purple) { dlg.dismiss(); onAiPlan() }, lp)
+        box.addView(makeOptionRow(ctx, palette, AppIcon.SPARKLES, "AI Marşrut Planlayıcısı", "Gemini AI ilə mətn əsasında marşrutlar yarat", palette.accent) { dlg.dismiss(); onAiPlan() }, lp)
         box.addView(makeOptionRow(ctx, palette, AppIcon.POINTS, "Mərkəzdə Şablon Yarat", "Xəritə mərkəzində 2 nöqtəli marşrut aç", palette.info) { dlg.dismiss(); onEmptyRoute() }, lp)
         box.addView(makeOptionRow(ctx, palette, AppIcon.OPEN_FILE, "Fayl Aç (.bak / GPX / GeoJSON)", "Cihazdan marşrut faylı idxal et", palette.warning) { dlg.dismiss(); onOpenFile() }, lp)
         if (routeCount > 0) {
-            box.addView(makeOptionRow(ctx, palette, AppIcon.TRASH, "Hamısını Sil ($routeCount)", "Aktiv profildəki bütün marşrutları təmizlə", palette.danger) { dlg.dismiss(); onDeleteAll() }, lp)
+            box.addView(makeOptionRow(ctx, palette, AppIcon.TRASH, "Hamısını Sil ($routeCount)", "Cari profildəki bütün marşrutları təmizlə", palette.danger) { dlg.dismiss(); onDeleteAll() }, lp)
         }
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()
@@ -582,9 +582,9 @@ object DialogViews {
             ctx, palette,
             if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
             if (isSimPlayingThis) "Canlı Konumu Dayandır" else "Konumu Başlat (Root / LSPosed)",
-            if (isSimPlayingThis) "Hal-hazırda simulyasiya olunur" else "Real GPS kimi marşrut üzrə başlat",
-            if (isSimPlayingThis) "Canlı" else "",
-            if (isSimPlayingThis) palette.danger else palette.purple
+            if (isSimPlayingThis) "Hal-hazırda GPS simulyasiyası işləyir" else "Real GPS kimi marşrut üzrə başlat",
+            if (isSimPlayingThis) "İŞLƏYİR" else "",
+            if (isSimPlayingThis) palette.danger else palette.accent
         ) {
             dlg.dismiss(); onAction(RouteCardMenuAction.TOGGLE_SIM)
         })
@@ -592,7 +592,7 @@ object DialogViews {
             dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_MAP)
         })
         if (!isActive) {
-            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Aktiv Marşrut Et", "Əsas aktiv marşrut kimi təyin et", "", palette.accent) {
+            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Standart Marşrut Et", "Başlanğıc seçimi kimi işarələ (işə salmır)", "", palette.accent) {
                 dlg.dismiss(); onAction(RouteCardMenuAction.SET_ACTIVE)
             })
         }
@@ -693,7 +693,7 @@ object DialogViews {
         }, lp)
 
         if (withVerifyButton && onVerify != null) {
-            row.addView(UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SPARKLES, palette.purple, 0xFFFFFFFF.toInt(), 0) {
+            row.addView(UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SPARKLES, palette.info, 0xFFFFFFFF.toInt(), 0) {
                 val raw = et.text.toString()
                 tvStatus.text = "Açar yoxlanılır..."
                 tvStatus.setTextColor(palette.info)
