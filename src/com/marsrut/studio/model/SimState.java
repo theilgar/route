@@ -44,6 +44,8 @@ public final class SimState {
     public long stepTotal = 0L;
     public float stepStrideHz = 2.5f;
 
+    public boolean mockSimEnabled = false;
+
     public long seq = 0L;
 
     public SimState() {}
@@ -76,6 +78,7 @@ public final class SimState {
         s.stepEnabled = stepEnabled;
         s.stepTotal = stepTotal;
         s.stepStrideHz = stepStrideHz;
+        s.mockSimEnabled = mockSimEnabled;
         s.seq = seq;
         return s;
     }
@@ -118,6 +121,7 @@ public final class SimState {
         p.writeLong(stepTotal);
         p.writeFloat(stepStrideHz);
         p.writeLong(seq);
+        p.writeInt(mockSimEnabled ? 1 : 0);
     }
 
     public static SimState readFromParcel(Parcel p) {
@@ -157,6 +161,9 @@ public final class SimState {
         s.stepTotal = p.readLong();
         s.stepStrideHz = p.readFloat();
         s.seq = p.readLong();
+        if (p.dataAvail() >= 4) {
+            s.mockSimEnabled = p.readInt() != 0;
+        }
         return s;
     }
 

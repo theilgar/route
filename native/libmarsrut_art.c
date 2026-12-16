@@ -2,12 +2,16 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <elf.h>
+#include <errno.h>
 #include <jni.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LOG_TAG "MarsrutArt"
@@ -305,6 +309,451 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
 }
 
 static void* find_sym_via_self_maps(const char* lib_suffix, const char* sym_name);
+static int ends_with(const char* s, const char* suffix);
+
+#define ASENSOR_TYPE_ACCELEROMETER_ID 1
+#define ASENSOR_TYPE_STEP_DETECTOR_ID 18
+#define ASENSOR_TYPE_STEP_COUNTER_ID 19
+#define ASENSOR_TYPE_ACCEL_UNCAL_ID 35
+#define MAX_STEP_TUBES 16
+
+typedef struct {
+    int32_t version;
+    int32_t sensor;
+    int32_t type;
+    int32_t reserved0;
+    int64_t timestamp;
+    union {
+        float data[16];
+        uint64_t step_counter;
+        uint64_t u64_data[8];
+    };
+    uint32_t flags;
+    int32_t reserved1[3];
+} MarsrutASensorEvent;
+
+typedef char MarsrutASensorEventSizeCheck[(sizeof(MarsrutASensorEvent) == 104) ? 1 : -1];
+
+typedef int64_t (*SensorQueueWriteFn)(const void* sp_tube, const MarsrutASensorEvent* events, size_t count);
+typedef int (*BitTubeGetSendFdFn)(const void* tube);
+typedef void (*RefBaseIncDecFn)(const void* ref, const void* id);
+
+typedef struct {
+    void* tube;
+    int32_t handle;
+    int32_t type;
+} StepTubeEntry;
+
+static pthread_mutex_t g_sensor_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int g_sensor_hook_installed = 0;
+static SensorQueueWriteFn g_orig_seq_write = NULL;
+static BitTubeGetSendFdFn g_bittube_get_send_fd = NULL;
+static RefBaseIncDecFn g_ref_inc_strong = NULL;
+static RefBaseIncDecFn g_ref_dec_strong = NULL;
+static StepTubeEntry g_step_tubes[MAX_STEP_TUBES];
+
+static volatile int g_step_active = 0;
+static volatile int g_step_enabled = 0;
+static volatile uint64_t g_step_total_cur = 0;
+static volatile float g_step_stride_hz = 2.5f;
+static volatile float g_step_speed_ms = 0.0f;
+
+static uint64_t g_last_app_step_total = 0;
+static uint64_t g_monotonic_step_counter = 0;
+static uint64_t g_hw_step_anchor = 0;
+static int g_has_hw_step_anchor = 0;
+static const int g_ref_tag = 0x4D525354;
+
+static double fast_sin_rad(double x) {
+    const double two_pi = 6.28318530717958647692;
+    const double pi = 3.14159265358979323846;
+    x = x - (double)((int64_t)(x / two_pi)) * two_pi;
+    if (x > pi) x -= two_pi;
+    else if (x < -pi) x += two_pi;
+    double x2 = x * x;
+    return x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 / 5040.0)));
+}
+
+static double fast_cos_rad(double x) {
+    return fast_sin_rad(x + 1.57079632679489661923);
+}
+
+static int64_t now_boottime_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+    }
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+static int is_tube_alive(void* tube) {
+    if (!tube || !g_bittube_get_send_fd) return 0;
+    int fd = g_bittube_get_send_fd(tube);
+    if (fd < 0) return 0;
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = 0;
+    pfd.revents = 0;
+    int pr = poll(&pfd, 1, 0);
+    if (pr < 0) return 0;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return 0;
+    return 1;
+}
+
+static void release_all_step_tubes_locked(void) {
+    for (int i = 0; i < MAX_STEP_TUBES; i++) {
+        if (g_step_tubes[i].tube) {
+            if (g_ref_dec_strong) g_ref_dec_strong(g_step_tubes[i].tube, &g_ref_tag);
+            g_step_tubes[i].tube = NULL;
+            g_step_tubes[i].handle = 0;
+            g_step_tubes[i].type = 0;
+        }
+    }
+}
+
+static void track_step_tube(void* tube, int32_t handle, int32_t type) {
+    if (!tube || !g_ref_inc_strong || !g_ref_dec_strong || !g_bittube_get_send_fd) return;
+    if (pthread_mutex_trylock(&g_sensor_mutex) != 0) return;
+    int empty_idx = -1;
+    for (int i = 0; i < MAX_STEP_TUBES; i++) {
+        void* cur = g_step_tubes[i].tube;
+        if (cur) {
+            if (!is_tube_alive(cur)) {
+                g_ref_dec_strong(cur, &g_ref_tag);
+                g_step_tubes[i].tube = NULL;
+                g_step_tubes[i].handle = 0;
+                g_step_tubes[i].type = 0;
+            } else if (cur == tube && g_step_tubes[i].type == type) {
+                g_step_tubes[i].handle = handle;
+                pthread_mutex_unlock(&g_sensor_mutex);
+                return;
+            }
+        }
+        if (!g_step_tubes[i].tube && empty_idx < 0) {
+            empty_idx = i;
+        }
+    }
+    if (empty_idx < 0) {
+        empty_idx = 0;
+        if (g_step_tubes[0].tube) {
+            g_ref_dec_strong(g_step_tubes[0].tube, &g_ref_tag);
+            g_step_tubes[0].tube = NULL;
+        }
+    }
+    g_ref_inc_strong(tube, &g_ref_tag);
+    g_step_tubes[empty_idx].tube = tube;
+    g_step_tubes[empty_idx].handle = handle;
+    g_step_tubes[empty_idx].type = type;
+    pthread_mutex_unlock(&g_sensor_mutex);
+}
+
+static int64_t hook_SensorEventQueue_write(const void* sp_tube, const MarsrutASensorEvent* events, size_t count) {
+    if (!g_orig_seq_write) return -EINVAL;
+    if (!events || count == 0) {
+        return g_orig_seq_write(sp_tube, events, count);
+    }
+
+    void* tube = sp_tube ? *(void* const*)sp_tube : NULL;
+    int active = g_step_active && g_step_enabled;
+    float stride = g_step_stride_hz;
+    float speed = g_step_speed_ms;
+    if (stride < 0.5f) stride = 0.5f;
+
+    int needs_rewrite = 0;
+    for (size_t i = 0; i < count; i++) {
+        int32_t tp = events[i].type;
+        if (tp == ASENSOR_TYPE_STEP_COUNTER_ID || tp == ASENSOR_TYPE_STEP_DETECTOR_ID) {
+            track_step_tube(tube, events[i].sensor, tp);
+            if (tp == ASENSOR_TYPE_STEP_COUNTER_ID) {
+                if (!g_has_hw_step_anchor) {
+                    g_hw_step_anchor = events[i].step_counter;
+                    g_has_hw_step_anchor = 1;
+                    if (g_monotonic_step_counter < g_hw_step_anchor) {
+                        g_monotonic_step_counter = g_hw_step_anchor;
+                    }
+                }
+                if (active) needs_rewrite = 1;
+            }
+        } else if (active && speed > 0.2f &&
+                   (tp == ASENSOR_TYPE_ACCELEROMETER_ID || tp == ASENSOR_TYPE_ACCEL_UNCAL_ID)) {
+            needs_rewrite = 1;
+        }
+    }
+
+    if (!needs_rewrite) {
+        return g_orig_seq_write(sp_tube, events, count);
+    }
+
+    MarsrutASensorEvent tmp[32];
+    size_t off = 0;
+    int64_t total_written = 0;
+    while (off < count) {
+        size_t chunk = count - off;
+        if (chunk > 32) chunk = 32;
+        memcpy(tmp, events + off, chunk * sizeof(MarsrutASensorEvent));
+        for (size_t k = 0; k < chunk; k++) {
+            int32_t tp = tmp[k].type;
+            if (tp == ASENSOR_TYPE_STEP_COUNTER_ID) {
+                uint64_t cur_val = g_monotonic_step_counter;
+                if (tmp[k].step_counter > cur_val) {
+                    cur_val = tmp[k].step_counter;
+                    g_monotonic_step_counter = cur_val;
+                }
+                tmp[k].step_counter = cur_val;
+            } else if ((tp == ASENSOR_TYPE_ACCELEROMETER_ID || tp == ASENSOR_TYPE_ACCEL_UNCAL_ID)
+                       && speed > 0.2f) {
+                double t_sec = (double)tmp[k].timestamp * 1e-9;
+                double phase = t_sec * 6.283185307179586 * (double)stride;
+                double amp = speed > 2.8f ? 1.55 : 0.95;
+                tmp[k].data[0] += (float)(0.35 * amp * fast_cos_rad(phase * 0.5));
+                tmp[k].data[1] += (float)(0.70 * amp * fast_sin_rad(phase));
+                tmp[k].data[2] += (float)(1.35 * amp * fast_sin_rad(phase * 2.0));
+            }
+        }
+        int64_t w = g_orig_seq_write(sp_tube, tmp, chunk);
+        if (w < 0) {
+            return total_written > 0 ? total_written : w;
+        }
+        total_written += w;
+        off += chunk;
+    }
+    return total_written;
+}
+
+static int query_addr_writable(uintptr_t addr, int* out_is_writable) {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[512];
+    int found = 0;
+    while (fgets(line, sizeof(line), f)) {
+        uintptr_t start = 0, end = 0;
+        char perms[8] = {0};
+        if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) >= 3) {
+            if (addr >= start && addr < end) {
+                *out_is_writable = (perms[1] == 'w') ? 1 : 0;
+                found = 1;
+                break;
+            }
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+static void** find_elf_got_slot(uintptr_t base, const char* const* sym_names, int sym_count) {
+    const Elf64_Ehdr* eh = (const Elf64_Ehdr*)base;
+    if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64) {
+        return NULL;
+    }
+    const Elf64_Phdr* ph = (const Elf64_Phdr*)(base + eh->e_phoff);
+    uintptr_t min_vaddr = UINTPTR_MAX;
+    const Elf64_Dyn* dyn = NULL;
+    for (int i = 0; i < eh->e_phnum; i++) {
+        if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr < min_vaddr) {
+            min_vaddr = ph[i].p_vaddr;
+        }
+    }
+    if (min_vaddr == UINTPTR_MAX) min_vaddr = 0;
+    uintptr_t load_bias = base - min_vaddr;
+    for (int i = 0; i < eh->e_phnum; i++) {
+        if (ph[i].p_type == PT_DYNAMIC) {
+            dyn = (const Elf64_Dyn*)(load_bias + ph[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return NULL;
+
+    uintptr_t symtab_raw = 0, strtab_raw = 0, jmprel_raw = 0, rela_raw = 0;
+    size_t pltrelsz = 0, relasz = 0;
+    for (const Elf64_Dyn* d = dyn; d->d_tag != DT_NULL; d++) {
+        if (d->d_tag == DT_SYMTAB) symtab_raw = (uintptr_t)d->d_un.d_ptr;
+        else if (d->d_tag == DT_STRTAB) strtab_raw = (uintptr_t)d->d_un.d_ptr;
+        else if (d->d_tag == DT_JMPREL) jmprel_raw = (uintptr_t)d->d_un.d_ptr;
+        else if (d->d_tag == DT_PLTRELSZ) pltrelsz = (size_t)d->d_un.d_val;
+        else if (d->d_tag == DT_RELA) rela_raw = (uintptr_t)d->d_un.d_ptr;
+        else if (d->d_tag == DT_RELASZ) relasz = (size_t)d->d_un.d_val;
+    }
+    if (!symtab_raw || !strtab_raw) return NULL;
+    const Elf64_Sym* syms = (const Elf64_Sym*)(symtab_raw < base ? load_bias + symtab_raw : symtab_raw);
+    const char* strtab = (const char*)(strtab_raw < base ? load_bias + strtab_raw : strtab_raw);
+
+    const uintptr_t tables[2] = { jmprel_raw, rela_raw };
+    const size_t sizes[2] = { pltrelsz, relasz };
+    for (int t = 0; t < 2; t++) {
+        if (!tables[t] || sizes[t] < sizeof(Elf64_Rela)) continue;
+        const Elf64_Rela* relas = (const Elf64_Rela*)(tables[t] < base ? load_bias + tables[t] : tables[t]);
+        size_t n = sizes[t] / sizeof(Elf64_Rela);
+        for (size_t i = 0; i < n; i++) {
+            uint32_t rtype = (uint32_t)ELF64_R_TYPE(relas[i].r_info);
+            if (rtype != R_AARCH64_JUMP_SLOT && rtype != R_AARCH64_GLOB_DAT) continue;
+            uint32_t sidx = (uint32_t)ELF64_R_SYM(relas[i].r_info);
+            const char* name = strtab + syms[sidx].st_name;
+            for (int k = 0; k < sym_count; k++) {
+                if (strcmp(name, sym_names[k]) == 0) {
+                    return (void**)(load_bias + relas[i].r_offset);
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+static jboolean JNICALL nativeInitSensorHook(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_sensor_mutex);
+    if (g_sensor_hook_installed) {
+        pthread_mutex_unlock(&g_sensor_mutex);
+        return JNI_TRUE;
+    }
+
+    FILE* f = fopen("/proc/self/maps", "r");
+    uintptr_t sensor_base = 0;
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            uintptr_t start = 0, end = 0, off = 0;
+            char perms[8] = {0}, dev[16] = {0}, mapped[256] = {0};
+            unsigned long inode = 0;
+            if (sscanf(line, "%lx-%lx %7s %lx %15s %lu %255s",
+                       &start, &end, perms, &off, dev, &inode, mapped) >= 7) {
+                if (off == 0 && perms[0] == 'r' && ends_with(mapped, "/libsensorservice.so")) {
+                    sensor_base = start;
+                    break;
+                }
+            }
+        }
+        fclose(f);
+    }
+    if (!sensor_base) {
+        pthread_mutex_unlock(&g_sensor_mutex);
+        ALOGE("libsensorservice.so not loaded in process");
+        return JNI_FALSE;
+    }
+
+    static const char* const kWriteSyms[] = {
+        "_ZN7android16SensorEventQueue5writeERKNS_2spINS_7BitTubeEEEPK12ASensorEventm",
+        "_ZN7android16SensorEventQueue5writeERKNS_2spINS_7BitTubeEEEPK12ASensorEventj"
+    };
+    void** got_slot = find_elf_got_slot(sensor_base, kWriteSyms, 2);
+    if (!got_slot) {
+        pthread_mutex_unlock(&g_sensor_mutex);
+        ALOGE("SensorEventQueue::write GOT slot not found in libsensorservice.so");
+        return JNI_FALSE;
+    }
+
+    g_bittube_get_send_fd = (BitTubeGetSendFdFn)find_sym_via_self_maps(
+            "/libsensor.so", "_ZNK7android7BitTube9getSendFdEv");
+    g_ref_inc_strong = (RefBaseIncDecFn)find_sym_via_self_maps(
+            "/libutils.so", "_ZNK7android7RefBase9incStrongEPKv");
+    g_ref_dec_strong = (RefBaseIncDecFn)find_sym_via_self_maps(
+            "/libutils.so", "_ZNK7android7RefBase9decStrongEPKv");
+
+    long psz = sysconf(_SC_PAGESIZE);
+    if (psz <= 0) psz = 4096;
+    uintptr_t page_start = (uintptr_t)got_slot & ~((uintptr_t)psz - 1u);
+    int was_writable = 1;
+    query_addr_writable((uintptr_t)got_slot, &was_writable);
+
+    if (!was_writable && mprotect((void*)page_start, (size_t)psz, PROT_READ | PROT_WRITE) != 0) {
+        pthread_mutex_unlock(&g_sensor_mutex);
+        ALOGE("mprotect GOT RW failed: errno=%d", errno);
+        return JNI_FALSE;
+    }
+
+    void* orig = *got_slot;
+    if (orig != (void*)hook_SensorEventQueue_write) {
+        g_orig_seq_write = (SensorQueueWriteFn)orig;
+        __sync_synchronize();
+        *got_slot = (void*)hook_SensorEventQueue_write;
+        __sync_synchronize();
+    }
+    if (!was_writable) {
+        mprotect((void*)page_start, (size_t)psz, PROT_READ);
+    }
+
+    g_sensor_hook_installed = (g_orig_seq_write != NULL) ? 1 : 0;
+    ALOGI("Sensor GOT hook installed: slot=%p orig=%p sendFd=%p ref=(%p/%p)",
+          (void*)got_slot, (void*)g_orig_seq_write, (void*)g_bittube_get_send_fd,
+          (void*)g_ref_inc_strong, (void*)g_ref_dec_strong);
+
+    pthread_mutex_unlock(&g_sensor_mutex);
+    return g_sensor_hook_installed ? JNI_TRUE : JNI_FALSE;
+}
+
+static void JNICALL nativePushSensorStep(
+        JNIEnv* env, jclass cls,
+        jboolean active, jboolean stepEnabled, jlong stepTotal, jfloat strideHz, jfloat speed) {
+    (void)env; (void)cls;
+    uint64_t new_total = (stepTotal > 0) ? (uint64_t)stepTotal : 0ULL;
+
+    pthread_mutex_lock(&g_sensor_mutex);
+    g_step_active = active ? 1 : 0;
+    g_step_enabled = stepEnabled ? 1 : 0;
+    g_step_stride_hz = strideHz;
+    g_step_speed_ms = speed;
+
+    if (!active || !stepEnabled) {
+        g_last_app_step_total = new_total;
+        release_all_step_tubes_locked();
+        pthread_mutex_unlock(&g_sensor_mutex);
+        return;
+    }
+
+    uint64_t delta = 0;
+    if (new_total > g_last_app_step_total) {
+        delta = new_total - g_last_app_step_total;
+    } else if (new_total < g_last_app_step_total) {
+        delta = new_total;
+    }
+    g_last_app_step_total = new_total;
+    g_step_total_cur = new_total;
+
+    if (delta > 0 && g_orig_seq_write) {
+        g_monotonic_step_counter += delta;
+        int64_t ts_ns = now_boottime_ns();
+        for (int i = 0; i < MAX_STEP_TUBES; i++) {
+            void* tube = g_step_tubes[i].tube;
+            if (!tube) continue;
+            if (!is_tube_alive(tube)) {
+                if (g_ref_dec_strong) g_ref_dec_strong(tube, &g_ref_tag);
+                g_step_tubes[i].tube = NULL;
+                continue;
+            }
+            if (g_step_tubes[i].type == ASENSOR_TYPE_STEP_COUNTER_ID) {
+                MarsrutASensorEvent ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.version = (int32_t)sizeof(MarsrutASensorEvent);
+                ev.sensor = g_step_tubes[i].handle;
+                ev.type = ASENSOR_TYPE_STEP_COUNTER_ID;
+                ev.timestamp = ts_ns;
+                ev.step_counter = g_monotonic_step_counter;
+                int64_t wr = g_orig_seq_write(&tube, &ev, 1);
+                if (wr < 0 && wr != -EAGAIN) {
+                    if (g_ref_dec_strong) g_ref_dec_strong(tube, &g_ref_tag);
+                    g_step_tubes[i].tube = NULL;
+                }
+            } else if (g_step_tubes[i].type == ASENSOR_TYPE_STEP_DETECTOR_ID) {
+                uint64_t pulses = delta > 4 ? 4 : delta;
+                for (uint64_t p = 0; p < pulses; p++) {
+                    MarsrutASensorEvent ev;
+                    memset(&ev, 0, sizeof(ev));
+                    ev.version = (int32_t)sizeof(MarsrutASensorEvent);
+                    ev.sensor = g_step_tubes[i].handle;
+                    ev.type = ASENSOR_TYPE_STEP_DETECTOR_ID;
+                    ev.timestamp = ts_ns + (int64_t)(p * 1000LL);
+                    ev.data[0] = 1.0f;
+                    int64_t wr = g_orig_seq_write(&tube, &ev, 1);
+                    if (wr < 0 && wr != -EAGAIN) {
+                        if (g_ref_dec_strong) g_ref_dec_strong(tube, &g_ref_tag);
+                        g_step_tubes[i].tube = NULL;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_sensor_mutex);
+}
 
 static void* resolve_quick_generic_jni_trampoline(void) {
     void* fn = find_sym_via_self_maps("/libart.so", "_ZNK3art11ClassLinker21IsQuickGenericJniStubEPKv");
@@ -882,9 +1331,11 @@ static void* marsrut_worker_thread(void* arg) {
 
     JNINativeMethod methods[] = {
         { "nativeInitArtEngine", "(Ljava/lang/Class;)Z", (void*)nativeInitArtEngine },
-        { "nativeHookMember", "(Ljava/lang/reflect/Member;[I)Ljava/lang/reflect/Method;", (void*)nativeHookMember }
+        { "nativeHookMember", "(Ljava/lang/reflect/Member;[I)Ljava/lang/reflect/Method;", (void*)nativeHookMember },
+        { "nativeInitSensorHook", "()Z", (void*)nativeInitSensorHook },
+        { "nativePushSensorStep", "(ZZJFF)V", (void*)nativePushSensorStep }
     };
-    if ((*env)->RegisterNatives(env, bridgeCls, methods, 2) != 0) {
+    if ((*env)->RegisterNatives(env, bridgeCls, methods, 4) != 0) {
         ALOGE("RegisterNatives on NativeHookBridge failed");
         if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
         (*vm)->DetachCurrentThread(vm);

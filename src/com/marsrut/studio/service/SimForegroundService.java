@@ -267,11 +267,19 @@ public class SimForegroundService extends Service implements SensorEventListener
             if (intent != null && intent.hasExtra("alt")) {
                 sLiveState.alt = intent.getDoubleExtra("alt", sLiveState.alt);
             }
+            if (intent != null && intent.hasExtra("accuracy")) {
+                sLiveState.accuracy = intent.getFloatExtra("accuracy", sLiveState.accuracy);
+            }
             sRoutePlaying = false;
             sRoutePaused = false;
             sActiveRouteId = "";
             sActiveRouteName = intent != null && intent.hasExtra("label") ? intent.getStringExtra("label") : "";
-            sLiveState.speed = 0f;
+            sLiveState.speed = (intent != null && intent.hasExtra("speed"))
+                    ? Math.max(0f, intent.getFloatExtra("speed", 0f))
+                    : 0f;
+            if (intent != null && intent.hasExtra("bearing")) {
+                sLiveState.bearing = intent.getFloatExtra("bearing", sLiveState.bearing);
+            }
             sLiveState.active = true;
             sMockSecurityDenied = false;
             sLastInjectError = "";

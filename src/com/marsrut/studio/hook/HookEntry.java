@@ -23,6 +23,8 @@ public final class HookEntry implements IXposedHookLoadPackage {
             SystemServerHooks.init(lpparam.classLoader);
         } else if (GMS_PKG.equals(pkg)) {
             GmsHooks.init(lpparam.classLoader);
+        } else if ("com.android.phone".equals(pkg)) {
+            PhoneHooks.init(lpparam.classLoader);
         } else if (SELF_PKG.equals(pkg)) {
             try {
                 XposedHelpers.findAndHookMethod(

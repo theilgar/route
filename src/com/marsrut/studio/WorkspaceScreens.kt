@@ -65,6 +65,7 @@ interface WorkspaceCallbacks {
     fun onOpenAntiDriftConfig()
     fun onOpenStepSpoofConfig()
     fun onOpenWifiCellConfig()
+    fun onOpenExternalApiConfig()
     fun onRefreshEngineStatus()
     fun onRequestRootAccess()
 }
@@ -377,7 +378,8 @@ class WorkspaceScreens(
             append(simStatus.injectError).append('|').append(simStatus.selinuxLabel).append('|')
             append(simStatus.runMode).append('|').append(simStatus.globalMode).append('|')
             append(simStatus.targetCount).append('|').append(simStatus.wifiEnabled).append('|')
-            append(simStatus.cellEnabled).append('|').append(simStatus.stepEnabled).append('|')
+            append(simStatus.cellEnabled).append('|').append(simStatus.mockSimEnabled).append('|')
+            append(simStatus.stepEnabled).append('|').append(simStatus.externalApiEnabled).append('|')
             append(simStatus.updateIntervalMs).append('|').append(simStatus.jitterEnabled).append('|')
             append(simStatus.routeCompleteAlert).append('|').append(simStatus.routeCompleteSoundUri).append('|')
             append(simStatus.routeCompleteSoundTitle).append('|').append(simStatus.routeCompleteVolumePct).append('|')
@@ -1738,7 +1740,12 @@ class WorkspaceScreens(
         val wifiCellSummary = buildString {
             append(if (simStatus.wifiEnabled) "Wi-Fi: ${simStatus.wifiSsid}" else "Wi-Fi: Sönülü")
             append(" · ")
-            append(if (simStatus.cellEnabled) "Cell: ${simStatus.cellMcc}/${simStatus.cellMnc}" else "Cell: Sönülü")
+            if (simStatus.cellEnabled) {
+                append("Cell: ${simStatus.cellMcc}/${simStatus.cellMnc}")
+                if (simStatus.mockSimEnabled) append(" (+SIM)")
+            } else {
+                append("Cell: Sönülü")
+            }
         }
 
         settingsBody.addView(makeGroupBox(palette, "Simulyasiya & Sensor Ayarları") { grp ->
@@ -1800,6 +1807,14 @@ class WorkspaceScreens(
                 if (simStatus.routeCompleteAlert) "${simStatus.routeCompleteVolumePct}%" else "Sönülü",
                 if (simStatus.routeCompleteAlert) palette.accent else palette.textMuted
             ) { cb.onOpenCompleteAlertConfig() })
+            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+            grp.addView(UiKit.makeSettingsRow(
+                ctx, palette, AppIcon.EXTERNAL,
+                "Xarici API (ADB / Tasker)",
+                "am broadcast ilə kənardan koordinat təyini və dayandırma",
+                if (simStatus.externalApiEnabled) "Açıq" else "Sönülü",
+                if (simStatus.externalApiEnabled) palette.accent else palette.textMuted
+            ) { cb.onOpenExternalApiConfig() })
         })
 
         val provName = when (state.ui.provider) {

@@ -347,15 +347,15 @@ public final class RootHelper {
         sb.append("printf '%s' ").append(shQuote(apkSrc)).append(" >> \"$RT/engine_stamp.txt\"\n");
         sb.append("chmod 0644 \"$RT/engine_stamp.txt\"\n");
         sb.append("echo \"SYS=$SYS_OUT\"\n");
-        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
+        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms com.android.phone; do\n");
         sb.append("  GPIDS=\"$(pidof \"$GPROC\" 2>/dev/null || true)\"\n");
         sb.append("  for GPID in $GPIDS; do\n");
         sb.append("    GOUT=\"$($RT/inj64 \"$GPID\" \"$ART_SO\" marsrut_inject_entry \"$GPROC|$MOD_APK\" 2>&1)\"\n");
         sb.append("    GRC=$?\n");
         sb.append("    if [ \"$GRC\" -ne 0 ]; then\n");
-        sb.append("      echo \"GMS[$GPROC#$GPID]=$GRC:$GOUT\"\n");
+        sb.append("      echo \"PROC[$GPROC#$GPID]=$GRC:$GOUT\"\n");
         sb.append("    else\n");
-        sb.append("      echo \"GMS[$GPROC#$GPID]=$GOUT\"\n");
+        sb.append("      echo \"PROC[$GPROC#$GPID]=$GOUT\"\n");
         sb.append("    fi\n");
         sb.append("  done\n");
         sb.append("done\n");

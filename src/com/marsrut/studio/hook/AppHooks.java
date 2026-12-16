@@ -5,17 +5,12 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
-import android.os.SystemClock;
-import android.telephony.CellIdentityLte;
 import android.telephony.CellInfo;
-import android.telephony.CellInfoLte;
-import android.telephony.CellSignalStrengthLte;
 import android.telephony.TelephonyManager;
 import android.telephony.gsm.GsmCellLocation;
 import com.marsrut.studio.engine.GeoMath;
 import com.marsrut.studio.ipc.SystemBridge;
 import com.marsrut.studio.model.SimState;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -147,18 +142,7 @@ public final class AppHooks {
     }
 
     private static List<CellInfo> buildFakeCellList(SimState s) {
-        if (Build.VERSION.SDK_INT < 30) return null;
-        try {
-            List<CellInfo> list = new ArrayList<>(1);
-            CellIdentityLte id = new CellIdentityLte(s.cellMcc, s.cellMnc, s.cellCi, s.cellPci, s.cellLac);
-            CellSignalStrengthLte sig = new CellSignalStrengthLte(99, s.cellDbm, -9, 12, 10, 2);
-            CellInfoLte info = new CellInfoLte(CellInfo.CONNECTION_PRIMARY_SERVING, true,
-                    SystemClock.elapsedRealtimeNanos(), id, sig, null);
-            list.add(info);
-            return list;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return PhoneHooks.buildFakeCellList(s);
     }
 
     private static void hookStepSensors(ClassLoader cl, String pkg) {

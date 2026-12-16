@@ -29,6 +29,7 @@ public final class PrefsStore {
     private static final String KEY_UPDATE_INTERVAL_MS = "update_interval_ms";
     private static final String KEY_MOCK_GPS_SIGNAL = "mock_gps_signal";
     private static final String KEY_MOCK_SIM = "mock_sim_enable";
+    private static final String KEY_EXTERNAL_API = "external_api_enabled";
     private static final String KEY_ROCKER_SPEED_MS = "rocker_speed_ms";
     private static final String KEY_ROCKER_DIR_MODE = "rocker_dir_mode";
     private static final String KEY_ROCKER_FIXED = "rocker_fixed";
@@ -106,6 +107,7 @@ public final class PrefsStore {
             s.stepEnabled = o.optBoolean("stepEnabled", false);
             s.stepTotal = o.optLong("stepTotal", 0L);
             s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
+            s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
         } catch (Throwable ignored) {}
         return s;
     }
@@ -141,6 +143,7 @@ public final class PrefsStore {
             o.put("stepEnabled", s.stepEnabled);
             o.put("stepTotal", s.stepTotal);
             o.put("stepStrideHz", s.stepStrideHz);
+            o.put("mockSimEnabled", s.mockSimEnabled);
             return o.toString();
         } catch (Throwable ignored) {
             return "{}";
@@ -182,6 +185,8 @@ public final class PrefsStore {
     public void setMockGpsSignal(boolean v) { prefs.edit().putBoolean(KEY_MOCK_GPS_SIGNAL, v).apply(); }
     public boolean isMockSimEnabled() { return prefs.getBoolean(KEY_MOCK_SIM, false); }
     public void setMockSimEnabled(boolean v) { prefs.edit().putBoolean(KEY_MOCK_SIM, v).apply(); }
+    public boolean isExternalApiEnabled() { return prefs.getBoolean(KEY_EXTERNAL_API, false); }
+    public void setExternalApiEnabled(boolean v) { prefs.edit().putBoolean(KEY_EXTERNAL_API, v).apply(); }
 
     public float getRockerSpeedMs() { return prefs.getFloat(KEY_ROCKER_SPEED_MS, 10.0f); }
     public void setRockerSpeedMs(float v) { prefs.edit().putFloat(KEY_ROCKER_SPEED_MS, Math.max(0.5f, v)).apply(); }

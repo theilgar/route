@@ -55,5 +55,15 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <receiver
+            android:name=".ipc.ExternalApiReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.marsrut.studio.API_SET_LOCATION" />
+                <action android:name="com.marsrut.studio.API_STOP" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

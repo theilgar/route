@@ -49,6 +49,31 @@ public final class NativeHookBridge implements HookApi.Backend {
     /** Bound by libmarsrut_art.c via JNI RegisterNatives. */
     private static native Method nativeHookMember(Member member, int[] outSlotIdx);
 
+    /** Bound by libmarsrut_art.c inside system_server for SensorEventQueue::write GOT hook. */
+    private static native boolean nativeInitSensorHook();
+
+    /** Bound by libmarsrut_art.c inside system_server to feed Step Counter/Detector & gait wave. */
+    private static native void nativePushSensorStep(
+            boolean active, boolean stepEnabled, long stepTotal, float strideHz, float speed);
+
+    public static boolean initSensorHook() {
+        if (!sEngineReady) return false;
+        try {
+            return nativeInitSensorHook();
+        } catch (Throwable t) {
+            safeLogError("initSensorHook error", t);
+            return false;
+        }
+    }
+
+    public static void pushSensorStep(
+            boolean active, boolean stepEnabled, long stepTotal, float strideHz, float speed) {
+        if (!sEngineReady) return;
+        try {
+            nativePushSensorStep(active, stepEnabled, stepTotal, strideHz, speed);
+        } catch (Throwable ignored) {}
+    }
+
     private static void safeLogInfo(String msg) {
         try {
             Log.i(TAG, msg != null ? msg : "");
@@ -80,6 +105,9 @@ public final class NativeHookBridge implements HookApi.Backend {
             if ("android".equals(targetPkg)) {
                 SystemServerHooks.init(cl);
                 safeLogInfo("SystemServerHooks active via native ptrace ART engine");
+            } else if ("com.android.phone".equals(targetPkg)) {
+                PhoneHooks.init(cl);
+                safeLogInfo("PhoneHooks active via native ptrace ART engine");
             } else if (HookApi.GMS_PKG.equals(targetPkg)
                     || "com.google.android.gms.persistent".equals(targetPkg)) {
                 GmsHooks.init(cl);

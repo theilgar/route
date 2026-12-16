@@ -205,6 +205,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prefsStore = PrefsStore(this)
         SimForegroundService.ensureNotificationChannels(this)
         simState = prefsStore.loadState()
+        if (!simState.mockSimEnabled && prefsStore.isMockSimEnabled()) {
+            simState.mockSimEnabled = true
+        }
         reloadSavedLocationsCache()
         syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
         refreshSimStatusSnapshot()
@@ -3815,6 +3818,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         live.cellCi = simState.cellCi
         live.cellPci = simState.cellPci
         live.cellDbm = simState.cellDbm
+        live.mockSimEnabled = simState.mockSimEnabled
         live.stepEnabled = simState.stepEnabled
         live.stepStrideHz = simState.stepStrideHz
         live.stepTotal = simState.stepTotal
@@ -3922,10 +3926,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             cellEnabled = simState.cellEnabled,
             cellMcc = simState.cellMcc,
             cellMnc = simState.cellMnc,
+            mockSimEnabled = simState.mockSimEnabled,
             stepEnabled = simState.stepEnabled,
             stepTotal = live.stepTotal.coerceAtLeast(simState.stepTotal),
             stepStrideHz = simState.stepStrideHz,
             updateIntervalMs = prefsStore.getUpdateIntervalMs(),
+            externalApiEnabled = prefsStore.isExternalApiEnabled(),
             routeCompleteAlert = prefsStore.isRouteCompleteAlertEnabled(),
             routeCompleteSoundUri = prefsStore.getRouteCompleteSoundUri(),
             routeCompleteSoundTitle = prefsStore.getRouteCompleteSoundTitle(),
@@ -4427,7 +4433,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             this,
             ThemePalette.of(state.ui.theme),
             simState
-        ) { wifiOn, ssid, bssid, rssi, freq, cellOn, mcc, mnc, lac, ci, pci, dbm ->
+        ) { wifiOn, ssid, bssid, rssi, freq, cellOn, mcc, mnc, lac, ci, pci, dbm, mockSimOn ->
             simState.wifiEnabled = wifiOn
             simState.wifiSsid = ssid
             simState.wifiBssid = bssid
@@ -4440,10 +4446,25 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             simState.cellCi = ci
             simState.cellPci = pci
             simState.cellDbm = dbm
+            simState.mockSimEnabled = mockSimOn
+            prefsStore.setMockSimEnabled(mockSimOn)
             syncSettingsToEngine(pushIfActive = true, syncStepFromProfile = false)
             refreshSimStatusSnapshot()
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-            showToast("Wi-Fi & CellInfo parametrləri saxlanıldı")
+            showToast("Wi-Fi, CellInfo & SIM parametrləri saxlanıldı")
+        }
+    }
+
+    override fun onOpenExternalApiConfig() {
+        SimEngineDialogs.showExternalApiSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            prefsStore.isExternalApiEnabled()
+        ) { enabled ->
+            prefsStore.setExternalApiEnabled(enabled)
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast(if (enabled) "Xarici ADB/Tasker API aktiv edildi" else "Xarici API söndürüldü")
         }
     }
 

@@ -18,6 +18,7 @@ public final class SystemBridge {
     public static final int HOOK_MODE_NONE = 0;
     public static final int HOOK_MODE_XPOSED = 1;
     public static final int HOOK_MODE_NATIVE = 2;
+    public static final int NATIVE_ENGINE_VERSION = 2;
 
     private static volatile IBinder sCachedBinder;
     private static volatile Method sGetServiceMethod;
@@ -50,24 +51,37 @@ public final class SystemBridge {
     }
 
     public static int getHookBackendMode() {
+        return queryPingInfo()[0];
+    }
+
+    public static int getNativeEngineVersion() {
+        return queryPingInfo()[1];
+    }
+
+    private static int[] queryPingInfo() {
         IBinder b = getLocationBinder();
-        if (b == null) return HOOK_MODE_NONE;
+        if (b == null) return new int[]{HOOK_MODE_NONE, 0};
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
         try {
             data.writeString(MAGIC_TOKEN);
             boolean ok = b.transact(TX_PING, data, reply, 0);
-            if (!ok) return HOOK_MODE_NONE;
-            if (reply.readInt() != PING_OK) return HOOK_MODE_NONE;
+            if (!ok) return new int[]{HOOK_MODE_NONE, 0};
+            if (reply.readInt() != PING_OK) return new int[]{HOOK_MODE_NONE, 0};
+            int mode = HOOK_MODE_XPOSED;
+            int ver = 1;
             if (reply.dataAvail() >= 4) {
-                int mode = reply.readInt();
-                if (mode == HOOK_MODE_NATIVE || mode == HOOK_MODE_XPOSED) {
-                    return mode;
+                int m = reply.readInt();
+                if (m == HOOK_MODE_NATIVE || m == HOOK_MODE_XPOSED) {
+                    mode = m;
                 }
             }
-            return HOOK_MODE_XPOSED;
+            if (reply.dataAvail() >= 4) {
+                ver = reply.readInt();
+            }
+            return new int[]{mode, ver};
         } catch (Throwable t) {
-            return HOOK_MODE_NONE;
+            return new int[]{HOOK_MODE_NONE, 0};
         } finally {
             data.recycle();
             reply.recycle();

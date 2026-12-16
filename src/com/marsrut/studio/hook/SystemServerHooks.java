@@ -17,10 +17,15 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.SystemClock;
+import android.telephony.CellIdentity;
+import android.telephony.CellInfo;
+import android.telephony.ServiceState;
 import com.marsrut.studio.engine.GeoMath;
 import com.marsrut.studio.ipc.PrefsStore;
 import com.marsrut.studio.ipc.SystemBridge;
 import com.marsrut.studio.model.SimState;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -58,7 +63,14 @@ public final class SystemServerHooks {
         hookLocationProviderManager(cl);
         hookGnssProviders(cl);
         hookWifiService(cl);
-        HookApi.log("Marsrut[system]: initialized hooks (" + (HookApi.isNativeMode() ? "native" : "xposed") + ")");
+        hookTelephonyRegistry(cl);
+        boolean sensorNative = false;
+        if (HookApi.isNativeMode()) {
+            sensorNative = NativeHookBridge.initSensorHook();
+        }
+        HookApi.log("Marsrut[system]: initialized hooks ("
+                + (HookApi.isNativeMode() ? "native" : "xposed")
+                + ", sensorCxx=" + sensorNative + ")");
     }
 
     private static void loadInitialPrefs() {
@@ -99,6 +111,7 @@ public final class SystemServerHooks {
                 s.stepEnabled = o.optBoolean("stepEnabled", false);
                 s.stepTotal = o.optLong("stepTotal", 0L);
                 s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
+                s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
                 sState = s;
             }
         } catch (Throwable t) {
@@ -178,6 +191,7 @@ public final class SystemServerHooks {
                                 reply.writeInt(HookApi.isNativeMode()
                                         ? SystemBridge.HOOK_MODE_NATIVE
                                         : SystemBridge.HOOK_MODE_XPOSED);
+                                reply.writeInt(SystemBridge.NATIVE_ENGINE_VERSION);
                                 param.setResult(true);
                                 return;
                             }
@@ -191,6 +205,10 @@ public final class SystemServerHooks {
                                 }
                                 SimState next = SimState.readFromParcel(data);
                                 sState = next;
+                                if (HookApi.isNativeMode()) {
+                                    NativeHookBridge.pushSensorStep(
+                                            next.active, next.stepEnabled, next.stepTotal, next.stepStrideHz, next.speed);
+                                }
                                 reply.writeInt(1);
                                 param.setResult(true);
                                 if (next.active && sPushHandler != null) {
@@ -385,6 +403,10 @@ public final class SystemServerHooks {
     private static void pushToMatchingRegistrations() {
         Object lms = sLmsInstance;
         SimState cur = sState;
+        if (HookApi.isNativeMode()) {
+            NativeHookBridge.pushSensorStep(
+                    cur.active, cur.stepEnabled, cur.stepTotal, cur.stepStrideHz, cur.speed);
+        }
         if (lms == null || !cur.active) return;
 
         sInSelfPush.set(Boolean.TRUE);
@@ -600,7 +622,7 @@ public final class SystemServerHooks {
         if (Build.VERSION.SDK_INT >= 30) {
             Class<?> svClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssStatusProvider", cl);
             if (svClass != null) {
-                HookApi.hookAllMethods(svClass, "lambda$onReportSvStatus$2", new HookApi.MethodHook() {
+                HookApi.MethodHook svLambdaHook = new HookApi.MethodHook() {
                     @Override
                     protected void beforeHookedMethod(HookApi.MethodHookParam param) {
                         try {
@@ -611,23 +633,47 @@ public final class SystemServerHooks {
                             if (!cur.isPackageTargeted(pkg)) return;
 
                             GnssStatus orig = (GnssStatus) param.args[0];
-                            int used = 0;
-                            if (orig != null) {
-                                int cnt = orig.getSatelliteCount();
-                                for (int i = 0; i < cnt; i++) {
-                                    if (orig.usedInFix(i)) used++;
-                                }
-                            }
-                            if (used < 4) {
+                            if (countUsedSatellites(orig) < 4) {
                                 param.args[0] = buildSyntheticGnssStatus();
                             }
                         } catch (Throwable t) {
                             HookApi.log(t);
                         }
                     }
-                });
+                };
+                boolean hookedLambda = false;
+                for (Method m : svClass.getDeclaredMethods()) {
+                    Class<?>[] pts = m.getParameterTypes();
+                    if (pts.length == 2 && pts[0] == GnssStatus.class
+                            && listenerOpClass != null && listenerOpClass.isAssignableFrom(m.getReturnType())) {
+                        HookApi.hookMethod(m, svLambdaHook);
+                        hookedLambda = true;
+                    }
+                }
+                if (!hookedLambda) {
+                    HookApi.hookAllMethods(svClass, "onReportSvStatus", new HookApi.MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                            SimState cur = sState;
+                            if (!cur.active || !cur.globalMode || param.args.length < 1) return;
+                            if (param.args[0] instanceof GnssStatus && countUsedSatellites((GnssStatus) param.args[0]) < 4) {
+                                param.args[0] = buildSyntheticGnssStatus();
+                            }
+                        }
+                    });
+                }
             }
         }
+    }
+
+    private static int countUsedSatellites(GnssStatus orig) {
+        if (orig == null) return 0;
+        int used = 0;
+        int cnt = orig.getSatelliteCount();
+        for (int i = 0; i < cnt; i++) {
+            if (orig.usedInFix(i)) used++;
+        }
+        return used;
     }
 
     private static GnssStatus buildSyntheticGnssStatus() {
@@ -660,9 +706,8 @@ public final class SystemServerHooks {
             protected void afterHookedMethod(HookApi.MethodHookParam param) {
                 try {
                     SimState cur = sState;
-                    if (!cur.active || !cur.wifiEnabled || param.args.length < 1) return;
-                    String pkg = (String) param.args[0];
-                    if (!cur.isPackageTargeted(pkg)) return;
+                    if (!cur.active || !cur.wifiEnabled) return;
+                    if (!isWifiRequestTargeted(cur, param.args)) return;
                     WifiInfo fake = buildFakeWifiInfo(cur);
                     if (fake != null) param.setResult(fake);
                 } catch (Throwable t) {
@@ -676,12 +721,98 @@ public final class SystemServerHooks {
             protected void afterHookedMethod(HookApi.MethodHookParam param) {
                 try {
                     SimState cur = sState;
-                    if (!cur.active || !cur.wifiEnabled || param.args.length < 1) return;
-                    String pkg = (String) param.args[0];
-                    if (!cur.isPackageTargeted(pkg)) return;
-                    param.setResult(new ParceledListSlice<>(buildFakeScanResults(cur)));
+                    if (!cur.active || !cur.wifiEnabled) return;
+                    if (!isWifiRequestTargeted(cur, param.args)) return;
+                    List<ScanResult> list = buildFakeScanResults(cur);
+                    Object slice = wrapScanResultSlice(param.method, list);
+                    if (slice != null) param.setResult(slice);
                 } catch (Throwable t) {
                     HookApi.log(t);
+                }
+            }
+        });
+    }
+
+    private static boolean isWifiRequestTargeted(SimState cur, Object[] args) {
+        if (args != null) {
+            for (Object arg : args) {
+                if (arg instanceof String) {
+                    String s = (String) arg;
+                    if (!s.isEmpty() && s.contains(".")) {
+                        return cur.isPackageTargeted(s);
+                    }
+                } else if (arg != null && arg.getClass().getName().endsWith("AttributionSource")) {
+                    try {
+                        Object p = HookApi.callMethod(arg, "getPackageName");
+                        if (p instanceof String && !((String) p).isEmpty()) {
+                            return cur.isPackageTargeted((String) p);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return cur.globalMode;
+    }
+
+    private static Object wrapScanResultSlice(Object memberObj, List<ScanResult> list) {
+        if (memberObj instanceof Method) {
+            Class<?> retType = ((Method) memberObj).getReturnType();
+            if (retType != null && retType != Object.class && retType != List.class) {
+                try {
+                    Constructor<?> ctor = retType.getConstructor(List.class);
+                    return ctor.newInstance(list);
+                } catch (Throwable ignored) {}
+            }
+        }
+        return new ParceledListSlice<>(list);
+    }
+
+    private static void hookTelephonyRegistry(ClassLoader cl) {
+        Class<?> regCls = HookApi.findClassIfExists("com.android.server.TelephonyRegistry", cl);
+        if (regCls == null) return;
+
+        HookApi.MethodHook cellInfoHook = new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.cellEnabled || !cur.globalMode || param.args == null) return;
+                for (int i = 0; i < param.args.length; i++) {
+                    if (param.args[i] instanceof List) {
+                        List<CellInfo> fake = PhoneHooks.buildFakeCellList(cur);
+                        if (fake != null) param.args[i] = fake;
+                        break;
+                    }
+                }
+            }
+        };
+        HookApi.hookAllMethods(regCls, "notifyCellInfo", cellInfoHook);
+        HookApi.hookAllMethods(regCls, "notifyCellInfoForSubscriber", cellInfoHook);
+
+        HookApi.hookAllMethods(regCls, "notifyCellLocationForSubscriber", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.cellEnabled || !cur.globalMode || param.args == null) return;
+                for (int i = 0; i < param.args.length; i++) {
+                    if (param.args[i] instanceof CellIdentity) {
+                        CellIdentity cid = PhoneHooks.buildFakeCellIdentity(cur);
+                        if (cid != null) param.args[i] = cid;
+                        break;
+                    }
+                }
+            }
+        });
+
+        HookApi.hookAllMethods(regCls, "notifyServiceStateForPhoneId", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.cellEnabled || !cur.globalMode || param.args == null) return;
+                for (int i = 0; i < param.args.length; i++) {
+                    if (param.args[i] instanceof ServiceState) {
+                        param.args[i] = PhoneHooks.buildFakeServiceState(cur, (ServiceState) param.args[i]);
+                        break;
+                    }
                 }
             }
         });

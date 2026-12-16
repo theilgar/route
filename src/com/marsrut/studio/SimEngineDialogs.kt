@@ -2,6 +2,8 @@ package com.marsrut.studio
 
 import android.app.Dialog
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -10,6 +12,15 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.telephony.CellIdentityGsm
+import android.telephony.CellIdentityLte
+import android.telephony.CellIdentityNr
+import android.telephony.CellIdentityWcdma
+import android.telephony.CellInfoGsm
+import android.telephony.CellInfoLte
+import android.telephony.CellInfoNr
+import android.telephony.CellInfoWcdma
+import android.telephony.TelephonyManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -802,6 +813,54 @@ object SimEngineDialogs {
         dlg.show()
     }
 
+    private data class ScannedWifiAp(
+        val ssid: String,
+        val bssid: String,
+        val rssi: Int,
+        val freq: Int
+    )
+
+    private data class ScannedCellTower(
+        val rat: String,
+        val mcc: Int,
+        val mnc: Int,
+        val lac: Int,
+        val ci: Long,
+        val pci: Int,
+        val dbm: Int,
+        val registered: Boolean
+    )
+
+    private fun showScannedPickerSheet(
+        ctx: Context,
+        palette: ThemePalette,
+        title: String,
+        subtitle: String,
+        rows: List<Pair<String, () -> Unit>>
+    ) {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle))
+        lateinit var dlg: Dialog
+        rows.forEachIndexed { idx, (label, onPick) ->
+            val tv = TextView(ctx).apply {
+                text = label
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f))
+                background = UiKit.roundBox(ctx, palette.cardElevated, 10f, palette.border, 1f)
+                setOnClickListener {
+                    dlg.dismiss()
+                    onPick()
+                }
+            }
+            box.addView(tv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { if (idx > 0) topMargin = UiKit.dp(ctx, 6f) })
+        }
+        dlg = UiKit.createBottomSheet(ctx, palette, box)
+        dlg.show()
+    }
+
     @Suppress("DEPRECATION")
     fun showWifiCellSpoofSheet(
         ctx: Context,
@@ -809,7 +868,8 @@ object SimEngineDialogs {
         simState: SimState,
         onSave: (
             wifiOn: Boolean, ssid: String, bssid: String, rssi: Int, freq: Int,
-            cellOn: Boolean, mcc: Int, mnc: Int, lac: Int, ci: Int, pci: Int, dbm: Int
+            cellOn: Boolean, mcc: Int, mnc: Int, lac: Int, ci: Int, pci: Int, dbm: Int,
+            mockSimOn: Boolean
         ) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -872,6 +932,48 @@ object SimEngineDialogs {
                 } catch (_: Throwable) {
                     Toast.makeText(ctx, "Wi-Fi məlumatı oxuna bilmədi", Toast.LENGTH_SHORT).show()
                 }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = UiKit.dp(ctx, 6f)
+            }
+        )
+        wifiQuickRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Yaxın Wi-Fi Skan", AppIcon.WIFI, palette.accentSoft, palette.accent, palette.accent, 10f, 10f, 6f, 12f) {
+                try {
+                    val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    runCatching { wm?.startScan() }
+                    val raw = wm?.scanResults ?: emptyList()
+                    val uniq = LinkedHashMap<String, ScannedWifiAp>()
+                    for (sr in raw.sortedByDescending { it.level }) {
+                        val sName = (if (Build.VERSION.SDK_INT >= 33) sr.wifiSsid?.toString()?.trim('"') else sr.SSID?.trim('"')) ?: sr.SSID?.trim('"') ?: ""
+                        val bMac = sr.BSSID ?: ""
+                        if (bMac.isBlank()) continue
+                        val key = "${sName}|$bMac"
+                        if (!uniq.containsKey(key)) {
+                            uniq[key] = ScannedWifiAp(sName.ifBlank { "<gizli SSID>" }, bMac, sr.level, sr.frequency)
+                        }
+                        if (uniq.size >= 25) break
+                    }
+                    if (uniq.isEmpty()) {
+                        Toast.makeText(ctx, "Yaxınlıqda Wi-Fi tapılmadı (GPS və Wi-Fi-ın açıq olduğuna əmin olun)", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val items = uniq.values.map { ap ->
+                            "${ap.ssid}  (${ap.rssi} dBm · ${ap.freq} MHz)\n${ap.bssid}" to {
+                                if (ap.ssid != "<gizli SSID>") etSsid.setText(ap.ssid)
+                                etBssid.setText(ap.bssid)
+                                etRssi.setText(ap.rssi.toString())
+                                etFreq.setText(ap.freq.toString())
+                                swWifi.isChecked = true
+                                Toast.makeText(ctx, "Wi-Fi seçildi: ${ap.ssid}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        showScannedPickerSheet(ctx, palette, "Yaxın Wi-Fi Şəbəkələri", "Tətbiq etmək üçün bir giriş seçin", items)
+                    }
+                } catch (_: SecurityException) {
+                    Toast.makeText(ctx, "Wi-Fi skan üçün Konum (Location) icazəsi lazımdır", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(ctx, "Wi-Fi skanı alına bilmədi", Toast.LENGTH_SHORT).show()
+                }
             }
         )
         box.addView(wifiQuickRow)
@@ -932,6 +1034,114 @@ object SimEngineDialogs {
         row2.addView(etDbm, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f))
         box.addView(row2)
 
+        val cellScanRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(ctx, 8f), 0, 4.let { UiKit.dp(ctx, it.toFloat()) })
+        }
+        cellScanRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Hazırkı Cell Skan", AppIcon.GPS, palette.infoSoft, palette.info, palette.info, 10f, 10f, 6f, 12f) {
+                try {
+                    val tm = ctx.applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                    val cells = tm?.allCellInfo ?: emptyList()
+                    val parsed = ArrayList<ScannedCellTower>()
+                    for (ciObj in cells) {
+                        when (ciObj) {
+                            is CellInfoLte -> {
+                                val id: CellIdentityLte = ciObj.cellIdentity
+                                val mcc = (if (Build.VERSION.SDK_INT >= 28) id.mccString?.toIntOrNull() else null) ?: id.mcc
+                                val mnc = (if (Build.VERSION.SDK_INT >= 28) id.mncString?.toIntOrNull() else null) ?: id.mnc
+                                if (mcc in 100..999 && id.ci in 1 until Int.MAX_VALUE) {
+                                    parsed.add(ScannedCellTower("LTE", mcc, mnc.coerceIn(0, 999),
+                                        id.tac.coerceAtLeast(1), id.ci.toLong(), id.pci.coerceIn(0, 503),
+                                        ciObj.cellSignalStrength.dbm.coerceIn(-130, -40), ciObj.isRegistered))
+                                }
+                            }
+                            is CellInfoGsm -> {
+                                val id: CellIdentityGsm = ciObj.cellIdentity
+                                val mcc = (if (Build.VERSION.SDK_INT >= 28) id.mccString?.toIntOrNull() else null) ?: id.mcc
+                                val mnc = (if (Build.VERSION.SDK_INT >= 28) id.mncString?.toIntOrNull() else null) ?: id.mnc
+                                if (mcc in 100..999 && id.cid in 1 until Int.MAX_VALUE) {
+                                    parsed.add(ScannedCellTower("GSM", mcc, mnc.coerceIn(0, 999),
+                                        id.lac.coerceAtLeast(1), id.cid.toLong(), id.bsic.coerceIn(0, 503),
+                                        ciObj.cellSignalStrength.dbm.coerceIn(-130, -40), ciObj.isRegistered))
+                                }
+                            }
+                            is CellInfoWcdma -> {
+                                val id: CellIdentityWcdma = ciObj.cellIdentity
+                                val mcc = (if (Build.VERSION.SDK_INT >= 28) id.mccString?.toIntOrNull() else null) ?: id.mcc
+                                val mnc = (if (Build.VERSION.SDK_INT >= 28) id.mncString?.toIntOrNull() else null) ?: id.mnc
+                                if (mcc in 100..999 && id.cid in 1 until Int.MAX_VALUE) {
+                                    parsed.add(ScannedCellTower("WCDMA", mcc, mnc.coerceIn(0, 999),
+                                        id.lac.coerceAtLeast(1), id.cid.toLong(), id.psc.coerceIn(0, 511),
+                                        ciObj.cellSignalStrength.dbm.coerceIn(-130, -40), ciObj.isRegistered))
+                                }
+                            }
+                            else -> {
+                                if (Build.VERSION.SDK_INT >= 29 && ciObj is CellInfoNr) {
+                                    val id = ciObj.cellIdentity as? CellIdentityNr
+                                    if (id != null) {
+                                        val mcc = id.mccString?.toIntOrNull() ?: 0
+                                        val mnc = id.mncString?.toIntOrNull() ?: 0
+                                        if (mcc in 100..999 && id.nci > 0L) {
+                                            parsed.add(ScannedCellTower("5G-NR", mcc, mnc.coerceIn(0, 999),
+                                                id.tac.coerceAtLeast(1), id.nci and 0x7FFFFFFFL, id.pci.coerceIn(0, 1007),
+                                                ciObj.cellSignalStrength.dbm.coerceIn(-130, -40), ciObj.isRegistered))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (parsed.isEmpty()) {
+                        Toast.makeText(ctx, "Hazırkı baza stansiyası tapılmadı (Konum/SIM yoxlayın)", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val sorted = parsed.sortedWith(compareByDescending<ScannedCellTower> { it.registered }.thenByDescending { it.dbm }).take(20)
+                        val applyTower: (ScannedCellTower) -> Unit = { tw ->
+                            etMcc.setText(tw.mcc.toString())
+                            etMnc.setText(tw.mnc.toString())
+                            etLac.setText(tw.lac.toString())
+                            etCi.setText(tw.ci.toString())
+                            etPci.setText(tw.pci.toString())
+                            etDbm.setText(tw.dbm.toString())
+                            swCell.isChecked = true
+                        }
+                        if (sorted.size == 1) {
+                            applyTower(sorted[0])
+                            Toast.makeText(ctx, "Cell götürüldü: ${sorted[0].rat} ${sorted[0].mcc}/${sorted[0].mnc}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val items = sorted.map { tw ->
+                                val tag = if (tw.registered) " [Aktiv]" else ""
+                                "${tw.rat}$tag · ${tw.mcc}/${tw.mnc} · TAC/LAC ${tw.lac}\nCI: ${tw.ci} · PCI: ${tw.pci} · ${tw.dbm} dBm" to {
+                                    applyTower(tw)
+                                    Toast.makeText(ctx, "Cell seçildi: ${tw.rat} CI=${tw.ci}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            showScannedPickerSheet(ctx, palette, "Hazırkı Mobil Qüllələr", "Tətbiq etmək üçün qüllə seçin", items)
+                        }
+                    }
+                } catch (_: SecurityException) {
+                    Toast.makeText(ctx, "Cell skan üçün Konum və Telefon icazəsi lazımdır", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(ctx, "Cell məlumatı alına bilmədi", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+        box.addView(cellScanRow)
+
+        val swMockSim = Switch(ctx).apply {
+            text = "Mock SIM (Operator & SIM State Spoof)"
+            setTextColor(palette.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            isChecked = simState.mockSimEnabled
+            setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 4f))
+        }
+        box.addView(swMockSim)
+        box.addView(TextView(ctx).apply {
+            text = "SIM kart olmasa belə com.android.phone üzərindən SIM_STATE_READY və seçilmiş MCC/MNC operatoru təqdim edər."
+            setTextColor(palette.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        })
+
         lateinit var dlg: Dialog
         val btnRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -956,10 +1166,72 @@ object SimEngineDialogs {
                     (etLac.text.toString().toIntOrNull() ?: 10421).coerceAtLeast(1),
                     (etCi.text.toString().toIntOrNull() ?: 28491021).coerceAtLeast(1),
                     (etPci.text.toString().toIntOrNull() ?: 142).coerceIn(0, 503),
-                    (etDbm.text.toString().toIntOrNull() ?: -87).coerceIn(-125, -45)
+                    (etDbm.text.toString().toIntOrNull() ?: -87).coerceIn(-125, -45),
+                    swMockSim.isChecked
                 )
             },
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.3f)
+        )
+        box.addView(btnRow)
+        dlg = UiKit.createBottomSheet(ctx, palette, box)
+        dlg.show()
+    }
+
+    fun showExternalApiSheet(
+        ctx: Context,
+        palette: ThemePalette,
+        enabled: Boolean,
+        onToggle: (Boolean) -> Unit
+    ) {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.makeModalHeader(
+            ctx, palette,
+            "Xarici API (ADB / Tasker)",
+            "Komanda sətri və ya avtomatlaşdırma tətbiqləri ilə canlı koordinat idarəsi"
+        ))
+
+        val swApi = Switch(ctx).apply {
+            text = "Xarici Intent API Aktiv (ExternalApiReceiver)"
+            setTextColor(palette.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            isChecked = enabled
+            setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 8f))
+        }
+        box.addView(swApi)
+
+        val sampleSetCmd = "adb shell am broadcast -a com.marsrut.studio.API_SET_LOCATION " +
+            "-n com.marsrut.studio/.ipc.ExternalApiReceiver " +
+            "--es lat 40.409264 --es lon 49.867092 --es alt 28 --es speed 5.0"
+        val sampleStopCmd = "adb shell am broadcast -a com.marsrut.studio.API_STOP " +
+            "-n com.marsrut.studio/.ipc.ExternalApiReceiver"
+
+        box.addView(TextView(ctx).apply {
+            text = "Konum vermək üçün:\n$sampleSetCmd\n\nDayandırmaq üçün:\n$sampleStopCmd"
+            setTextColor(palette.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f))
+            background = UiKit.roundBox(ctx, palette.cardElevated, 10f, palette.border, 1f)
+        })
+
+        lateinit var dlg: Dialog
+        val btnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(ctx, 14f), 0, 0)
+        }
+        btnRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Nümunəni Kopyala", AppIcon.COPY, palette.cardElevated, palette.text) {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("MarsrutAPI", sampleSetCmd))
+                Toast.makeText(ctx, "ADB əmri kopyalandı", Toast.LENGTH_SHORT).show()
+            },
+            LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+        )
+        btnRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+                dlg.dismiss()
+                onToggle(swApi.isChecked)
+            },
+            LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f)
         )
         box.addView(btnRow)
         dlg = UiKit.createBottomSheet(ctx, palette, box)
