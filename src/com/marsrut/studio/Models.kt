@@ -146,7 +146,11 @@ data class SimUiStatus(
     val fixedALat: Double = 40.409264,
     val fixedALon: Double = 49.867092,
     val fixedALabel: String = "Bakı · Mərkəz",
-    val savedLocations: List<SavedLocationItem> = emptyList()
+    val savedLocations: List<SavedLocationItem> = emptyList(),
+    val batteryOptIgnored: Boolean = false,
+    val bgLocationGranted: Boolean = true,
+    val notifGranted: Boolean = true,
+    val overlayGranted: Boolean = false
 )
 
 /** Simple saved single-point location displayed on the Konum tab. */

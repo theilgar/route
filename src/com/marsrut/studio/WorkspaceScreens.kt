@@ -46,10 +46,12 @@ interface WorkspaceCallbacks {
     fun onStartDefaultSimulation()
     fun onOpenNavPlanner()
     fun onOpenAddPointA()
+    fun onSelectSavedPointA(lat: Double, lon: Double, label: String)
     fun onStartPointA(lat: Double, lon: Double, label: String)
     fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String)
     fun onRenameSavedPointA(lat: Double, lon: Double, curName: String)
     fun onDeleteSavedPointA(lat: Double, lon: Double)
+    fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>)
     fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String)
     fun onPauseResumeSimulation()
     fun onStopSimulation()
@@ -66,6 +68,7 @@ interface WorkspaceCallbacks {
     fun onOpenStepSpoofConfig()
     fun onOpenWifiCellConfig()
     fun onOpenExternalApiConfig()
+    fun onOpenBackgroundProtectionConfig()
     fun onRefreshEngineStatus()
     fun onRequestRootAccess()
 }
@@ -83,6 +86,8 @@ class WorkspaceScreens(
     private var currentTab = 0 // 0 = Konum, 1 = Marşrutlar, 2 = Fayl (.bak), 3 = Ayarlar
     private var batchMode = false
     private val selectedBatchIds = mutableSetOf<String>()
+    private var locBatchMode = false
+    private val selectedLocKeys = mutableSetOf<String>()
     private var routeSearchQuery = ""
     private var discoveredGeminiModels: List<String> = emptyList()
     private var lastUndoCounts: Map<String, Int> = emptyMap()
@@ -257,6 +262,19 @@ class WorkspaceScreens(
         }.start()
     }
 
+    fun currentTabIndex(): Int = currentTab
+
+    private fun locKey(lat: Double, lon: Double): String = "%.5f,%.5f".format(java.util.Locale.US, lat, lon)
+
+    fun exitLocationBatchModeIfActive(state: AppState): Boolean {
+        if (!locBatchMode) return false
+        locBatchMode = false
+        selectedLocKeys.clear()
+        lastRenderStructureKey = ""
+        render(state, lastUndoCounts, lastSimStatus)
+        return true
+    }
+
     fun exitBatchModeIfActive(state: AppState): Boolean {
         if (!batchMode) return false
         batchMode = false
@@ -365,6 +383,8 @@ class WorkspaceScreens(
             append(prof.routes.sumOf { it.name.hashCode() + it.points.size }).append('|')
             append(undoCounts.entries.sumOf { it.key.hashCode() * 31 + it.value }).append('|')
             append(batchMode).append('|').append(selectedBatchIds.size).append('|')
+            append(locBatchMode).append('|').append(selectedLocKeys.size).append('|')
+            append(selectedLocKeys.sumOf { it.hashCode() }).append('|')
             append(routeSearchQuery).append('|')
             append(favLocations.size).append('|')
             append(favLocations.sumOf { it.name.hashCode() * 31 + (it.lat * 1e5).toInt() + (it.lon * 1e5).toInt() }).append('|')
@@ -383,7 +403,11 @@ class WorkspaceScreens(
             append(simStatus.updateIntervalMs).append('|').append(simStatus.jitterEnabled).append('|')
             append(simStatus.routeCompleteAlert).append('|').append(simStatus.routeCompleteSoundUri).append('|')
             append(simStatus.routeCompleteSoundTitle).append('|').append(simStatus.routeCompleteVolumePct).append('|')
-            append(simStatus.routeCompleteVibrate)
+            append(simStatus.routeCompleteVibrate).append('|')
+            append(simStatus.batteryOptIgnored).append('|')
+            append(simStatus.bgLocationGranted).append('|')
+            append(simStatus.notifGranted).append('|')
+            append(simStatus.overlayGranted)
         }
 
         if (structKey == lastRenderStructureKey && currentTab <= 1) {
@@ -569,6 +593,19 @@ class WorkspaceScreens(
                 unifiedTopBar.addView(
                     UiKit.makeChipButton(ctx, palette, "Xəritə", AppIcon.GPS, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                         cb.onPickSavedPointAOnMap(curLat, curLon, curLabel)
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) }
+                )
+                unifiedTopBar.addView(
+                    UiKit.makeCircleIconButton(
+                        ctx, palette, if (locBatchMode) AppIcon.CLOSE else AppIcon.LIST_CHECK, 38f,
+                        if (locBatchMode) palette.accent else palette.cardElevated,
+                        if (locBatchMode) 0xFFFFFFFF.toInt() else palette.textMuted,
+                        if (locBatchMode) 0 else palette.border
+                    ) {
+                        locBatchMode = !locBatchMode
+                        if (!locBatchMode) selectedLocKeys.clear()
+                        render(state, lastUndoCounts)
                     }
                 )
             }
@@ -819,16 +856,16 @@ class WorkspaceScreens(
                 ?: "Konum Hazırdır"
         }
 
+        val canOpenLiveMap = simStatus.active || (!isKonumSection && prof.routes.isNotEmpty())
         val topTapZone = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            isClickable = true
-            isFocusable = true
+            isClickable = canOpenLiveMap
+            isFocusable = canOpenLiveMap
             setOnClickListener {
-                if (!simStatus.routePlaying && isKonumSection) cb.onPickSavedPointAOnMap(curLat, curLon, curLabel)
-                else cb.onOpenActiveLiveTarget()
+                if (canOpenLiveMap) cb.onOpenActiveLiveTarget()
             }
         }
-        UiKit.attachPressSpring(topTapZone, 0.985f)
+        if (canOpenLiveMap) UiKit.attachPressSpring(topTapZone, 0.985f)
 
         val hdrRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -866,7 +903,7 @@ class WorkspaceScreens(
         ), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = UiKit.dp(ctx, 6f)
         })
-        if (simStatus.active || isKonumSection || prof.routes.isNotEmpty()) {
+        if (canOpenLiveMap) {
             hdrRow.addView(TextView(ctx).apply {
                 text = "Xəritə"
                 setTextColor(palette.accent)
@@ -1079,8 +1116,8 @@ class WorkspaceScreens(
             UiKit.dp(ctx, 96f) + bottomInsetPx
         )
 
-        val curLat = if (simStatus.active) simStatus.lat else simStatus.fixedALat
-        val curLon = if (simStatus.active) simStatus.lon else simStatus.fixedALon
+        val curLat = if (simStatus.hasFixedA) simStatus.fixedALat else simStatus.lat
+        val curLon = if (simStatus.hasFixedA) simStatus.fixedALon else simStatus.lon
         val curLabel = if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteName.isNotBlank()) {
             simStatus.activeRouteName
         } else {
@@ -1089,6 +1126,117 @@ class WorkspaceScreens(
 
         val heroCard = buildUnifiedLiveCard(palette, prof, simStatus, curLat, curLon, curLabel, isKonumSection = true)
         locBody.addView(heroCard)
+
+        val missingBgPerms = !simStatus.batteryOptIgnored || !simStatus.bgLocationGranted || !simStatus.notifGranted
+        if (missingBgPerms) {
+            val warnCard = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.rippleBox(ctx, palette.warningSoft, palette.ripple, 14f, palette.warning, 0.9f)
+                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { cb.onOpenBackgroundProtectionConfig() }
+            }
+            warnCard.addView(ImageView(ctx).apply {
+                setImageDrawable(VectorIconDrawable(AppIcon.SHIELD, palette.warning, 2.0f))
+            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f)).apply { marginEnd = UiKit.dp(ctx, 9f) })
+            warnCard.addView(TextView(ctx).apply {
+                text = "Arxa fonda bağlanmamaq üçün batareya & icazələri aktiv edin"
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+            })
+            warnCard.addView(UiKit.makeBadge(ctx, "Aç", palette.warning, 0xFFFFFFFF.toInt(), 99f))
+            locBody.addView(warnCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(ctx, 10f)
+            })
+        }
+
+        val favKeys = favLocations.map { locKey(it.lat, it.lon) }.toSet()
+        selectedLocKeys.retainAll(favKeys)
+        if (favLocations.isEmpty()) {
+            locBatchMode = false
+            selectedLocKeys.clear()
+        }
+
+        if (locBatchMode) {
+            val batchOuter = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.roundBox(ctx, palette.cardElevated, 14f, palette.accent, 0.9f)
+                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f))
+            }
+            val topBatchRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topBatchRow.addView(TextView(ctx).apply {
+                text = "${selectedLocKeys.size} konum seçilib"
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            topBatchRow.addView(
+                UiKit.makeChipButton(ctx, palette, "Hamısı", null, palette.surface, palette.text, 0, 9f, 9f, 5f, 12f) {
+                    if (selectedLocKeys.size == favLocations.size) selectedLocKeys.clear()
+                    else selectedLocKeys.addAll(favKeys)
+                    render(state, lastUndoCounts)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) }
+            )
+            if (selectedLocKeys.isNotEmpty()) {
+                val chosenItems = favLocations.filter { selectedLocKeys.contains(locKey(it.lat, it.lon)) }
+                topBatchRow.addView(
+                    UiKit.makeChipButton(ctx, palette, "Sil", AppIcon.TRASH, palette.danger, 0xFFFFFFFF.toInt(), 0, 9f, 9f, 5f, 11.8f) {
+                        cb.onDeleteSavedPointsBatch(chosenItems)
+                    }
+                )
+            }
+            batchOuter.addView(topBatchRow)
+
+            if (selectedLocKeys.size == 1) {
+                val singleItem = favLocations.firstOrNull { selectedLocKeys.contains(locKey(it.lat, it.lon)) }
+                if (singleItem != null) {
+                    val singleActions = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, UiKit.dp(ctx, 8f), 0, 0)
+                    }
+                    val actLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 6f) }
+                    val actLast = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    singleActions.addView(
+                        UiKit.makeChipButton(ctx, palette, "Adını Dəyiş", AppIcon.EDIT, palette.surface, palette.text, palette.border, 9f, 7f, 5.5f, 11.2f) {
+                            locBatchMode = false
+                            selectedLocKeys.clear()
+                            cb.onRenameSavedPointA(singleItem.lat, singleItem.lon, singleItem.name)
+                        },
+                        actLp
+                    )
+                    singleActions.addView(
+                        UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent, 9f, 7f, 5.5f, 11.2f) {
+                            locBatchMode = false
+                            selectedLocKeys.clear()
+                            cb.onOpenGoToBFromPointA(singleItem.lat, singleItem.lon, singleItem.name)
+                        },
+                        actLp
+                    )
+                    singleActions.addView(
+                        UiKit.makeChipButton(ctx, palette, "Xəritə", AppIcon.GPS, palette.infoSoft, palette.info, palette.info, 9f, 7f, 5.5f, 11.2f) {
+                            locBatchMode = false
+                            selectedLocKeys.clear()
+                            cb.onPickSavedPointAOnMap(singleItem.lat, singleItem.lon, singleItem.name)
+                        },
+                        actLast
+                    )
+                    batchOuter.addView(singleActions)
+                }
+            }
+            locBody.addView(batchOuter, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(ctx, 10f)
+            })
+        }
 
         // Saved Simple Locations List ("Saxlanmış A Nöqtələri")
         val secHdr = LinearLayout(ctx).apply {
@@ -1119,7 +1267,7 @@ class WorkspaceScreens(
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             })
             emptyLoc.addView(TextView(ctx).apply {
-                text = "Sabit durmaq istədiyiniz ünvanı əlavə edin, sonra istənilən B ünvanına gedin."
+                text = "Sabit durmaq istədiyiniz ünvanı əlavə edin, sonra Başlat və ya B ünvanına keçid edin."
                 setTextColor(palette.textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
                 gravity = Gravity.CENTER
@@ -1131,31 +1279,81 @@ class WorkspaceScreens(
             locBody.addView(emptyLoc)
         } else {
             for (item in favLocations) {
+                val k = locKey(item.lat, item.lon)
                 val isCurrentFixed = simStatus.active &&
                     kotlin.math.abs(simStatus.lat - item.lat) < 0.0002 &&
                     kotlin.math.abs(simStatus.lon - item.lon) < 0.0002
-                val isPrefSelected = !simStatus.active && simStatus.hasFixedA &&
+                val isPrefSelected = simStatus.hasFixedA &&
                     kotlin.math.abs(simStatus.fixedALat - item.lat) < 0.0002 &&
                     kotlin.math.abs(simStatus.fixedALon - item.lon) < 0.0002
-                val stroke = if (isCurrentFixed) palette.accent else palette.border
-                val bg = if (isCurrentFixed) palette.accentSoft else palette.card
+                val isBatchChecked = locBatchMode && selectedLocKeys.contains(k)
+                val stroke = when {
+                    isBatchChecked || isCurrentFixed || isPrefSelected -> palette.accent
+                    else -> palette.border
+                }
+                val bg = if (isCurrentFixed || isBatchChecked) palette.accentSoft else palette.card
 
                 val rowCard = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = UiKit.rippleBox(ctx, bg, palette.ripple, 14f, stroke, if (isCurrentFixed || isPrefSelected) 1.2f else 0.8f)
-                    setPadding(UiKit.dp(ctx, 13f), UiKit.dp(ctx, 11f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 11f))
+                    background = UiKit.rippleBox(ctx, bg, palette.ripple, 14f, stroke, if (isCurrentFixed || isPrefSelected || isBatchChecked) 1.2f else 0.8f)
+                    setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f))
                     isClickable = true
                     isFocusable = true
-                    setOnClickListener { cb.onStartPointA(item.lat, item.lon, item.name) }
+                    isLongClickable = true
+                    setOnClickListener {
+                        if (locBatchMode) {
+                            if (selectedLocKeys.contains(k)) selectedLocKeys.remove(k)
+                            else selectedLocKeys.add(k)
+                            render(state, lastUndoCounts)
+                        } else {
+                            cb.onSelectSavedPointA(item.lat, item.lon, item.name)
+                        }
+                    }
+                    setOnLongClickListener { v ->
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        v.animate().cancel()
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        if (!locBatchMode) {
+                            locBatchMode = true
+                            selectedLocKeys.clear()
+                        }
+                        if (!selectedLocKeys.contains(k)) {
+                            selectedLocKeys.add(k)
+                        }
+                        render(state, lastUndoCounts)
+                        true
+                    }
                 }
                 UiKit.attachPressSpring(rowCard, 0.985f)
 
+                if (locBatchMode) {
+                    rowCard.addView(CheckBox(ctx).apply {
+                        isChecked = selectedLocKeys.contains(k)
+                        buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                        setOnClickListener {
+                            if (isChecked) selectedLocKeys.add(k) else selectedLocKeys.remove(k)
+                            render(state, lastUndoCounts)
+                        }
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = UiKit.dp(ctx, 8f)
+                    })
+                } else {
+                    val indicator = FrameLayout(ctx).apply {
+                        background = UiKit.roundBox(ctx, if (isCurrentFixed || isPrefSelected) palette.accentSoft else palette.cardElevated, 11f)
+                        addView(ImageView(ctx).apply {
+                            setImageDrawable(VectorIconDrawable(AppIcon.GPS, if (isCurrentFixed || isPrefSelected) palette.accent else palette.textMuted, 2.0f))
+                        }, FrameLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f), Gravity.CENTER))
+                    }
+                    rowCard.addView(indicator, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply {
+                        marginEnd = UiKit.dp(ctx, 11f)
+                    })
+                }
+
                 val col = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = UiKit.dp(ctx, 8f)
-                    }
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 val titleLine = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 titleLine.addView(TextView(ctx).apply {
@@ -1168,11 +1366,13 @@ class WorkspaceScreens(
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 if (isCurrentFixed) {
-                    titleLine.addView(UiKit.makeBadge(ctx, "İŞLƏYİR", palette.accent, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    val b = UiKit.makeBadge(ctx, "İŞLƏYİR", palette.accent, 0xFFFFFFFF.toInt(), 99f)
+                    UiKit.startPulseLoop(b)
+                    titleLine.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = UiKit.dp(ctx, 6f)
                     })
                 } else if (isPrefSelected) {
-                    titleLine.addView(UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.cardElevated, palette.textMuted, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    titleLine.addView(UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.cardElevated, palette.accent, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = UiKit.dp(ctx, 6f)
                     })
                 }
@@ -1185,64 +1385,11 @@ class WorkspaceScreens(
                 })
                 rowCard.addView(col)
 
-                rowCard.addView(
-                    UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent, 10f, 9f, 5.5f, 11.2f) {
-                        cb.onOpenGoToBFromPointA(item.lat, item.lon, item.name)
-                    },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = UiKit.dp(ctx, 4f)
-                    }
-                )
-                rowCard.addView(
-                    UiKit.makeCircleIconButton(ctx, palette, AppIcon.TRASH, 32f, palette.dangerSoft, palette.danger, 0) {
-                        cb.onDeleteSavedPointA(item.lat, item.lon)
-                    },
-                    LinearLayout.LayoutParams(UiKit.dp(ctx, 32f), UiKit.dp(ctx, 32f)).apply {
-                        marginEnd = UiKit.dp(ctx, 2f)
-                    }
-                )
-                rowCard.addView(
-                    UiKit.makeCircleIconButton(ctx, palette, AppIcon.MORE, 32f, Color.TRANSPARENT, palette.textMuted, 0) {
-                        showSavedPointActionsMenu(palette, item)
-                    }
-                )
                 locBody.addView(rowCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = UiKit.dp(ctx, 8f)
                 })
             }
         }
-    }
-
-    private fun showSavedPointActionsMenu(palette: ThemePalette, item: SavedLocationItem) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, item.name.ifBlank { "Sabit A Nöqtəsi" }, "%.6f, %.6f".format(java.util.Locale.US, item.lat, item.lon)))
-        box.addView(UiKit.makeDivider(ctx, palette, 8f))
-        lateinit var dlg: android.app.Dialog
-        fun addMenuRow(lbl: String, ico: AppIcon, tint: Int, bg: Int, onAct: () -> Unit) {
-            box.addView(UiKit.makeChipButton(ctx, palette, lbl, ico, bg, tint, 0, 12f, 14f, 10f, 13.5f) {
-                dlg.dismiss()
-                onAct()
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiKit.dp(ctx, 8f)
-            })
-        }
-        addMenuRow("Sabit A kimi Başlat", AppIcon.PLAY, palette.accent, palette.accentSoft) {
-            cb.onStartPointA(item.lat, item.lon, item.name)
-        }
-        addMenuRow("Buradan B ünvanına Get", AppIcon.BRANCH, palette.accent, palette.accentSoft) {
-            cb.onOpenGoToBFromPointA(item.lat, item.lon, item.name)
-        }
-        addMenuRow("Xəritədə Göstər", AppIcon.GPS, palette.info, palette.infoSoft) {
-            cb.onPickSavedPointAOnMap(item.lat, item.lon, item.name)
-        }
-        addMenuRow("Adını Dəyişdir", AppIcon.EDIT, palette.text, palette.cardElevated) {
-            cb.onRenameSavedPointA(item.lat, item.lon, item.name)
-        }
-        addMenuRow("Siyahıdan Sil", AppIcon.TRASH, palette.danger, palette.dangerSoft) {
-            cb.onDeleteSavedPointA(item.lat, item.lon)
-        }
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
     }
 
     // ---------------------------------------------------------------------
@@ -1687,6 +1834,21 @@ class WorkspaceScreens(
                 if (simStatus.rootUidGranted) palette.accent else palette.textMuted,
                 false
             ) { cb.onRequestRootAccess() })
+            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+            val bgOk = simStatus.batteryOptIgnored && simStatus.bgLocationGranted && simStatus.notifGranted
+            val missingParts = listOfNotNull(
+                if (!simStatus.batteryOptIgnored) "Batareya" else null,
+                if (!simStatus.bgLocationGranted) "Arxa Fon Məkan" else null,
+                if (!simStatus.notifGranted) "Bildiriş" else null
+            )
+            grp.addView(UiKit.makeSettingsRow(
+                ctx, palette, AppIcon.SHIELD,
+                "Arxa Fon Qorunması & İcazələr",
+                if (bgOk) "Batareya istisnası, arxa fon məkanı və daimi xidmət aktivdir"
+                else "Tətbiqin bağlanmaması üçün çatışmayan: ${missingParts.joinToString(", ")}",
+                if (bgOk) "Qorunur" else "${missingParts.size} Lazım",
+                if (bgOk) palette.accent else palette.warning
+            ) { cb.onOpenBackgroundProtectionConfig() })
             grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.BOLT,

@@ -90,19 +90,30 @@ public final class RootHelper {
         }
     }
 
+    /** Shared root shell snippet that grants runtime permissions and protects background execution. */
+    private static String buildBackgroundAndPermShell(String pkgRef) {
+        return "appops set " + pkgRef + " SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n"
+                + "appops set " + pkgRef + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true\n"
+                + "appops set " + pkgRef + " RUN_IN_BACKGROUND allow 2>/dev/null || true\n"
+                + "cmd deviceidle whitelist +" + pkgRef + " 2>/dev/null || true\n"
+                + "am set-standby-bucket " + pkgRef + " active 2>/dev/null || true\n"
+                + "pm grant " + pkgRef + " android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true\n"
+                + "pm grant " + pkgRef + " android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true\n"
+                + "pm grant " + pkgRef + " android.permission.ACCESS_BACKGROUND_LOCATION 2>/dev/null || true\n"
+                + "pm grant " + pkgRef + " android.permission.POST_NOTIFICATIONS 2>/dev/null || true\n";
+    }
+
     /**
-     * Triggers superuser prompt if needed and grants SYSTEM_ALERT_WINDOW,
-     * fine/coarse location, and post notifications permissions atomically.
+     * Triggers superuser prompt if needed and grants overlay, background,
+     * location, notification, and Doze-whitelist permissions atomically.
      */
     public static synchronized boolean requestRootAndGrantPermissions(Context ctx) {
         if (ctx == null) return false;
-        String pkg = ctx.getPackageName();
-        String cmd = "id -u && "
-                + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow && "
-                + "pm grant " + pkg + " android.permission.ACCESS_FINE_LOCATION 2>/dev/null; "
-                + "pm grant " + pkg + " android.permission.ACCESS_COARSE_LOCATION 2>/dev/null; "
-                + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
-                + "echo __ROOT_OK__";
+        String pkg = shQuote(ctx.getPackageName());
+        String cmd = "UID_CHECK=\"$(id -u)\"\n"
+                + "if [ \"$UID_CHECK\" != \"0\" ]; then exit 20; fi\n"
+                + buildBackgroundAndPermShell(pkg)
+                + "echo __ROOT_OK__\n";
         RootResult res = runSu(cmd, 15L);
         String out = res.output.trim();
         boolean isZeroUid = out.startsWith("0\n") || out.equals("0") || out.contains("\n0\n");
@@ -310,12 +321,7 @@ public final class RootHelper {
         sb.append("UID_CHECK=\"$(id -u)\"\n");
         sb.append("if [ \"$UID_CHECK\" != \"0\" ]; then echo \"Root UID 0 icazəsi verilmədi (uid=$UID_CHECK)\" >&2; exit 20; fi\n");
         sb.append("PKG=").append(shQuote(pkg)).append("\n");
-        sb.append("appops set \"$PKG\" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n");
-        sb.append("appops set \"$PKG\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true\n");
-        sb.append("cmd deviceidle whitelist +\"$PKG\" 2>/dev/null || true\n");
-        sb.append("pm grant \"$PKG\" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true\n");
-        sb.append("pm grant \"$PKG\" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true\n");
-        sb.append("pm grant \"$PKG\" android.permission.POST_NOTIFICATIONS 2>/dev/null || true\n");
+        sb.append(buildBackgroundAndPermShell("\"$PKG\""));
         sb.append(selinuxSwitchSnippet());
         sb.append(liveSepolicyFallbackSnippet());
         sb.append("RT=/data/local/tmp/marsrut_rt\n");

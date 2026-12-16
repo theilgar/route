@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
@@ -61,6 +62,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         private const val REQ_OVERLAY_JOYSTICK = 2004
         private const val REQ_POST_NOTIF = 2005
         private const val REQ_PICK_RINGTONE = 2006
+        private const val REQ_BG_LOCATION = 2007
+        private const val REQ_BATTERY_OPT = 2008
         private const val STATE_FILE_NAME = "workspace.json"
         private const val CRASH_FILE_NAME = "last_crash.txt"
 
@@ -86,6 +89,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private lateinit var bottomDockContainer: FrameLayout
 
     private var mapOpen = false
+    private var mapOpenedDirectlyForNav = false
     private var topInsetPx = 0
     private var bottomInsetPx = 0
     private lateinit var mapTopContainer: LinearLayout
@@ -131,13 +135,21 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             val deniedNow = intent.getBooleanExtra("mockDenied", SimForegroundService.sMockSecurityDenied)
             val sePerm = intent.getBooleanExtra("selinuxPermissive", RootHelper.sSelinuxPermissive)
             val seLbl = intent.getStringExtra("selinuxLabel") ?: RootHelper.sSelinuxModeLabel
+            val bcActive = intent.getBooleanExtra("active", false)
+            val bcLat = intent.getDoubleExtra("lat", simState.lat)
+            val bcLon = intent.getDoubleExtra("lon", simState.lon)
+            simState.active = bcActive
+            if (bcActive) {
+                simState.lat = bcLat
+                simState.lon = bcLon
+            }
             if (prevPlaying != intent.getBooleanExtra("routePlaying", false)) {
                 reloadSavedLocationsCache()
             }
             refreshSimStatusSnapshot(
-                activeOverride = intent.getBooleanExtra("active", false),
-                latOverride = intent.getDoubleExtra("lat", simState.lat),
-                lonOverride = intent.getDoubleExtra("lon", simState.lon),
+                activeOverride = bcActive,
+                latOverride = bcLat,
+                lonOverride = bcLon,
                 speedOverride = intent.getFloatExtra("speed", 0f),
                 routePlaying = intent.getBooleanExtra("routePlaying", false),
                 routePaused = intent.getBooleanExtra("routePaused", false),
@@ -243,6 +255,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onResume() {
         super.onResume()
         refreshHookCheckAsync()
+        refreshSimStatusSnapshot()
+        if (!mapOpen) {
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        }
         if (pendingOverlayJoystick && (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this))) {
             pendingOverlayJoystick = false
             executeToggleJoystickNow()
@@ -266,13 +282,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onBackPressed() {
         when {
             searchDropdown.visibility == View.VISIBLE -> searchDropdown.visibility = View.GONE
+            workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
             navPlan.active -> exitNavPlannerMode()
             editActive -> exitEditorMode()
             optPreview.active -> cancelOptimalPreview()
             mapOpen -> closeMapOverlay()
-            workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
+            workspaceScreens.exitLocationBatchModeIfActive(state) -> {}
             workspaceScreens.exitBatchModeIfActive(state) -> {}
-            else -> super.onBackPressed()
+            workspaceScreens.currentTabIndex() != 0 -> {
+                workspaceScreens.switchTab(0, state, buildUndoCountsMap(), animate = true, simStatus = simStatus)
+            }
+            else -> moveTaskToBack(true)
         }
     }
 
@@ -534,13 +554,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         optPreview = OptPreviewState()
         navPlan.active = false
         navPlan.pickTarget = MapPickTarget.NONE
+        mapOpenedDirectlyForNav = false
         searchDropdown.visibility = View.GONE
         mapOpen = false
         updateToastPosition()
         mapOverlay.animate().alpha(0f).translationY(UiKit.dpF(this, 20f)).setDuration(180).withEndAction {
             mapOverlay.visibility = View.GONE
         }.start()
-        workspaceScreens.render(state, buildUndoCountsMap())
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
     }
 
     private fun fitCameraToSelectedRoute(animate: Boolean = true) {
@@ -1155,6 +1177,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
+        if (!mapOpen) mapOpenedDirectlyForNav = true
         navPlan.active = true
         navPlan.holdAtA = prefsStore.isNavHoldAtA()
         navPlan.stayAtB = prefsStore.isNavStayAtB()
@@ -1211,6 +1234,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             navPlan.pointB = null
             navPlan.candidates = emptyList()
             navPlan.selectedIdx = 0
+        }
+        if (mapOpenedDirectlyForNav && mapOpen) {
+            closeMapOverlay()
+            return
         }
         renderBottomDock()
         syncMapOverlays()
@@ -1457,6 +1484,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
+                mapOpenedDirectlyForNav = !mapOpen
                 navPlan.active = true
                 navPlan.holdAtA = startNow
                 navPlan.pickTarget = MapPickTarget.SIMPLE_ADD_A
@@ -1466,11 +1494,20 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         )
     }
 
+    override fun onSelectSavedPointA(lat: Double, lon: Double, label: String) {
+        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
+        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
+        prefsStore.setNavPointA(lat, lon, cleanLbl)
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        showToast("Seçildi: $cleanLbl · Başlamaq üçün 'Başlat' vurun")
+    }
+
     override fun onStartPointA(lat: Double, lon: Double, label: String) {
         val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
         navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
         prefsStore.setNavPointA(lat, lon, cleanLbl)
-        startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+        startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false, promoteFavorite = false)
     }
 
     override fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String) {
@@ -1489,6 +1526,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
+                mapOpenedDirectlyForNav = !mapOpen
                 navPlan.active = true
                 navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
                 navPlan.pointB = null
@@ -1535,10 +1573,29 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
+    override fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>) {
+        if (items.isEmpty()) return
+        UiKit.showConfirmDialog(
+            this, ThemePalette.of(state.ui.theme),
+            "Seçilmiş konumları sil?",
+            "${items.size} saxlanmış konum siyahıdan silinəcək.",
+            "Sil",
+            danger = true
+        ) {
+            prefsStore.deleteFavoritesBatch(items.map { doubleArrayOf(it.lat, it.lon) })
+            workspaceScreens.exitLocationBatchModeIfActive(state)
+            reloadSavedLocationsCache()
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast("${items.size} konum silindi")
+        }
+    }
+
     override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
         editActive = false
         optPreview = OptPreviewState()
         searchPin = null
+        mapOpenedDirectlyForNav = !mapOpen
         navPlan.active = true
         navPlan.pointA = RouteWaypoint(lat, lon, label)
         if (SimForegroundService.sActiveRouteId != "__nav_ab__") {
@@ -1546,7 +1603,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             navPlan.candidates = emptyList()
             navPlan.selectedIdx = 0
         }
-        navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
+        navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = false)
         mapOverlay.post { mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.4)) }
     }
@@ -2745,13 +2802,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 MapPickTarget.SIMPLE_ADD_A -> completeSimplePickA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
                 MapPickTarget.PICK_A -> setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
                 MapPickTarget.PICK_B, MapPickTarget.SIMPLE_PICK_B -> setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
-                MapPickTarget.NONE -> {
-                    if (navPlan.pointA == null) {
-                        setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
-                    } else if (navPlan.pointB == null) {
-                        setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
-                    }
-                }
+                MapPickTarget.NONE -> Unit
             }
             return
         }
@@ -3506,6 +3557,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_BATTERY_OPT) {
+            refreshSimStatusSnapshot()
+            if (!mapOpen) workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            if (isBatteryOptimizationIgnored()) {
+                showToast("Batareya optimizasiyası söndürüldü — arxa fon qorunur")
+            }
+            return
+        }
         if (requestCode == REQ_PICK_RINGTONE) {
             if (resultCode != RESULT_OK || data == null) return
             val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
@@ -3704,6 +3763,67 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             } else {
                 openAppNotificationSettings()
             }
+        } else if (requestCode == REQ_BG_LOCATION) {
+            refreshSimStatusSnapshot()
+            if (!mapOpen) workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                showToast("Arxa fon məkan icazəsi aktivləşdirildi")
+            } else {
+                openAppBatterySettings()
+            }
+        }
+    }
+
+    private fun isBatteryOptimizationIgnored(): Boolean {
+        if (Build.VERSION.SDK_INT < 23) return true
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+    }
+
+    private fun isBgLocationGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return true
+        return checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isNotifPermissionGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestBatteryOptimizationExempt() {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, REQ_BATTERY_OPT)
+        } catch (_: Exception) {
+            openAppBatterySettings()
+        }
+    }
+
+    private fun openAppBatterySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } catch (_: Exception) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+    }
+
+    private fun requestBackgroundLocationPermission() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_ENGINE_LOCATION)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            } catch (_: Exception) {
+                openAppBatterySettings()
+            }
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
         }
     }
 
@@ -3776,8 +3896,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (Build.VERSION.SDK_INT >= 33 && !notifPermissionAsked) {
             notifPermissionAsked = true
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2005)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIF)
             }
+        }
+        if (!isBatteryOptimizationIgnored() && !prefsStore.isBgPermissionPrompted()) {
+            prefsStore.setBgPermissionPrompted(true)
+            requestBatteryOptimizationExempt()
         }
         action()
     }
@@ -3938,14 +4062,26 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             routeCompleteVolumePct = prefsStore.getRouteCompleteVolumePct(),
             routeCompleteVibrate = prefsStore.isRouteCompleteVibrateEnabled(),
             hasFixedA = prefsStore.hasNavPointA() || isActive,
-            fixedALat = if (isActive) curLat else if (prefsStore.hasNavPointA()) prefsStore.getNavPointALat() else simState.lat,
-            fixedALon = if (isActive) curLon else if (prefsStore.hasNavPointA()) prefsStore.getNavPointALon() else simState.lon,
+            fixedALat = when {
+                prefsStore.hasNavPointA() -> prefsStore.getNavPointALat()
+                isActive -> curLat
+                else -> simState.lat
+            },
+            fixedALon = when {
+                prefsStore.hasNavPointA() -> prefsStore.getNavPointALon()
+                isActive -> curLon
+                else -> simState.lon
+            },
             fixedALabel = when {
-                isActive && !routePlaying && activeRouteName.isNotBlank() -> activeRouteName
                 prefsStore.hasNavPointA() -> prefsStore.getNavPointALabel()
+                isActive && !routePlaying && activeRouteName.isNotBlank() -> activeRouteName
                 else -> "Sabit A"
             },
-            savedLocations = savedLocationsCached
+            savedLocations = savedLocationsCached,
+            batteryOptIgnored = isBatteryOptimizationIgnored(),
+            bgLocationGranted = isBgLocationGranted(),
+            notifGranted = isNotifPermissionGranted(),
+            overlayGranted = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
         )
     }
 
@@ -3992,15 +4128,23 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    private fun startPointSimulation(lat: Double, lon: Double, label: String, alsoJoystick: Boolean = false) {
+    private fun startPointSimulation(
+        lat: Double,
+        lon: Double,
+        label: String,
+        alsoJoystick: Boolean = false,
+        promoteFavorite: Boolean = true
+    ) {
         runWithLocationPermission {
             teleportPin = Triple(lat, lon, label)
             simState.lat = lat
             simState.lon = lon
             simState.active = true
             syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
-            prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, label.ifBlank { "Teleport" }, ""))
-            reloadSavedLocationsCache()
+            if (promoteFavorite) {
+                prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, label.ifBlank { "Teleport" }, ""))
+                reloadSavedLocationsCache()
+            }
             sendSimServiceAction(SimForegroundService.ACTION_START_POINT) {
                 putExtra("lat", lat)
                 putExtra("lon", lon)
@@ -4243,6 +4387,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             onOpenNavPlanner()
             return
         }
+        if (simStatus.active && !simStatus.routePlaying) {
+            onPickSavedPointAOnMap(
+                SimForegroundService.sLiveState.lat,
+                SimForegroundService.sLiveState.lon,
+                simStatus.fixedALabel
+            )
+            return
+        }
         val effectiveRid = liveRid.ifBlank { activeProfile().activeRouteId ?: "" }
         val targetRoute = (if (effectiveRid.isNotBlank()) findRoute(effectiveRid) else null) ?: selectedRoute()
         when {
@@ -4466,6 +4618,29 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
             showToast(if (enabled) "Xarici ADB/Tasker API aktiv edildi" else "Xarici API söndürüldü")
         }
+    }
+
+    override fun onOpenBackgroundProtectionConfig() {
+        refreshSimStatusSnapshot()
+        SimEngineDialogs.showBackgroundProtectionSheet(
+            ctx = this,
+            palette = ThemePalette.of(state.ui.theme),
+            status = simStatus,
+            onRequestBatteryExempt = { requestBatteryOptimizationExempt() },
+            onOpenAppBatterySettings = { openAppBatterySettings() },
+            onRequestBgLocation = { requestBackgroundLocationPermission() },
+            onRequestNotif = {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIF)
+                } else {
+                    openAppNotificationSettings()
+                }
+            },
+            onRequestOverlay = { showOverlayPermissionPrompt() },
+            onGrantAllViaRoot = { requestRootAccessAsync(showSuccessToast = true) }
+        )
     }
 
     override fun onRefreshEngineStatus() {

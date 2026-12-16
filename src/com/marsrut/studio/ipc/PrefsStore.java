@@ -51,6 +51,7 @@ public final class PrefsStore {
     private static final String KEY_NAV_A_LABEL = "nav_a_label";
     private static final String KEY_NAV_HOLD_A = "nav_hold_a";
     private static final String KEY_NAV_STAY_B = "nav_stay_b";
+    private static final String KEY_BG_PROMPTED = "bg_perm_prompted";
 
     private final SharedPreferences prefs;
 
@@ -247,6 +248,9 @@ public final class PrefsStore {
                 .putString(KEY_NAV_A_LABEL, (label != null && !label.isEmpty()) ? label : "Sabit A")
                 .apply();
     }
+    public boolean isBgPermissionPrompted() { return prefs.getBoolean(KEY_BG_PROMPTED, false); }
+    public void setBgPermissionPrompted(boolean v) { prefs.edit().putBoolean(KEY_BG_PROMPTED, v).apply(); }
+
     public boolean isNavHoldAtA() { return prefs.getBoolean(KEY_NAV_HOLD_A, true); }
     public void setNavHoldAtA(boolean v) { prefs.edit().putBoolean(KEY_NAV_HOLD_A, v).apply(); }
     public boolean isNavStayAtB() { return prefs.getBoolean(KEY_NAV_STAY_B, true); }
@@ -352,6 +356,26 @@ public final class PrefsStore {
             }
         }
         saveFavorites(list);
+    }
+
+    /** Batch-deletes saved locations matching any [lat, lon] pair in {@code coords}. */
+    public void deleteFavoritesBatch(List<double[]> coords) {
+        if (coords == null || coords.isEmpty()) return;
+        List<SimState.GeoPoint> list = loadFavorites();
+        boolean changed = false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            SimState.GeoPoint ex = list.get(i);
+            for (double[] c : coords) {
+                if (c != null && c.length >= 2
+                        && Math.abs(ex.lat - c[0]) < 0.00002
+                        && Math.abs(ex.lon - c[1]) < 0.00002) {
+                    list.remove(i);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) saveFavorites(list);
     }
 
     public static SimState.GeoPoint parsePoint(JSONObject o) {

@@ -1,6 +1,7 @@
 package com.marsrut.studio.service;
 
 import android.animation.ValueAnimator;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -162,6 +163,7 @@ public class SimForegroundService extends Service implements SensorEventListener
     private long lastBroadcastMs = 0L;
     private long lastSaveMs = 0L;
     private long lastStationaryPushMs = 0L;
+    private long lastWakeAcquireMs = 0L;
 
     public static void setActiveRoutePoints(String routeId, String routeName, List<SimState.GeoPoint> pts) {
         synchronized (sActiveRoute) {
@@ -283,6 +285,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             sLiveState.active = true;
             sMockSecurityDenied = false;
             sLastInjectError = "";
+            if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
             restartTicker();
@@ -318,6 +321,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             sLiveState.active = true;
             sMockSecurityDenied = false;
             sLastInjectError = "";
+            if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
             restartTicker();
@@ -473,8 +477,10 @@ public class SimForegroundService extends Service implements SensorEventListener
 
     private void acquireWakeLock() {
         try {
-            if (simWakeLock != null && !simWakeLock.isHeld()) {
+            long now = SystemClock.elapsedRealtime();
+            if (simWakeLock != null && (!simWakeLock.isHeld() || (now - lastWakeAcquireMs) > 3600_000L)) {
                 simWakeLock.acquire(4L * 60L * 60L * 1000L);
+                lastWakeAcquireMs = now;
             }
         } catch (Throwable ignored) {}
     }
@@ -589,6 +595,7 @@ public class SimForegroundService extends Service implements SensorEventListener
         }
 
         long now = System.currentTimeMillis();
+        acquireWakeLock();
         long stationaryInterval = prefs.getUpdateIntervalMs();
         if (moved || (now - lastStationaryPushMs) >= stationaryInterval) {
             lastStationaryPushMs = now;
@@ -1977,6 +1984,34 @@ public class SimForegroundService extends Service implements SensorEventListener
 
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (sLiveState.active || sJoystickVisible) {
+            if (prefs != null) {
+                prefs.saveState(sLiveState);
+            }
+            try {
+                Intent restartIntent = new Intent(getApplicationContext(), SimForegroundService.class);
+                restartIntent.setAction(ACTION_PUSH_STATE);
+                int flags = PendingIntent.FLAG_ONE_SHOT
+                        | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+                PendingIntent pi = Build.VERSION.SDK_INT >= 26
+                        ? PendingIntent.getForegroundService(getApplicationContext(), 9001, restartIntent, flags)
+                        : PendingIntent.getService(getApplicationContext(), 9001, restartIntent, flags);
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null && pi != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 300L, pi);
+                }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(restartIntent);
+                } else {
+                    startService(restartIntent);
+                }
+            } catch (Throwable ignored) {}
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

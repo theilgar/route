@@ -1642,7 +1642,7 @@ object SimEngineDialogs {
             text = "Təyin edən kimi A nöqtəsində sabit başla"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            isChecked = true
+            isChecked = false
             setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 8f))
         }
         box.addView(swStartNow)
@@ -2103,6 +2103,153 @@ object SimEngineDialogs {
         )
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.setOnDismissListener { onUpdated() }
+        dlg.show()
+    }
+
+    /**
+     * Interactive sheet displaying and granting background-survival permissions:
+     * battery optimization exemption, Always background location, notifications, overlay, and Root whitelist.
+     */
+    fun showBackgroundProtectionSheet(
+        ctx: Context,
+        palette: ThemePalette,
+        status: SimUiStatus,
+        onRequestBatteryExempt: () -> Unit,
+        onOpenAppBatterySettings: () -> Unit,
+        onRequestBgLocation: () -> Unit,
+        onRequestNotif: () -> Unit,
+        onRequestOverlay: () -> Unit,
+        onGrantAllViaRoot: () -> Unit
+    ) {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(
+            UiKit.makeModalHeader(
+                ctx, palette,
+                "Arxa Fon Qorunması & İcazələr",
+                "Telefon ekranı sönəndə və ya digər tətbiqlərə keçəndə simulyasiyanın kəsilməməsi üçün bütün icazələri aktiv saxlayın"
+            )
+        )
+        box.addView(UiKit.makeDivider(ctx, palette, 8f))
+
+        lateinit var dlg: Dialog
+        fun addPermCard(title: String, desc: String, granted: Boolean, btnText: String, onAct: () -> Unit) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundBox(
+                    ctx,
+                    if (granted) palette.cardElevated else palette.warningSoft,
+                    14f,
+                    if (granted) palette.border else palette.warning,
+                    0.9f
+                )
+                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f))
+            }
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(ctx, 8f)
+                }
+            }
+            val hdr = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            hdr.addView(TextView(ctx).apply {
+                text = title
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            hdr.addView(
+                UiKit.makeBadge(
+                    ctx,
+                    if (granted) "AKTİV" else "LAZIMDIR",
+                    if (granted) palette.accentSoft else palette.dangerSoft,
+                    if (granted) palette.accent else palette.danger,
+                    99f
+                )
+            )
+            col.addView(hdr)
+            col.addView(TextView(ctx).apply {
+                text = desc
+                setTextColor(palette.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
+            })
+            row.addView(col)
+            if (!granted) {
+                row.addView(
+                    UiKit.makeChipButton(ctx, palette, btnText, AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6f, 11.8f) {
+                        dlg.dismiss()
+                        onAct()
+                    }
+                )
+            }
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = UiKit.dp(ctx, 8f)
+            })
+        }
+
+        addPermCard(
+            "Batareya İstisnası (Doze)",
+            "Sistem tətbiqi yuxu rejiminə salmasın və arxa fonda bağlamasın",
+            status.batteryOptIgnored,
+            "İstisna Ver",
+            onRequestBatteryExempt
+        )
+        addPermCard(
+            "Həmişə Lokasiya (Arxa Fon)",
+            "Ekran qapalı olanda da GPS və Foreground Xidmət icazəsi",
+            status.bgLocationGranted,
+            "İcazə Ver",
+            onRequestBgLocation
+        )
+        addPermCard(
+            "Arxa Fon Bildirişi",
+            "Bildiriş panelində daimi xidmət statusu (Android öldürmə qorunması)",
+            status.notifGranted,
+            "Aktiv Et",
+            onRequestNotif
+        )
+        addPermCard(
+            "Üst Pəncərə (Üzən Joystick)",
+            "Xəritə / taksi / kuryer tətbiqlərinin üstündə daimi joystick",
+            status.overlayGranted,
+            "İcazə Ver",
+            onRequestOverlay
+        )
+
+        val actRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(ctx, 4f), 0, 0)
+        }
+        actRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Root ilə Hamısını Aç", AppIcon.SHIELD, palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 10f, 9f, 12.2f) {
+                dlg.dismiss()
+                onGrantAllViaRoot()
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+        )
+        actRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Batareya Ayarı", AppIcon.TOOLS, palette.cardElevated, palette.text, palette.border, 11f, 10f, 9f, 12f) {
+                dlg.dismiss()
+                onOpenAppBatterySettings()
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        box.addView(actRow)
+
+        box.addView(
+            UiKit.makeChipButton(ctx, palette, "Bağla", null, palette.cardElevated, palette.textMuted, palette.border, 12f, 12f, 9f, 13f) {
+                dlg.dismiss()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(ctx, 10f)
+            }
+        )
+        dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()
     }
 }
