@@ -186,6 +186,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var cardCollapsed = false
 
     private var pendingExportText: String = ""
+    private val viewportSyncRunnable = Runnable {
+        if (mapOpen && editActive && editMode == EditMode.ROUTE) {
+            syncMapOverlays()
+        }
+    }
 
     // ---------------------------------------------------------------------
     // Lifecycle & Crash Handler
@@ -520,6 +525,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun closeMapOverlay() {
+        if (::mapCanvas.isInitialized) mapCanvas.removeCallbacks(viewportSyncRunnable)
         hideKeyboard()
         editActive = false
         optPreview = OptPreviewState()
@@ -3089,8 +3095,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onViewportChanged(zoom: Double, centerLat: Double, centerLon: Double) {
-        if (editActive && editMode == EditMode.ROUTE) {
-            syncMapOverlays()
+        if (editActive && editMode == EditMode.ROUTE && ::mapCanvas.isInitialized) {
+            mapCanvas.removeCallbacks(viewportSyncRunnable)
+            mapCanvas.postDelayed(viewportSyncRunnable, 110L)
         }
     }
 

@@ -6,7 +6,6 @@ import android.graphics.*
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -20,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
 /** Kind of interactive pin or badge drawn on the native map canvas. */
@@ -123,20 +123,29 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     @Volatile private var vpMaxTy: Int = 0
     @Volatile private var vpTilesCount: Int = 1 shl 13
 
-    // Tile memory cache, disk cache & LIFO executor
+    // Tile memory cache, locked overview cache, disk cache & LIFO executor
     private val cacheRootDir = File(ctx.cacheDir, "map_tiles")
-    private val memCache = object : LruCache<String, Bitmap>(minOf(36 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 7).toInt())) {
+    private val memCache = object : LruCache<String, Bitmap>(minOf(80 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 4).toInt().coerceAtLeast(32 * 1024))) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
+    private val overviewCache = object : LruCache<String, Bitmap>(minOf(20 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 12).toInt().coerceAtLeast(8 * 1024))) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
     private val inFlightKeys = Collections.synchronizedSet(mutableSetOf<String>())
     private val failedCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val tileRefreshScheduled = AtomicBoolean(false)
     private val lifoQueue = object : LinkedBlockingDeque<Runnable>() {
         override fun offer(e: Runnable): Boolean = offerFirst(e)
     }
     private val tileExecutor = ThreadPoolExecutor(4, 4, 15L, TimeUnit.SECONDS, lifoQueue)
 
-    // Reusable paints
-    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    // Reusable drawing primitives (zero allocation during pan/pinch onDraw)
+    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val reusablePath = Path()
+    private val reusableSrcRect = Rect()
+    private val reusableDstRect = RectF()
+    private val reusableChildDstRect = RectF()
+    private val reusableBadgeRect = RectF()
     private val bgPaint = Paint().apply { style = Paint.Style.FILL }
     private val gridPaint = Paint().apply {
         style = Paint.Style.STROKE
@@ -265,23 +274,12 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private val hitRadiusPx = 28f * density
     private val doubleTapWindowMs = 260L
 
-    private val scaleDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            cameraAnimator?.cancel()
-            scroller.forceFinished(true)
-            return true
-        }
-
-        override fun onScale(detector: ScaleGestureDetector): Boolean {
-            val factor = detector.scaleFactor.toDouble()
-            if (factor <= 0.0 || !factor.isFinite()) return false
-            val deltaZoom = ln(factor) / ln(2.0)
-            zoomAroundScreenPoint(zoom + deltaZoom, detector.focusX, detector.focusY)
-            return true
-        }
-    }).apply {
-        isQuickScaleEnabled = false
-    }
+    // 2-finger combined pinch + pan anchor
+    private var pinchPtrId0 = MotionEvent.INVALID_POINTER_ID
+    private var pinchPtrId1 = MotionEvent.INVALID_POINTER_ID
+    private var pinchPrevFx = 0f
+    private var pinchPrevFy = 0f
+    private var pinchPrevSpan = 0f
 
     init {
         isClickable = true
@@ -506,28 +504,48 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         return lat to lon
     }
 
-    private fun panByPixels(dx: Double, dy: Double) {
+    private fun panByPixels(dx: Double, dy: Double, triggerInvalidate: Boolean = true) {
         val ws = tileDrawPx * 2.0.pow(zoom)
         val centerWx = lonToNormX(centerLon) * ws + dx
         val centerWy = (latToNormY(centerLat) * ws + dy).coerceIn(ws * 0.04, ws * 0.96)
         centerLon = normalizeLon((centerWx / ws) * 360.0 - 180.0)
         centerLat = normYToLat(centerWy / ws).coerceIn(-84.5, 84.5)
-        invalidate()
+        if (triggerInvalidate) invalidate()
         listener?.onViewportChanged(zoom, centerLat, centerLon)
     }
 
     private fun zoomAroundScreenPoint(targetZoom: Double, focusX: Float, focusY: Float) {
-        val (focusLat, focusLon) = screenToLatLon(focusX, focusY)
-        zoom = targetZoom.coerceIn(minZoom, maxZoom)
-        val ws = tileDrawPx * 2.0.pow(zoom)
-        val focusWx = lonToNormX(focusLon) * ws
-        val focusWy = latToNormY(focusLat) * ws
-        val newCenterWx = focusWx - (focusX - width * 0.5)
-        val newCenterWy = (focusWy - (focusY - height * 0.5)).coerceIn(ws * 0.04, ws * 0.96)
-        centerLon = normalizeLon((newCenterWx / ws) * 360.0 - 180.0)
-        centerLat = normYToLat(newCenterWy / ws).coerceIn(-84.5, 84.5)
+        transformCameraByPinch(focusX, focusY, focusX, focusY, targetZoom - zoom)
+    }
+
+    private fun transformCameraByPinch(prevFx: Float, prevFy: Float, curFx: Float, curFy: Float, deltaZoom: Double) {
+        val oldWs = tileDrawPx * 2.0.pow(zoom)
+        val focusWxOld = lonToNormX(centerLon) * oldWs + (prevFx - width * 0.5)
+        val focusWyOld = (latToNormY(centerLat) * oldWs + (prevFy - height * 0.5)).coerceIn(0.0, oldWs)
+        val focusNormX = focusWxOld / oldWs
+        val focusNormY = focusWyOld / oldWs
+
+        if (deltaZoom != 0.0 && deltaZoom.isFinite()) {
+            zoom = (zoom + deltaZoom).coerceIn(minZoom, maxZoom)
+        }
+        val newWs = tileDrawPx * 2.0.pow(zoom)
+        val newCenterWx = focusNormX * newWs - (curFx - width * 0.5)
+        val newCenterWy = (focusNormY * newWs - (curFy - height * 0.5)).coerceIn(newWs * 0.04, newWs * 0.96)
+        centerLon = normalizeLon((newCenterWx / newWs) * 360.0 - 180.0)
+        centerLat = normYToLat(newCenterWy / newWs).coerceIn(-84.5, 84.5)
         invalidate()
         listener?.onViewportChanged(zoom, centerLat, centerLon)
+    }
+
+    private fun projScreenX(lon: Double, ws: Double, centerWx: Double, halfW: Double): Float {
+        var dx = lonToNormX(lon) * ws - centerWx
+        if (dx > ws * 0.5) dx -= ws
+        if (dx < -ws * 0.5) dx += ws
+        return (halfW + dx).toFloat()
+    }
+
+    private fun projScreenY(lat: Double, ws: Double, centerWy: Double, halfH: Double): Float {
+        return (halfH + (latToNormY(lat) * ws - centerWy)).toFloat()
     }
 
     // ---------------------------------------------------------------------
@@ -565,9 +583,45 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         return false
     }
 
+    private fun getCachedTile(key: String): Bitmap? {
+        return memCache.get(key) ?: overviewCache.get(key)
+    }
+
+    private fun putCachedTile(key: String, z: Int, bmp: Bitmap) {
+        memCache.put(key, bmp)
+        if (z <= 13) {
+            overviewCache.put(key, bmp)
+        }
+    }
+
+    private fun scheduleTileRefresh() {
+        if (tileRefreshScheduled.compareAndSet(false, true)) {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun warmDiskTileOnly(layer: TileLayerId, z: Int, x: Int, y: Int) {
+        if (z < 2) return
+        val key = tileKey(layer, z, x, y)
+        if (getCachedTile(key) != null || inFlightKeys.contains(key)) return
+        val file = File(File(cacheRootDir, layer.name), "${z}_${x}_${y}.png")
+        if (!file.exists() || file.length() <= 64) return
+        inFlightKeys.add(key)
+        tileExecutor.execute {
+            try {
+                readDiskTileOnly(layer, z, x, y)?.let { bmp ->
+                    putCachedTile(key, z, bmp)
+                    scheduleTileRefresh()
+                }
+            } finally {
+                inFlightKeys.remove(key)
+            }
+        }
+    }
+
     private fun getTileBitmapOrQueue(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
         val key = tileKey(layer, z, x, y)
-        memCache.get(key)?.let { return it }
+        getCachedTile(key)?.let { return it }
 
         val now = System.currentTimeMillis()
         val failUntil = failedCooldownUntil[key]
@@ -578,19 +632,18 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             tileExecutor.execute {
                 try {
                     if (!isTileStillRelevant(layer, z, x, y)) {
-                        // Still try local disk cache cheaply without network
                         val local = readDiskTileOnly(layer, z, x, y)
                         if (local != null) {
-                            memCache.put(key, local)
-                            postInvalidate()
+                            putCachedTile(key, z, local)
+                            scheduleTileRefresh()
                         }
                         return@execute
                     }
                     val bmp = loadFromDiskOrNetwork(layer, z, x, y)
                     if (bmp != null) {
                         failedCooldownUntil.remove(key)
-                        memCache.put(key, bmp)
-                        postInvalidate()
+                        putCachedTile(key, z, bmp)
+                        scheduleTileRefresh()
                     } else {
                         failedCooldownUntil[key] = System.currentTimeMillis() + 8_000L
                     }
@@ -602,11 +655,21 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         return null
     }
 
+    private fun decodeTileOptions(layer: TileLayerId): BitmapFactory.Options {
+        return BitmapFactory.Options().apply {
+            inPreferredConfig = if (layer == TileLayerId.GOOGLE_SAT || layer == TileLayerId.ESRI_SAT) {
+                Bitmap.Config.RGB_565
+            } else {
+                Bitmap.Config.ARGB_8888
+            }
+        }
+    }
+
     private fun readDiskTileOnly(layer: TileLayerId, z: Int, x: Int, y: Int): Bitmap? {
         val file = File(File(cacheRootDir, layer.name), "${z}_${x}_${y}.png")
         if (file.exists() && file.length() > 64) {
             try {
-                return BitmapFactory.decodeFile(file.absolutePath)
+                return BitmapFactory.decodeFile(file.absolutePath, decodeTileOptions(layer))
             } catch (_: Exception) {
             }
         }
@@ -622,11 +685,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MarsrutStudiyasi/2.1")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MarsrutStudiyasi/2.3")
             }
             if (conn.responseCode in 200..299) {
                 val bytes = conn.inputStream.readBytes()
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeTileOptions(layer))
                 if (bmp != null) {
                     val layerDir = File(cacheRootDir, layer.name)
                     if (!layerDir.exists()) layerDir.mkdirs()
@@ -669,7 +732,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             lastFlingX = currX
             lastFlingY = currY
             if (abs(dx) < 280f && abs(dy) < 280f) {
-                panByPixels(dx.toDouble(), dy.toDouble())
+                panByPixels(dx.toDouble(), dy.toDouble(), triggerInvalidate = false)
             }
             postInvalidateOnAnimation()
         }
@@ -677,6 +740,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        tileRefreshScheduled.set(false)
         if (width <= 0 || height <= 0) return
 
         bgPaint.color = if (darkBackground) 0xFF0B1220.toInt() else 0xFFE8EEF5.toInt()
@@ -695,7 +759,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         val tileZ = floor(zoom + 0.35).toInt().coerceIn(2, maxNativeZoomFor(tileLayer))
         val tilesCount = 1 shl tileZ
         val totalWorldPx = tileDrawPx * 2.0.pow(zoom)
-        val tileScreenSize = (totalWorldPx / tilesCount).toFloat()
+        val tileScreenSize = totalWorldPx / tilesCount
 
         val centerWx = lonToNormX(centerLon) * totalWorldPx
         val centerWy = latToNormY(centerLat) * totalWorldPx
@@ -716,57 +780,64 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         vpMinTy = startTileY
         vpMaxTy = endTileY
 
-        val srcRect = Rect()
-        val dstRect = RectF()
-        val childDstRect = RectF()
+        val srcRect = reusableSrcRect
+        val dstRect = reusableDstRect
+        val childDstRect = reusableChildDstRect
         gridPaint.color = if (darkBackground) 0xFF182235.toInt() else 0xFFD0D9E6.toInt()
 
         for (ty in startTileY..endTileY) {
+            val topF = (ty.toDouble() * tileScreenSize - topLeftWy).toFloat()
+            val bottomF = max(topF + 1f, ((ty + 1).toDouble() * tileScreenSize - topLeftWy).toFloat() + 0.5f)
             for (txRaw in startTileX..endTileX) {
                 val tx = ((txRaw % tilesCount) + tilesCount) % tilesCount
-                val left = (txRaw * tileScreenSize - topLeftWx).toFloat()
-                val top = (ty * tileScreenSize - topLeftWy).toFloat()
-                dstRect.set(left, top, left + tileScreenSize + 0.6f, top + tileScreenSize + 0.6f)
+                val leftF = (txRaw.toDouble() * tileScreenSize - topLeftWx).toFloat()
+                val rightF = max(leftF + 1f, ((txRaw + 1).toDouble() * tileScreenSize - topLeftWx).toFloat() + 0.5f)
+                dstRect.set(leftF, topF, rightF, bottomF)
 
                 val bmp = getTileBitmapOrQueue(tileLayer, tileZ, tx, ty)
                 if (bmp != null) {
                     canvas.drawBitmap(bmp, null, dstRect, tilePaint)
                 } else {
                     var drawnFallback = false
-                    // Fallback A: parent tiles when zooming in (dz = 1..4)
-                    for (dz in 1..4) {
+                    // Fallback A: parent / overview tiles when zooming in (dz = 1..6)
+                    for (dz in 1..6) {
                         val pz = tileZ - dz
                         if (pz < 2) break
                         val factor = 1 shl dz
-                        val ptx = tx / factor
-                        val pty = ty / factor
-                        val parentBmp = memCache.get(tileKey(tileLayer, pz, ptx, pty))
+                        val ptx = tx ushr dz
+                        val pty = ty ushr dz
+                        val parentBmp = getCachedTile(tileKey(tileLayer, pz, ptx, pty))
                         if (parentBmp != null) {
                             val subW = parentBmp.width / factor
                             val subH = parentBmp.height / factor
-                            val sx = (tx % factor) * subW
-                            val sy = (ty % factor) * subH
-                            srcRect.set(sx, sy, sx + subW, sy + subH)
-                            canvas.drawBitmap(parentBmp, srcRect, dstRect, tilePaint)
-                            drawnFallback = true
-                            break
+                            if (subW >= 1 && subH >= 1) {
+                                val sx = (tx and (factor - 1)) * subW
+                                val sy = (ty and (factor - 1)) * subH
+                                srcRect.set(sx, sy, sx + subW, sy + subH)
+                                canvas.drawBitmap(parentBmp, srcRect, dstRect, tilePaint)
+                                drawnFallback = true
+                                break
+                            }
                         }
                     }
 
                     // Fallback B: child tiles when zooming out quickly
                     if (!drawnFallback && tileZ < maxNativeZoomFor(tileLayer)) {
                         val cz = tileZ + 1
-                        val half = tileScreenSize * 0.5f
+                        val tileW = rightF - leftF
+                        val tileH = bottomF - topF
+                        val halfW = tileW * 0.5f
+                        val halfH = tileH * 0.5f
                         var anyChild = false
                         for (oy in 0..1) {
                             for (ox in 0..1) {
-                                val childBmp = memCache.get(tileKey(tileLayer, cz, tx * 2 + ox, ty * 2 + oy))
+                                val childBmp = getCachedTile(tileKey(tileLayer, cz, tx * 2 + ox, ty * 2 + oy))
                                 if (childBmp != null) {
                                     childDstRect.set(
-                                        left + ox * half,
-                                        top + oy * half,
-                                        left + (ox + 1) * half + 0.5f,
-                                        top + (oy + 1) * half + 0.5f
+                                        leftF + ox * halfW,
+                                        topF + oy * halfH,
+                                        leftF + (ox + 1) * halfW + 0.5f,
+                                        topF + (oy + 1) * halfH + 0.5f
                                     )
                                     canvas.drawBitmap(childBmp, null, childDstRect, tilePaint)
                                     anyChild = true
@@ -777,6 +848,8 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     }
 
                     if (!drawnFallback) {
+                        warmDiskTileOnly(tileLayer, tileZ - 1, tx ushr 1, ty ushr 1)
+                        warmDiskTileOnly(tileLayer, tileZ - 2, tx ushr 2, ty ushr 2)
                         canvas.drawRect(dstRect, gridPaint)
                     }
                 }
@@ -786,12 +859,18 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
     private fun buildPathFromCoords(coords: List<RouteWaypoint>): Path? {
         if (coords.size < 2) return null
-        val path = Path()
-        val p0 = latLonToScreen(coords[0].latitude, coords[0].longitude)
-        path.moveTo(p0.x, p0.y)
+        val path = reusablePath
+        path.reset()
+        val ws = tileDrawPx * 2.0.pow(zoom)
+        val centerWx = lonToNormX(centerLon) * ws
+        val centerWy = latToNormY(centerLat) * ws
+        val halfW = width * 0.5
+        val halfH = height * 0.5
+        val c0 = coords[0]
+        path.moveTo(projScreenX(c0.longitude, ws, centerWx, halfW), projScreenY(c0.latitude, ws, centerWy, halfH))
         for (i in 1 until coords.size) {
-            val pt = latLonToScreen(coords[i].latitude, coords[i].longitude)
-            path.lineTo(pt.x, pt.y)
+            val c = coords[i]
+            path.lineTo(projScreenX(c.longitude, ws, centerWx, halfW), projScreenY(c.latitude, ws, centerWy, halfH))
         }
         return path
     }
@@ -842,19 +921,28 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         var lastArrowY = -1e9
         val minSpacing = 120.0 * density
         val headSize = 5.5f * density
+        val ws = tileDrawPx * 2.0.pow(zoom)
+        val centerWx = lonToNormX(centerLon) * ws
+        val centerWy = latToNormY(centerLat) * ws
+        val halfW = width * 0.5
+        val halfH = height * 0.5
 
         for (i in 0 until coords.lastIndex) {
-            val a = latLonToScreen(coords[i].latitude, coords[i].longitude)
-            val b = latLonToScreen(coords[i + 1].latitude, coords[i + 1].longitude)
-            val segLen = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
+            val ca = coords[i]
+            val cb = coords[i + 1]
+            val ax = projScreenX(ca.longitude, ws, centerWx, halfW)
+            val ay = projScreenY(ca.latitude, ws, centerWy, halfH)
+            val bx = projScreenX(cb.longitude, ws, centerWx, halfW)
+            val by = projScreenY(cb.latitude, ws, centerWy, halfH)
+            val segLen = hypot((bx - ax).toDouble(), (by - ay).toDouble())
             if (segLen < 26.0 * density) continue
 
-            val mx = (a.x + b.x) * 0.5f
-            val my = (a.y + b.y) * 0.5f
+            val mx = (ax + bx) * 0.5f
+            val my = (ay + by) * 0.5f
             if (mx < 0 || mx > width || my < 0 || my > height) continue
             if (hypot(mx - lastArrowX, my - lastArrowY) < minSpacing) continue
 
-            val angle = atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())
+            val angle = atan2((by - ay).toDouble(), (bx - ax).toDouble())
             val p1x = mx - (headSize * cos(angle - 0.55)).toFloat()
             val p1y = my - (headSize * sin(angle - 0.55)).toFloat()
             val p2x = mx - (headSize * cos(angle + 0.55)).toFloat()
@@ -868,23 +956,31 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     }
 
     private fun drawMarkers(canvas: Canvas) {
+        val ws = tileDrawPx * 2.0.pow(zoom)
+        val centerWx = lonToNormX(centerLon) * ws
+        val centerWy = latToNormY(centerLat) * ws
+        val halfW = width * 0.5
+        val halfH = height * 0.5
+
         if (zoom >= 14.2) {
             for (m in midpointMarkers) {
-                val p = latLonToScreen(m.latitude, m.longitude)
-                if (p.x < -30 || p.x > width + 30 || p.y < -30 || p.y > height + 30) continue
+                val px = projScreenX(m.longitude, ws, centerWx, halfW)
+                val py = projScreenY(m.latitude, ws, centerWy, halfH)
+                if (px < -30 || px > width + 30 || py < -30 || py > height + 30) continue
                 val r = 9f * density
                 markerFillPaint.color = 0xCC0EA5E9.toInt()
                 markerStrokePaint.strokeWidth = 1.6f * density
-                canvas.drawCircle(p.x, p.y, r, markerFillPaint)
-                canvas.drawCircle(p.x, p.y, r, markerStrokePaint)
+                canvas.drawCircle(px, py, r, markerFillPaint)
+                canvas.drawCircle(px, py, r, markerStrokePaint)
                 markerTextPaint.textSize = 11f * density
-                canvas.drawText("+", p.x, p.y + 3.8f * density, markerTextPaint)
+                canvas.drawText("+", px, py + 3.8f * density, markerTextPaint)
             }
         }
 
         for (m in markers) {
-            val p = latLonToScreen(m.latitude, m.longitude)
-            if (p.x < -60 || p.x > width + 60 || p.y < -60 || p.y > height + 60) continue
+            val px = projScreenX(m.longitude, ws, centerWx, halfW)
+            val py = projScreenY(m.latitude, ws, centerWy, halfH)
+            if (px < -60 || px > width + 60 || py < -60 || py > height + 60) continue
             val isActivelyDragged = (draggingMarker?.id == m.id && wasDragged)
 
             when (m.kind) {
@@ -893,45 +989,45 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     val r = (if (isSel) 9.5f else 6.2f) * density
                     markerFillPaint.color = if (isSel) 0xFFF59E0B.toInt() else 0xFFEF4444.toInt()
                     markerStrokePaint.strokeWidth = (if (isSel) 2.6f else 1.8f) * density
-                    canvas.drawCircle(p.x, p.y, r, markerFillPaint)
-                    canvas.drawCircle(p.x, p.y, r, markerStrokePaint)
+                    canvas.drawCircle(px, py, r, markerFillPaint)
+                    canvas.drawCircle(px, py, r, markerStrokePaint)
                 }
                 MapMarkerKind.RESHAPE_PLUS -> {
                     val r = (if (isActivelyDragged) 13.5f else 11f) * density
-                    canvas.drawCircle(p.x, p.y + 1.5f * density, r, markerShadowPaint)
+                    canvas.drawCircle(px, py + 1.5f * density, r, markerShadowPaint)
                     markerFillPaint.color = 0xFFFFFFFF.toInt()
                     markerStrokePaint.strokeWidth = 2f * density
                     val savedColor = markerStrokePaint.color
                     markerStrokePaint.color = 0xFF6366F1.toInt()
-                    canvas.drawCircle(p.x, p.y, r, markerFillPaint)
-                    canvas.drawCircle(p.x, p.y, r, markerStrokePaint)
+                    canvas.drawCircle(px, py, r, markerFillPaint)
+                    canvas.drawCircle(px, py, r, markerStrokePaint)
                     markerStrokePaint.color = savedColor
                     val prevColor = markerTextPaint.color
                     markerTextPaint.color = 0xFF4F46E5.toInt()
                     markerTextPaint.textSize = 14f * density
-                    canvas.drawText("+", p.x, p.y + 4.8f * density, markerTextPaint)
+                    canvas.drawText("+", px, py + 4.8f * density, markerTextPaint)
                     markerTextPaint.color = prevColor
                 }
                 MapMarkerKind.MY_LOCATION -> {
                     markerFillPaint.color = 0x333B82F6
-                    canvas.drawCircle(p.x, p.y, 18f * density, markerFillPaint)
+                    canvas.drawCircle(px, py, 18f * density, markerFillPaint)
                     markerFillPaint.color = 0xFF3B82F6.toInt()
                     markerStrokePaint.strokeWidth = 2.5f * density
-                    canvas.drawCircle(p.x, p.y, 8f * density, markerFillPaint)
-                    canvas.drawCircle(p.x, p.y, 8f * density, markerStrokePaint)
+                    canvas.drawCircle(px, py, 8f * density, markerFillPaint)
+                    canvas.drawCircle(px, py, 8f * density, markerStrokePaint)
                 }
                 MapMarkerKind.LIVE_SIM_CURSOR -> {
                     markerFillPaint.color = 0x4410B981
-                    canvas.drawCircle(p.x, p.y, 22f * density, markerFillPaint)
+                    canvas.drawCircle(px, py, 22f * density, markerFillPaint)
                     markerFillPaint.color = 0xFF10B981.toInt()
                     markerStrokePaint.strokeWidth = 2.8f * density
-                    canvas.drawCircle(p.x, p.y, 11.5f * density, markerFillPaint)
-                    canvas.drawCircle(p.x, p.y, 11.5f * density, markerStrokePaint)
+                    canvas.drawCircle(px, py, 11.5f * density, markerFillPaint)
+                    canvas.drawCircle(px, py, 11.5f * density, markerStrokePaint)
                     markerFillPaint.color = 0xFFFFFFFF.toInt()
-                    canvas.drawCircle(p.x, p.y, 4.4f * density, markerFillPaint)
+                    canvas.drawCircle(px, py, 4.4f * density, markerFillPaint)
                 }
                 MapMarkerKind.TELEPORT_PIN -> {
-                    drawPinBadge(canvas, p.x, p.y, 14.5f, 0xFF059669.toInt(), m.label.ifBlank { "TP" }, true)
+                    drawPinBadge(canvas, px, py, 14.5f, 0xFF059669.toInt(), m.label.ifBlank { "TP" }, true)
                 }
                 MapMarkerKind.ALT_BADGE -> {
                     markerTextPaint.textSize = 11.5f * density
@@ -939,15 +1035,15 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     val tw = markerTextPaint.measureText(txt)
                     val bw = tw + 18f * density
                     val bh = 24f * density
-                    val rect = RectF(p.x - bw * 0.5f, p.y - bh * 0.5f, p.x + bw * 0.5f, p.y + bh * 0.5f)
+                    reusableBadgeRect.set(px - bw * 0.5f, py - bh * 0.5f, px + bw * 0.5f, py + bh * 0.5f)
                     markerFillPaint.color = if (m.selected) 0xFF0284C7.toInt() else 0xEE1E293B.toInt()
                     markerStrokePaint.strokeWidth = 1.6f * density
-                    canvas.drawRoundRect(rect, 99f, 99f, markerFillPaint)
-                    canvas.drawRoundRect(rect, 99f, 99f, markerStrokePaint)
-                    canvas.drawText(txt, p.x, p.y + 4.2f * density, markerTextPaint)
+                    canvas.drawRoundRect(reusableBadgeRect, 99f, 99f, markerFillPaint)
+                    canvas.drawRoundRect(reusableBadgeRect, 99f, 99f, markerStrokePaint)
+                    canvas.drawText(txt, px, py + 4.2f * density, markerTextPaint)
                 }
                 MapMarkerKind.SEARCH_PIN -> {
-                    drawPinBadge(canvas, p.x, p.y, 14.5f, 0xFFF59E0B.toInt(), "?", true)
+                    drawPinBadge(canvas, px, py, 14.5f, 0xFFF59E0B.toInt(), "?", true)
                 }
                 else -> {
                     val color = when (m.kind) {
@@ -964,7 +1060,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                         MapMarkerKind.START_A, MapMarkerKind.END_B -> 14.5f
                         else -> 13f
                     }
-                    drawPinBadge(canvas, p.x, p.y, radiusDp, color, m.label, m.selected || isActivelyDragged)
+                    drawPinBadge(canvas, px, py, radiusDp, color, m.label, m.selected || isActivelyDragged)
                 }
             }
         }
@@ -999,13 +1095,28 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     // Jump-Free Touch State Machine (Pan, Kinetic Fling, Pinch & 1-Finger Double-Tap-Drag Zoom)
     // ---------------------------------------------------------------------
 
+    private fun capturePinchAnchor(event: MotionEvent, skipIdx: Int = -1): Boolean {
+        var i0 = -1
+        var i1 = -1
+        for (i in 0 until event.pointerCount) {
+            if (i == skipIdx) continue
+            if (i0 < 0) i0 = i else { i1 = i; break }
+        }
+        if (i0 < 0 || i1 < 0) return false
+        pinchPtrId0 = event.getPointerId(i0)
+        pinchPtrId1 = event.getPointerId(i1)
+        val x0 = event.getX(i0)
+        val y0 = event.getY(i0)
+        val x1 = event.getX(i1)
+        val y1 = event.getY(i1)
+        pinchPrevFx = (x0 + x1) * 0.5f
+        pinchPrevFy = (y0 + y1) * 0.5f
+        pinchPrevSpan = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
-
-        // Feed ScaleGestureDetector only when multiple fingers or active pinch
-        if (touchMode == TouchMode.PINCH || event.pointerCount >= 2) {
-            scaleDetector.onTouchEvent(event)
-        }
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
@@ -1063,7 +1174,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                 draggingMarker = null
                 wasDragged = false
                 touchMode = TouchMode.PINCH
-                scaleDetector.onTouchEvent(event)
+                capturePinchAnchor(event)
                 return true
             }
 
@@ -1092,7 +1203,31 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     }
 
                     TouchMode.PINCH -> {
-                        // Already fed to scaleDetector above; keep pan anchor fresh cleanly
+                        val i0 = event.findPointerIndex(pinchPtrId0)
+                        val i1 = event.findPointerIndex(pinchPtrId1)
+                        if (i0 < 0 || i1 < 0) {
+                            if (event.pointerCount >= 2) capturePinchAnchor(event)
+                            return true
+                        }
+                        val x0 = event.getX(i0)
+                        val y0 = event.getY(i0)
+                        val x1 = event.getX(i1)
+                        val y1 = event.getY(i1)
+                        val curFx = (x0 + x1) * 0.5f
+                        val curFy = (y0 + y1) * 0.5f
+                        val curSpan = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
+
+                        val deltaZoom = if (pinchPrevSpan > 14f && curSpan > 14f) {
+                            val factor = (curSpan / pinchPrevSpan).toDouble()
+                            pinchPrevSpan = curSpan
+                            if (factor.isFinite() && factor > 0.0) ln(factor) / ln(2.0) else 0.0
+                        } else {
+                            if (curSpan > 14f && pinchPrevSpan <= 14f) pinchPrevSpan = curSpan
+                            0.0
+                        }
+                        transformCameraByPinch(pinchPrevFx, pinchPrevFy, curFx, curFy, deltaZoom)
+                        pinchPrevFx = curFx
+                        pinchPrevFy = curFy
                     }
 
                     TouchMode.PAN -> {
@@ -1121,21 +1256,22 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
+                val liftedIdx = event.actionIndex
                 if (touchMode == TouchMode.PINCH) {
-                    val liftedIdx = event.actionIndex
-                    val remainingIdx = if (liftedIdx == 0) 1 else 0
-                    if (remainingIdx < event.pointerCount) {
-                        activePointerId = event.getPointerId(remainingIdx)
-                        prevPanX = event.getX(remainingIdx)
-                        prevPanY = event.getY(remainingIdx)
-                        panMoved = true // Prevent accidental single-tap on pinch end
-                    }
-                    if (event.pointerCount <= 2) {
-                        touchMode = TouchMode.PAN
-                        velocityTracker?.clear()
+                    if (event.pointerCount - 1 >= 2) {
+                        capturePinchAnchor(event, skipIdx = liftedIdx)
+                    } else {
+                        val remainingIdx = if (liftedIdx == 0) 1 else 0
+                        if (remainingIdx < event.pointerCount) {
+                            activePointerId = event.getPointerId(remainingIdx)
+                            prevPanX = event.getX(remainingIdx)
+                            prevPanY = event.getY(remainingIdx)
+                            panMoved = true
+                            touchMode = TouchMode.PAN
+                            velocityTracker?.clear()
+                        }
                     }
                 } else if (touchMode == TouchMode.PAN) {
-                    val liftedIdx = event.actionIndex
                     if (event.getPointerId(liftedIdx) == activePointerId) {
                         val newIdx = if (liftedIdx == 0) 1 else 0
                         if (newIdx < event.pointerCount) {
