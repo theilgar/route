@@ -105,7 +105,7 @@ public final class PrefsStore {
             s.cellCi = o.optInt("cellCi", 28491021);
             s.cellPci = o.optInt("cellPci", 142);
             s.cellDbm = o.optInt("cellDbm", -87);
-            s.stepEnabled = o.optBoolean("stepEnabled", false);
+            s.stepEnabled = o.optBoolean("stepEnabled", true);
             s.stepTotal = o.optLong("stepTotal", 0L);
             s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
             s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);

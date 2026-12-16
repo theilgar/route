@@ -40,7 +40,7 @@ public final class SimState {
     public int cellPci = 142;
     public int cellDbm = -87;
 
-    public boolean stepEnabled = false;
+    public boolean stepEnabled = true;
     public long stepTotal = 0L;
     public float stepStrideHz = 2.5f;
 

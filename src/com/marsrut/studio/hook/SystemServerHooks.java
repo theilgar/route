@@ -3,6 +3,8 @@ package com.marsrut.studio.hook;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ParceledListSlice;
+import android.location.GnssMeasurementsEvent;
+import android.location.GnssNavigationMessage;
 import android.location.GnssStatus;
 import android.location.IGnssNmeaListener;
 import android.location.Location;
@@ -45,7 +47,14 @@ public final class SystemServerHooks {
     private static volatile int sGmsUid = -1;
     private static volatile Handler sPushHandler;
     private static volatile boolean sTickerRunning = false;
+    private static volatile Object sGnssStatusProvider;
+    private static volatile Object sGnssMeasProvider;
+    private static volatile Object sGnssNavProvider;
+    private static volatile Object sGnssNmeaProvider;
+    private static volatile long sLastGnssHalReportMs = 0L;
+    private static volatile long sLastSyntheticGnssPushMs = 0L;
     private static final ThreadLocal<Boolean> sInSelfPush = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> sInSelfGnssPush = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private SystemServerHooks() {}
 
@@ -108,7 +117,7 @@ public final class SystemServerHooks {
                 s.cellCi = o.optInt("cellCi", 28491021);
                 s.cellPci = o.optInt("cellPci", 142);
                 s.cellDbm = o.optInt("cellDbm", -87);
-                s.stepEnabled = o.optBoolean("stepEnabled", false);
+                s.stepEnabled = o.optBoolean("stepEnabled", true);
                 s.stepTotal = o.optLong("stepTotal", 0L);
                 s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
                 s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
@@ -134,6 +143,7 @@ public final class SystemServerHooks {
             protected void afterHookedMethod(HookApi.MethodHookParam param) {
                 try {
                     sLmsInstance = param.thisObject;
+                    resolveGnssProvidersFromLms(param.thisObject);
                     Object ctxObj = HookApi.getObjectField(param.thisObject, "mContext");
                     if (ctxObj instanceof Context) {
                         sContext = (Context) ctxObj;
@@ -248,6 +258,7 @@ public final class SystemServerHooks {
             IBinder existingLoc = SystemBridge.getLocationBinder();
             if (existingLoc != null && lmsClass.isInstance(existingLoc)) {
                 sLmsInstance = existingLoc;
+                resolveGnssProvidersFromLms(existingLoc);
                 if (sContext == null) {
                     Object ctxObj = HookApi.getObjectField(existingLoc, "mContext");
                     if (ctxObj instanceof Context) {
@@ -386,6 +397,7 @@ public final class SystemServerHooks {
                     try {
                         if (isAct) {
                             pushToMatchingRegistrations();
+                            pushSyntheticGnssIfSilent(sState);
                         }
                     } catch (Throwable t) {
                         HookApi.log(t);
@@ -581,9 +593,111 @@ public final class SystemServerHooks {
         }
     }
 
+    private static void resolveGnssProvidersFromLms(Object lms) {
+        if (lms == null) return;
+        try {
+            Object gms = HookApi.getObjectField(lms, "mGnssManagerService");
+            if (gms == null) return;
+            Object st = HookApi.getObjectField(gms, "mGnssStatusProvider");
+            if (st != null) sGnssStatusProvider = st;
+            Object ms = HookApi.getObjectField(gms, "mGnssMeasurementsProvider");
+            if (ms != null) sGnssMeasProvider = ms;
+            Object nav = HookApi.getObjectField(gms, "mGnssNavigationMessageProvider");
+            if (nav != null) sGnssNavProvider = nav;
+            Object nmea = HookApi.getObjectField(gms, "mGnssNmeaProvider");
+            if (nmea != null) sGnssNmeaProvider = nmea;
+        } catch (Throwable ignored) {}
+    }
+
+    private static String extractGnssRegPackage(Object reg) {
+        if (reg == null) return null;
+        try {
+            Object identity = HookApi.callMethod(reg, "getIdentity");
+            if (identity != null) {
+                Object pkg = HookApi.callMethod(identity, "getPackageName");
+                if (pkg instanceof String) return (String) pkg;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Object makeNoOpListenerOperation(Class<?> listenerOpClass) {
+        return Proxy.newProxyInstance(
+                listenerOpClass.getClassLoader(),
+                new Class<?>[]{listenerOpClass},
+                (proxy, method, args) -> null);
+    }
+
+    private static boolean hasActiveGnssRegistrations(Object multiplexer) {
+        if (multiplexer == null) return false;
+        try {
+            Object cnt = HookApi.getObjectField(multiplexer, "mActiveRegistrationsCount");
+            if (cnt instanceof Number && ((Number) cnt).intValue() > 0) return true;
+            Object regs = HookApi.getObjectField(multiplexer, "mRegistrations");
+            if (regs != null) {
+                Object sz = HookApi.callMethod(regs, "size");
+                return (sz instanceof Number) && ((Number) sz).intValue() > 0;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void pushSyntheticGnssIfSilent(SimState cur) {
+        if (cur == null || !cur.active) return;
+        long now = System.currentTimeMillis();
+        if (now - sLastSyntheticGnssPushMs < 950L) return;
+        if (now - sLastGnssHalReportMs < 950L) return;
+        sLastSyntheticGnssPushMs = now;
+
+        if (sGnssStatusProvider == null || sGnssMeasProvider == null || sGnssNmeaProvider == null) {
+            resolveGnssProvidersFromLms(sLmsInstance);
+        }
+
+        sInSelfGnssPush.set(Boolean.TRUE);
+        try {
+            if (Build.VERSION.SDK_INT >= 30 && hasActiveGnssRegistrations(sGnssStatusProvider)) {
+                GnssStatus fakeSt = GeoMath.buildSyntheticGnssStatus(cur);
+                if (fakeSt != null) {
+                    HookApi.callMethod(sGnssStatusProvider, "onReportSvStatus", fakeSt);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 31 && hasActiveGnssRegistrations(sGnssMeasProvider)) {
+                GnssMeasurementsEvent fakeMeas = GeoMath.buildSyntheticGnssMeasurements(cur);
+                if (fakeMeas != null) {
+                    HookApi.callMethod(sGnssMeasProvider, "onReportMeasurements", fakeMeas);
+                }
+            }
+            if (hasActiveGnssRegistrations(sGnssNmeaProvider)) {
+                HookApi.callMethod(sGnssNmeaProvider, "onReportNmea", now);
+            }
+        } catch (Throwable t) {
+            HookApi.log(t);
+        } finally {
+            sInSelfGnssPush.set(Boolean.FALSE);
+        }
+    }
+
     private static void hookGnssProviders(ClassLoader cl) {
-        Class<?> nmeaApplyClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssNmeaProvider$1", cl);
         final Class<?> listenerOpClass = HookApi.findClassIfExists("com.android.internal.listeners.ListenerExecutor$ListenerOperation", cl);
+
+        // 1. NMEA Provider
+        Class<?> nmeaClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssNmeaProvider", cl);
+        if (nmeaClass != null) {
+            HookApi.MethodHook nmeaCap = new HookApi.MethodHook() {
+                @Override
+                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                    if (param.thisObject != null) sGnssNmeaProvider = param.thisObject;
+                    if (!Boolean.TRUE.equals(sInSelfGnssPush.get()) && "onReportNmea".equals(param.method.getName())) {
+                        sLastGnssHalReportMs = System.currentTimeMillis();
+                    }
+                }
+            };
+            HookApi.hookAllConstructors(nmeaClass, nmeaCap);
+            HookApi.hookAllMethods(nmeaClass, "addListener", nmeaCap);
+            HookApi.hookAllMethods(nmeaClass, "onReportNmea", nmeaCap);
+        }
+
+        Class<?> nmeaApplyClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssNmeaProvider$1", cl);
         if (nmeaApplyClass != null && listenerOpClass != null) {
             HookApi.hookAllMethods(nmeaApplyClass, "apply", new HookApi.MethodHook() {
                 @Override
@@ -593,9 +707,13 @@ public final class SystemServerHooks {
                         if (!cur.active || param.getResult() == null || param.args.length < 1 || param.args[0] == null) {
                             return;
                         }
-                        Object identity = HookApi.callMethod(param.args[0], "getIdentity");
-                        String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
-                        if (!cur.isPackageTargeted(pkg)) return;
+                        String pkg = extractGnssRegPackage(param.args[0]);
+                        if (!cur.isPackageTargeted(pkg)) {
+                            if (Boolean.TRUE.equals(sInSelfGnssPush.get())) {
+                                param.setResult(makeNoOpListenerOperation(listenerOpClass));
+                            }
+                            return;
+                        }
 
                         final long ts = HookApi.getLongField(param.thisObject, "val$timestamp");
                         final String nmea = GeoMath.buildGpgga(cur.lat, cur.lon, cur.alt, System.currentTimeMillis())
@@ -619,75 +737,104 @@ public final class SystemServerHooks {
             });
         }
 
+        // 2. GnssStatus, GnssMeasurements & GnssNavigationMessage multiplexers via unified helper
         if (Build.VERSION.SDK_INT >= 30) {
-            Class<?> svClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssStatusProvider", cl);
-            if (svClass != null) {
-                HookApi.MethodHook svLambdaHook = new HookApi.MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(HookApi.MethodHookParam param) {
-                        try {
-                            SimState cur = sState;
-                            if (!cur.active || param.args.length < 2 || param.args[1] == null) return;
-                            Object identity = HookApi.callMethod(param.args[1], "getIdentity");
-                            String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
-                            if (!cur.isPackageTargeted(pkg)) return;
+            hookGnssMultiplexer(cl, "com.android.server.location.gnss.GnssStatusProvider",
+                    "onReportSvStatus", GnssStatus.class, listenerOpClass, GNSS_KIND_STATUS);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            hookGnssMultiplexer(cl, "com.android.server.location.gnss.GnssMeasurementsProvider",
+                    "onReportMeasurements", GnssMeasurementsEvent.class, listenerOpClass, GNSS_KIND_MEAS);
+        }
+        hookGnssMultiplexer(cl, "com.android.server.location.gnss.GnssNavigationMessageProvider",
+                "onReportNavigationMessage", GnssNavigationMessage.class, listenerOpClass, GNSS_KIND_NAV);
+    }
 
-                            GnssStatus orig = (GnssStatus) param.args[0];
-                            if (countUsedSatellites(orig) < 4) {
-                                param.args[0] = buildSyntheticGnssStatus();
-                            }
-                        } catch (Throwable t) {
-                            HookApi.log(t);
-                        }
-                    }
-                };
-                boolean hookedLambda = false;
-                for (Method m : svClass.getDeclaredMethods()) {
-                    Class<?>[] pts = m.getParameterTypes();
-                    if (pts.length == 2 && pts[0] == GnssStatus.class
-                            && listenerOpClass != null && listenerOpClass.isAssignableFrom(m.getReturnType())) {
-                        HookApi.hookMethod(m, svLambdaHook);
-                        hookedLambda = true;
-                    }
+    private static final int GNSS_KIND_STATUS = 1;
+    private static final int GNSS_KIND_MEAS = 2;
+    private static final int GNSS_KIND_NAV = 3;
+
+    private static Object buildSyntheticGnssPayload(int kind, SimState cur) {
+        if (kind == GNSS_KIND_STATUS) return GeoMath.buildSyntheticGnssStatus(cur);
+        if (kind == GNSS_KIND_MEAS) return GeoMath.buildSyntheticGnssMeasurements(cur);
+        return null;
+    }
+
+    private static void saveGnssProviderInstance(int kind, Object inst) {
+        if (inst == null) return;
+        if (kind == GNSS_KIND_STATUS) sGnssStatusProvider = inst;
+        else if (kind == GNSS_KIND_MEAS) sGnssMeasProvider = inst;
+        else if (kind == GNSS_KIND_NAV) sGnssNavProvider = inst;
+    }
+
+    private static void hookGnssMultiplexer(
+            ClassLoader cl,
+            String className,
+            String reportMethod,
+            Class<?> eventCls,
+            final Class<?> listenerOpClass,
+            final int kind) {
+        Class<?> cls = HookApi.findClassIfExists(className, cl);
+        if (cls == null) return;
+
+        HookApi.MethodHook capHook = new HookApi.MethodHook() {
+            @Override
+            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                saveGnssProviderInstance(kind, param.thisObject);
+            }
+        };
+        HookApi.hookAllConstructors(cls, capHook);
+        HookApi.hookAllMethods(cls, "addListener", capHook);
+
+        HookApi.hookAllMethods(cls, reportMethod, new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                saveGnssProviderInstance(kind, param.thisObject);
+                if (Boolean.TRUE.equals(sInSelfGnssPush.get())) return;
+                if (kind != GNSS_KIND_NAV) sLastGnssHalReportMs = System.currentTimeMillis();
+                SimState cur = sState;
+                if (!cur.active || !cur.globalMode || param.args == null || param.args.length < 1) return;
+                if (kind == GNSS_KIND_NAV) {
+                    param.setResult(null);
+                    return;
                 }
-                if (!hookedLambda) {
-                    HookApi.hookAllMethods(svClass, "onReportSvStatus", new HookApi.MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(HookApi.MethodHookParam param) {
-                            SimState cur = sState;
-                            if (!cur.active || !cur.globalMode || param.args.length < 1) return;
-                            if (param.args[0] instanceof GnssStatus && countUsedSatellites((GnssStatus) param.args[0]) < 4) {
-                                param.args[0] = buildSyntheticGnssStatus();
-                            }
+                Object fake = buildSyntheticGnssPayload(kind, cur);
+                if (fake != null) param.args[0] = fake;
+            }
+        });
+
+        if (listenerOpClass == null) return;
+        HookApi.MethodHook lambdaHook = new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                try {
+                    SimState cur = sState;
+                    if (!cur.active || param.args == null || param.args.length < 2 || param.args[1] == null) return;
+                    String pkg = extractGnssRegPackage(param.args[1]);
+                    boolean targeted = cur.isPackageTargeted(pkg);
+                    if (kind == GNSS_KIND_NAV) {
+                        if (targeted) param.setResult(makeNoOpListenerOperation(listenerOpClass));
+                        return;
+                    }
+                    if (!targeted) {
+                        if (Boolean.TRUE.equals(sInSelfGnssPush.get())) {
+                            param.setResult(makeNoOpListenerOperation(listenerOpClass));
                         }
-                    });
+                        return;
+                    }
+                    Object fake = buildSyntheticGnssPayload(kind, cur);
+                    if (fake != null) param.args[0] = fake;
+                } catch (Throwable t) {
+                    HookApi.log(t);
                 }
             }
+        };
+        for (Method m : cls.getDeclaredMethods()) {
+            Class<?>[] pts = m.getParameterTypes();
+            if (pts.length == 2 && pts[0] == eventCls && listenerOpClass.isAssignableFrom(m.getReturnType())) {
+                HookApi.hookMethod(m, lambdaHook);
+            }
         }
-    }
-
-    private static int countUsedSatellites(GnssStatus orig) {
-        if (orig == null) return 0;
-        int used = 0;
-        int cnt = orig.getSatelliteCount();
-        for (int i = 0; i < cnt; i++) {
-            if (orig.usedInFix(i)) used++;
-        }
-        return used;
-    }
-
-    private static GnssStatus buildSyntheticGnssStatus() {
-        if (Build.VERSION.SDK_INT < 30) return null;
-        GnssStatus.Builder b = new GnssStatus.Builder();
-        int[] constellations = {1, 1, 1, 1, 1, 3, 3, 3, 6, 6, 5, 5};
-        int[] svids = {3, 7, 11, 18, 24, 2, 9, 15, 4, 19, 12, 22};
-        for (int i = 0; i < constellations.length; i++) {
-            float cn0 = 31.0f + (i % 5) * 2.5f;
-            float elev = 22.0f + (i % 4) * 14.0f;
-            float az = (i * 31.0f) % 360.0f;
-            b.addSatellite(constellations[i], svids[i], cn0, elev, az, true, true, true, true, 1575420000f, false, 0f);
-        }
-        return b.build();
     }
 
     private static void hookWifiService(ClassLoader cl) {

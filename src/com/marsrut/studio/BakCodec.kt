@@ -701,7 +701,7 @@ object BakCodec {
             workingSpeed = rb.optDouble("working_speed", 30.0).takeIf { it.isFinite() } ?: 30.0,
             mockStrideFrequency = rb.optDouble("mock_stride_frequency", 2.5).takeIf { it.isFinite() } ?: 2.5,
             mockFloatingSpeed = flt,
-            isMockStep = rb.optBoolean("is_mock_step", false),
+            isMockStep = rb.optBoolean("is_mock_step", true),
             mockRepeatCount = rb.optInt("mock_repeat_count", -1),
             mockRepeatInterval = rb.optInt("mock_repeat_interval", 0),
             speedProfile = prof,

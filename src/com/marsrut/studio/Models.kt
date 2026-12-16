@@ -41,7 +41,7 @@ data class SimProfileSettings(
     var workingSpeed: Double = 30.0,
     var mockStrideFrequency: Double = 2.5,
     var mockFloatingSpeed: Boolean = true,
-    var isMockStep: Boolean = false,
+    var isMockStep: Boolean = true,
     var mockRepeatCount: Int = -1,
     var mockRepeatInterval: Int = 0,
     var speedProfile: String = "city", // "city" | "dynamic" | "walk" | "fixed"
@@ -132,7 +132,7 @@ data class SimUiStatus(
     val cellMcc: Int = 400,
     val cellMnc: Int = 1,
     val mockSimEnabled: Boolean = false,
-    val stepEnabled: Boolean = false,
+    val stepEnabled: Boolean = true,
     val stepTotal: Long = 0L,
     val stepStrideHz: Float = 2.5f,
     val updateIntervalMs: Long = 250L,
