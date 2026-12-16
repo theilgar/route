@@ -27,26 +27,32 @@ data class RouteWaypoint(
     var stickTime: Int = 0
 )
 
-/** Original Fake Location .bak header metadata preserved across saves. */
+/** Backup .bak header metadata preserved across saves. */
 data class RouteHeader(
-    var appPackageName: String = "com.lerist.fakelocation",
-    var appVersionCode: String = "1702",
-    var appVersionName: String = "1.5.2",
-    var language: String = "ru",
+    var appPackageName: String = "com.marsrut.studio",
+    var appVersionCode: String = "25",
+    var appVersionName: String = "2.3.0",
+    var language: String = "az",
     var version: String = "1.1"
 )
 
-/** Per-profile Fake Location simulation settings inside .bak. */
-data class FakeLocationSettings(
+/** Per-profile route simulation & sensor settings stored in workspace and .bak files. */
+data class SimProfileSettings(
     var workingSpeed: Double = 30.0,
     var mockStrideFrequency: Double = 2.5,
     var mockFloatingSpeed: Boolean = true,
     var isMockStep: Boolean = false,
     var mockRepeatCount: Int = -1,
-    var mockRepeatInterval: Int = 0
+    var mockRepeatInterval: Int = 0,
+    var speedProfile: String = "city", // "city" | "dynamic" | "walk" | "fixed"
+    var cornerSlowdown: Boolean = true,
+    var cornerSlowdownPct: Int = 55,
+    var straightBoost: Boolean = true,
+    var straightBoostPct: Int = 15,
+    var naturalWavePct: Int = 10
 )
 
-/** Full editable route model matching Fake Location JSON schema. */
+/** Full editable route model matching .bak / JSON route schema. */
 data class RouteModel(
     var id: String,
     var name: String,
@@ -63,7 +69,7 @@ data class ProfileWorkspace(
     var id: String,
     var name: String = "Əsas Profil",
     var header: RouteHeader = RouteHeader(),
-    var settings: FakeLocationSettings = FakeLocationSettings(),
+    var settings: SimProfileSettings = SimProfileSettings(),
     var extraData: MutableMap<String, Any> = mutableMapOf(),
     var extraRouteKeys: MutableMap<String, Any> = mutableMapOf(),
     var routes: MutableList<RouteModel> = mutableListOf(),
@@ -94,6 +100,61 @@ data class AppState(
     var ui: UiConfig = UiConfig()
 )
 
+/** Live snapshot of the Root / LSPosed location simulation engine. */
+data class SimUiStatus(
+    val active: Boolean = false,
+    val routePlaying: Boolean = false,
+    val routePaused: Boolean = false,
+    val activeRouteId: String = "",
+    val activeRouteName: String = "",
+    val lat: Double = 40.409264,
+    val lon: Double = 49.867092,
+    val speedMs: Float = 0f,
+    val routeDoneM: Double = 0.0,
+    val routeTotalM: Double = 0.0,
+    val joystickVisible: Boolean = false,
+    val hookActive: Boolean = false,
+    val hookMode: Int = 0,
+    val selinuxPermissive: Boolean = false,
+    val selinuxLabel: String = "",
+    val selfXposed: Boolean = false,
+    val rootUidGranted: Boolean = false,
+    val rootMockReady: Boolean = false,
+    val mockDenied: Boolean = false,
+    val injectError: String = "",
+    val runMode: String = "auto",
+    val globalMode: Boolean = true,
+    val targetCount: Int = 0,
+    val jitterEnabled: Boolean = true,
+    val jitterRadiusM: Float = 1.2f,
+    val wifiEnabled: Boolean = false,
+    val wifiSsid: String = "",
+    val cellEnabled: Boolean = false,
+    val cellMcc: Int = 400,
+    val cellMnc: Int = 1,
+    val stepEnabled: Boolean = false,
+    val stepTotal: Long = 0L,
+    val stepStrideHz: Float = 2.5f,
+    val updateIntervalMs: Long = 250L,
+    val routeCompleteAlert: Boolean = true,
+    val routeCompleteSoundUri: String = "",
+    val routeCompleteSoundTitle: String = "",
+    val routeCompleteVolumePct: Int = 100,
+    val routeCompleteVibrate: Boolean = true,
+    val hasFixedA: Boolean = false,
+    val fixedALat: Double = 40.409264,
+    val fixedALon: Double = 49.867092,
+    val fixedALabel: String = "Bakı · Mərkəz",
+    val savedLocations: List<SavedLocationItem> = emptyList()
+)
+
+/** Simple saved single-point location displayed on the Konum tab. */
+data class SavedLocationItem(
+    val name: String,
+    val lat: Double,
+    val lon: Double
+)
+
 /** Routing engine candidate displayed for Optimal / Alternative comparison. */
 data class RouteCandidate(
     val label: String,
@@ -111,7 +172,7 @@ data class ImportedBundle(
     val uriStr: String,
     val routes: MutableList<RouteModel>,
     val header: RouteHeader = RouteHeader(),
-    val settings: FakeLocationSettings = FakeLocationSettings(),
+    val settings: SimProfileSettings = SimProfileSettings(),
     val extraData: MutableMap<String, Any> = mutableMapOf(),
     val extraRouteKeys: MutableMap<String, Any> = mutableMapOf(),
     val activeRouteId: String? = null
@@ -207,4 +268,23 @@ data class OptPreviewState(
     var selectedIdx: Int = 0,
     var loading: Boolean = false,
     var reqSeq: Int = 0
+)
+
+/** Which endpoint a map tap or search selection targets inside A -> B Navigation Planner. */
+/** Simple single-point pick mode from Konum tab. */
+enum class MapPickTarget { NONE, PICK_A, PICK_B, SIMPLE_ADD_A, SIMPLE_PICK_B }
+
+/** Mutable session state for Fixed A -> Destination B Navigation Planner. */
+data class NavPlanState(
+    var active: Boolean = false,
+    var pointA: RouteWaypoint? = null,
+    var pointB: RouteWaypoint? = null,
+    var pickTarget: MapPickTarget = MapPickTarget.NONE,
+    var profile: TransportProfile = TransportProfile.CAR,
+    var candidates: List<RouteCandidate> = emptyList(),
+    var selectedIdx: Int = 0,
+    var loading: Boolean = false,
+    var reqSeq: Int = 0,
+    var holdAtA: Boolean = true,
+    var stayAtB: Boolean = true
 )

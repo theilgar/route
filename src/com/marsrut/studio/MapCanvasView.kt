@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
@@ -35,7 +36,9 @@ enum class MapMarkerKind {
     ALT_BADGE,
     SEARCH_PIN,
     MY_LOCATION,
-    PLAYBACK_CURSOR
+    PLAYBACK_CURSOR,
+    LIVE_SIM_CURSOR,
+    TELEPORT_PIN
 }
 
 /** Interactive marker/handle rendered natively on [MapCanvasView]. */
@@ -65,6 +68,7 @@ data class PolylineOverlay(
 /** Callbacks fired by [MapCanvasView] for clicks, drags, zoom changes, and route taps. */
 interface MapCanvasListener {
     fun onMapTap(lat: Double, lon: Double)
+    fun onMapLongPress(lat: Double, lon: Double)
     fun onMarkerTap(marker: MapMarker)
     fun onMarkerDragMove(marker: MapMarker, lat: Double, lon: Double)
     fun onMarkerDragEnd(marker: MapMarker, lat: Double, lon: Double)
@@ -240,6 +244,19 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         listener?.let {
             val (lat, lon) = screenToLatLon(pendingSingleTapX, pendingSingleTapY)
             it.onMapTap(lat, lon)
+        }
+    }
+    private var pendingLongPressX = 0f
+    private var pendingLongPressY = 0f
+    private val pendingLongPressRunnable = Runnable {
+        if (touchMode == TouchMode.PAN && !panMoved) {
+            removeCallbacks(pendingSingleTapRunnable)
+            touchMode = TouchMode.NONE
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            listener?.let {
+                val (lat, lon) = screenToLatLon(pendingLongPressX, pendingLongPressY)
+                it.onMapLongPress(lat, lon)
+            }
         }
     }
 
@@ -912,6 +929,19 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     canvas.drawCircle(p.x, p.y, 10.5f * density, markerFillPaint)
                     canvas.drawCircle(p.x, p.y, 10.5f * density, markerStrokePaint)
                 }
+                MapMarkerKind.LIVE_SIM_CURSOR -> {
+                    markerFillPaint.color = 0x448B5CF6
+                    canvas.drawCircle(p.x, p.y, 22f * density, markerFillPaint)
+                    markerFillPaint.color = 0xFF8B5CF6.toInt()
+                    markerStrokePaint.strokeWidth = 2.8f * density
+                    canvas.drawCircle(p.x, p.y, 11.5f * density, markerFillPaint)
+                    canvas.drawCircle(p.x, p.y, 11.5f * density, markerStrokePaint)
+                    markerFillPaint.color = 0xFF10B981.toInt()
+                    canvas.drawCircle(p.x, p.y, 4.8f * density, markerFillPaint)
+                }
+                MapMarkerKind.TELEPORT_PIN -> {
+                    drawPinBadge(canvas, p.x, p.y, 14.5f, 0xFF8B5CF6.toInt(), m.label.ifBlank { "TP" }, true)
+                }
                 MapMarkerKind.ALT_BADGE -> {
                     markerTextPaint.textSize = 11.5f * density
                     val txt = m.label
@@ -989,6 +1019,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 removeCallbacks(pendingSingleTapRunnable)
+                removeCallbacks(pendingLongPressRunnable)
                 scroller.forceFinished(true)
                 cameraAnimator?.cancel()
                 recycleVelocityTracker()
@@ -1026,12 +1057,16 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                 prevPanY = event.y
                 panTotalDist = 0.0
                 panMoved = false
+                pendingLongPressX = event.x
+                pendingLongPressY = event.y
+                postDelayed(pendingLongPressRunnable, 520L)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(pendingSingleTapRunnable)
+                removeCallbacks(pendingLongPressRunnable)
                 scroller.forceFinished(true)
                 cameraAnimator?.cancel()
                 draggingMarker = null
@@ -1080,7 +1115,10 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                         prevPanX = x
                         prevPanY = y
                         panTotalDist += hypot(dx, dy)
-                        if (!panMoved && panTotalDist > touchSlopPx) panMoved = true
+                        if (!panMoved && panTotalDist > touchSlopPx) {
+                            panMoved = true
+                            removeCallbacks(pendingLongPressRunnable)
+                        }
                         if (panMoved) {
                             panByPixels(dx, dy)
                         }
@@ -1120,6 +1158,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             }
 
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(pendingLongPressRunnable)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 when (touchMode) {
                     TouchMode.MARKER_DRAG -> {
@@ -1186,6 +1225,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(pendingLongPressRunnable)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 draggingMarker = null
                 wasDragged = false

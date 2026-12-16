@@ -32,6 +32,7 @@ enum class ImportMode {
 
 /** Overflow menu actions shown on a Route Card's '...' bottom sheet. */
 enum class RouteCardMenuAction {
+    TOGGLE_SIM,
     OPEN_MAP,
     SET_ACTIVE,
     OPEN_SHORTCUT,
@@ -701,6 +702,7 @@ object DialogViews {
         route: RouteModel,
         isActive: Boolean,
         undoCount: Int,
+        isSimPlayingThis: Boolean = false,
         onAction: (RouteCardMenuAction) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -709,11 +711,21 @@ object DialogViews {
         box.addView(UiKit.makeDivider(ctx, palette, 8f))
         lateinit var dlg: Dialog
 
+        box.addView(UiKit.makeSettingsRow(
+            ctx, palette,
+            if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
+            if (isSimPlayingThis) "Canlı Konumu Dayandır" else "Konumu Başlat (Root / LSPosed)",
+            if (isSimPlayingThis) "Hal-hazırda simulyasiya olunur" else "Real GPS kimi marşrut üzrə başlat",
+            if (isSimPlayingThis) "Canlı" else "",
+            if (isSimPlayingThis) palette.danger else palette.purple
+        ) {
+            dlg.dismiss(); onAction(RouteCardMenuAction.TOGGLE_SIM)
+        })
         box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Aç", "Yolu göstər və redaktə et", "", palette.accent) {
             dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_MAP)
         })
         if (!isActive) {
-            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Aktiv Marşrut Et", "Fake Location aktiv marşrutu seç", "", palette.accent) {
+            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Aktiv Marşrut Et", "Əsas aktiv marşrut kimi təyin et", "", palette.accent) {
                 dlg.dismiss(); onAction(RouteCardMenuAction.SET_ACTIVE)
             })
         }

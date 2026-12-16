@@ -1,0 +1,748 @@
+package com.marsrut.studio.hook;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.pm.ParceledListSlice;
+import android.location.GnssStatus;
+import android.location.IGnssNmeaListener;
+import android.location.Location;
+import android.location.LocationResult;
+import android.net.wifi.ScanResult;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiSsid;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.SystemClock;
+import com.marsrut.studio.engine.GeoMath;
+import com.marsrut.studio.ipc.PrefsStore;
+import com.marsrut.studio.ipc.SystemBridge;
+import com.marsrut.studio.model.SimState;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Hardened system_server hooks for Android 14–17 LocationProviderManager, ProxyLocationProvider,
+ * GnssLocationProvider, GnssNmeaProvider, GnssStatusProvider, WifiServiceImpl, and Binder IPC.
+ */
+public final class SystemServerHooks {
+    private static volatile SimState sState = new SimState();
+    private static volatile Object sLmsInstance;
+    private static volatile Context sContext;
+    private static volatile int sMarsrutUid = -1;
+    private static volatile int sGmsUid = -1;
+    private static volatile Handler sPushHandler;
+    private static volatile boolean sTickerRunning = false;
+    private static final ThreadLocal<Boolean> sInSelfPush = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    private SystemServerHooks() {}
+
+    public static void init(ClassLoader cl) {
+        if (HookApi.findClassIfExists("com.android.server.location.LocationManagerService", cl) == null) {
+            IBinder locBinder = SystemBridge.getLocationBinder();
+            if (locBinder != null) {
+                cl = locBinder.getClass().getClassLoader();
+            }
+        }
+        loadInitialPrefs();
+        hookLocationManagerService(cl);
+        hookProxyLocationProvider(cl);
+        hookGnssLocationProvider(cl);
+        hookLocationProviderManager(cl);
+        hookGnssProviders(cl);
+        hookWifiService(cl);
+        HookApi.log("Marsrut[system]: initialized hooks (" + (HookApi.isNativeMode() ? "native" : "xposed") + ")");
+    }
+
+    private static void loadInitialPrefs() {
+        try {
+            String raw = HookApi.readInitialStateJson(HookApi.SELF_PKG, PrefsStore.PREF_NAME);
+            if (raw != null && !raw.isEmpty()) {
+                SimState s = new SimState();
+                JSONObject o = new JSONObject(raw);
+                s.active = o.optBoolean("active", false);
+                s.lat = o.optDouble("lat", 40.409264);
+                s.lon = o.optDouble("lon", 49.867092);
+                s.alt = o.optDouble("alt", 28.0);
+                s.speed = (float) o.optDouble("speed", 0.0);
+                s.bearing = (float) o.optDouble("bearing", 0.0);
+                s.accuracy = (float) o.optDouble("accuracy", 4.5);
+                s.jitterEnabled = o.optBoolean("jitterEnabled", true);
+                s.jitterRadiusMeters = (float) o.optDouble("jitterRadiusMeters", 1.2);
+                s.globalMode = o.optBoolean("globalMode", true);
+                JSONArray arr = o.optJSONArray("targetPackages");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String p = arr.optString(i, "");
+                        if (!p.isEmpty()) s.targetPackages.add(p);
+                    }
+                }
+                s.wifiEnabled = o.optBoolean("wifiEnabled", false);
+                s.wifiSsid = o.optString("wifiSsid", "CityFree_WiFi");
+                s.wifiBssid = o.optString("wifiBssid", "a4:2b:8c:19:4e:10");
+                s.wifiRssi = o.optInt("wifiRssi", -54);
+                s.wifiFreq = o.optInt("wifiFreq", 5180);
+                s.cellEnabled = o.optBoolean("cellEnabled", false);
+                s.cellMcc = o.optInt("cellMcc", 400);
+                s.cellMnc = o.optInt("cellMnc", 1);
+                s.cellLac = o.optInt("cellLac", 10421);
+                s.cellCi = o.optInt("cellCi", 28491021);
+                s.cellPci = o.optInt("cellPci", 142);
+                s.cellDbm = o.optInt("cellDbm", -87);
+                s.stepEnabled = o.optBoolean("stepEnabled", false);
+                s.stepTotal = o.optLong("stepTotal", 0L);
+                s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
+                sState = s;
+            }
+        } catch (Throwable t) {
+            HookApi.log(t);
+        }
+    }
+
+    private static void hookLocationManagerService(ClassLoader cl) {
+        Class<?> lmsClass = HookApi.findClassIfExists("com.android.server.location.LocationManagerService", cl);
+        if (lmsClass == null) {
+            IBinder locBinder = SystemBridge.getLocationBinder();
+            if (locBinder != null) {
+                lmsClass = locBinder.getClass();
+            }
+        }
+        if (lmsClass == null) return;
+
+        HookApi.hookAllConstructors(lmsClass, new HookApi.MethodHook() {
+            @Override
+            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                try {
+                    sLmsInstance = param.thisObject;
+                    Object ctxObj = HookApi.getObjectField(param.thisObject, "mContext");
+                    if (ctxObj instanceof Context) {
+                        sContext = (Context) ctxObj;
+                    }
+                    ensureTickerStarted();
+                } catch (Throwable t) {
+                    HookApi.log(t);
+                }
+            }
+        });
+
+        Class<?> transactTarget = lmsClass;
+        try {
+            lmsClass.getDeclaredMethod("onTransact", int.class, Parcel.class, Parcel.class, int.class);
+        } catch (NoSuchMethodException e) {
+            Class<?> sup = lmsClass.getSuperclass();
+            if (sup != null && sup != Object.class) {
+                transactTarget = sup;
+            }
+        }
+
+        HookApi.findAndHookMethod(
+                transactTarget,
+                "onTransact",
+                int.class,
+                Parcel.class,
+                Parcel.class,
+                int.class,
+                new HookApi.MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                        if (sLmsInstance != null && param.thisObject != sLmsInstance) {
+                            return;
+                        }
+                        int code = (int) param.args[0];
+                        if (code != SystemBridge.TX_PING
+                                && code != SystemBridge.TX_PUSH_STATE
+                                && code != SystemBridge.TX_QUERY_STATE) {
+                            return;
+                        }
+                        Parcel data = (Parcel) param.args[1];
+                        Parcel reply = (Parcel) param.args[2];
+                        if (data == null || reply == null) return;
+
+                        int origPos = data.dataPosition();
+                        try {
+                            String magic = data.readString();
+                            if (!SystemBridge.MAGIC_TOKEN.equals(magic)) {
+                                data.setDataPosition(origPos);
+                                return;
+                            }
+
+                            if (code == SystemBridge.TX_PING) {
+                                reply.writeInt(SystemBridge.PING_OK);
+                                reply.writeInt(HookApi.isNativeMode()
+                                        ? SystemBridge.HOOK_MODE_NATIVE
+                                        : SystemBridge.HOOK_MODE_XPOSED);
+                                param.setResult(true);
+                                return;
+                            }
+
+                            int callingUid = Binder.getCallingUid();
+                            if (code == SystemBridge.TX_PUSH_STATE) {
+                                if (!isMarsrutUid(callingUid)) {
+                                    reply.writeInt(0);
+                                    param.setResult(true);
+                                    return;
+                                }
+                                SimState next = SimState.readFromParcel(data);
+                                sState = next;
+                                reply.writeInt(1);
+                                param.setResult(true);
+                                if (next.active && sPushHandler != null) {
+                                    sPushHandler.post(() -> pushToMatchingRegistrations());
+                                }
+                                return;
+                            }
+
+                            if (code == SystemBridge.TX_QUERY_STATE) {
+                                String requestedPkg = data.readString();
+                                SimState cur = sState;
+                                boolean allowed = false;
+                                if (cur.active) {
+                                    if (requestedPkg != null && !requestedPkg.isEmpty() && isPrivilegedQuerier(callingUid)) {
+                                        allowed = cur.isPackageTargeted(requestedPkg);
+                                    } else {
+                                        allowed = isCallerUidTargeted(callingUid, cur);
+                                    }
+                                }
+                                if (allowed) {
+                                    reply.writeInt(1);
+                                    cur.writeToParcel(reply);
+                                } else {
+                                    reply.writeInt(0);
+                                }
+                                param.setResult(true);
+                            }
+                        } catch (Throwable t) {
+                            data.setDataPosition(origPos);
+                            HookApi.log(t);
+                        }
+                    }
+                });
+
+        if (sLmsInstance == null) {
+            IBinder existingLoc = SystemBridge.getLocationBinder();
+            if (existingLoc != null && lmsClass.isInstance(existingLoc)) {
+                sLmsInstance = existingLoc;
+                if (sContext == null) {
+                    Object ctxObj = HookApi.getObjectField(existingLoc, "mContext");
+                    if (ctxObj instanceof Context) {
+                        sContext = (Context) ctxObj;
+                    }
+                }
+                if (sContext == null) {
+                    try {
+                        Class<?> atCls = Class.forName("android.app.ActivityThread");
+                        Object at = atCls.getDeclaredMethod("currentActivityThread").invoke(null);
+                        if (at != null) {
+                            Object sc = atCls.getDeclaredMethod("getSystemContext").invoke(at);
+                            if (sc instanceof Context) {
+                                sContext = (Context) sc;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                ensureTickerStarted();
+                if (sState.active && sPushHandler != null) {
+                    sPushHandler.post(() -> pushToMatchingRegistrations());
+                }
+            }
+        }
+    }
+
+    /**
+     * Global mode hardening for Android 15-17 ProxyLocationProvider (GMS Fused & Network providers).
+     */
+    private static void hookProxyLocationProvider(ClassLoader cl) {
+        Class<?> proxyClass = HookApi.findClassIfExists(
+                "com.android.server.location.provider.proxy.ProxyLocationProvider$Proxy", cl);
+        if (proxyClass == null) return;
+
+        HookApi.hookAllMethods(proxyClass, "onReportLocation", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.globalMode) return;
+                if (param.args.length >= 1 && param.args[0] instanceof Location) {
+                    String prov = getProxyName(param.thisObject);
+                    param.args[0] = GeoMath.buildSpoofedLocation(prov, cur, (Location) param.args[0]);
+                }
+            }
+        });
+
+        HookApi.hookAllMethods(proxyClass, "onReportLocations", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.globalMode) return;
+                if (param.args.length < 1 || !(param.args[0] instanceof List)) return;
+                List<?> orig = (List<?>) param.args[0];
+                if (orig.isEmpty()) return;
+                String prov = getProxyName(param.thisObject);
+                List<Location> out = new ArrayList<>(orig.size());
+                for (Object item : orig) {
+                    Location tpl = (item instanceof Location) ? (Location) item : null;
+                    out.add(GeoMath.buildSpoofedLocation(prov, cur, tpl));
+                }
+                param.args[0] = out;
+            }
+        });
+    }
+
+    private static String getProxyName(Object proxyObj) {
+        try {
+            Object outer = HookApi.getObjectField(proxyObj, "this$0");
+            if (outer != null) {
+                Object name = HookApi.getObjectField(outer, "mName");
+                if (name instanceof String) return (String) name;
+            }
+        } catch (Throwable ignored) {}
+        return "network";
+    }
+
+    /**
+     * Global mode hardening at the native GNSS HAL boundary before LPM processes hardware fixes.
+     */
+    private static void hookGnssLocationProvider(ClassLoader cl) {
+        Class<?> gnssClass = HookApi.findClassIfExists(
+                "com.android.server.location.gnss.GnssLocationProvider", cl);
+        if (gnssClass == null) return;
+
+        HookApi.hookAllMethods(gnssClass, "onReportLocation", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.globalMode) return;
+                if (param.args.length >= 2 && param.args[1] instanceof Location) {
+                    param.args[1] = GeoMath.buildSpoofedLocation("gps", cur, (Location) param.args[1]);
+                }
+            }
+        });
+
+        HookApi.hookAllMethods(gnssClass, "onReportLocations", new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                SimState cur = sState;
+                if (!cur.active || !cur.globalMode) return;
+                if (param.args.length < 1 || !(param.args[0] instanceof Location[])) return;
+                Location[] arr = (Location[]) param.args[0];
+                if (arr.length == 0) return;
+                Location[] out = new Location[arr.length];
+                for (int i = 0; i < arr.length; i++) {
+                    out[i] = GeoMath.buildSpoofedLocation("gps", cur, arr[i]);
+                }
+                param.args[0] = out;
+            }
+        });
+    }
+
+    private static void ensureTickerStarted() {
+        if (sTickerRunning) return;
+        synchronized (SystemServerHooks.class) {
+            if (sTickerRunning) return;
+            HandlerThread ht = new HandlerThread("MarsrutLocTicker");
+            ht.start();
+            sPushHandler = new Handler(ht.getLooper());
+            sTickerRunning = true;
+            sPushHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (sState.active) {
+                            pushToMatchingRegistrations();
+                        }
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    } finally {
+                        if (sPushHandler != null) {
+                            sPushHandler.postDelayed(this, 1000L);
+                        }
+                    }
+                }
+            }, 1000L);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void pushToMatchingRegistrations() {
+        Object lms = sLmsInstance;
+        SimState cur = sState;
+        if (lms == null || !cur.active) return;
+
+        sInSelfPush.set(Boolean.TRUE);
+        try {
+            List<?> managers = (List<?>) HookApi.getObjectField(lms, "mProviderManagers");
+            if (managers == null) return;
+
+            for (Object lpm : managers) {
+                if (lpm == null) continue;
+                String name = (String) HookApi.getObjectField(lpm, "mName");
+                if (!"gps".equals(name) && !"network".equals(name) && !"fused".equals(name)) {
+                    continue;
+                }
+                Object lock = HookApi.getObjectField(lpm, "mMultiplexerLock");
+                Object guard = HookApi.getObjectField(lpm, "mReentrancyGuard");
+                Object regs = HookApi.getObjectField(lpm, "mRegistrations");
+                if (lock == null || regs == null) continue;
+
+                synchronized (lock) {
+                    AutoCloseable acquired = null;
+                    try {
+                        if (guard != null) {
+                            acquired = (AutoCloseable) HookApi.callMethod(guard, "acquire");
+                        }
+                        int size = (int) HookApi.callMethod(regs, "size");
+                        for (int i = 0; i < size; i++) {
+                            Object reg = HookApi.callMethod(regs, "valueAt", i);
+                            if (reg == null) continue;
+                            boolean isActive = (boolean) HookApi.callMethod(reg, "isActive");
+                            if (!isActive) continue;
+                            Object identity = HookApi.callMethod(reg, "getIdentity");
+                            String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
+                            if (!cur.isPackageTargeted(pkg)) continue;
+
+                            Location spoofed = GeoMath.buildSpoofedLocation(name, cur, null);
+                            LocationResult lr = LocationResult.create(spoofed);
+                            Object op = HookApi.callMethod(reg, "acceptLocationChange", lr);
+                            if (op != null) {
+                                HookApi.callMethod(reg, "executeOperation", op);
+                            }
+                        }
+                    } finally {
+                        if (acquired != null) {
+                            try {
+                                acquired.close();
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            HookApi.log(t);
+        } finally {
+            sInSelfPush.set(Boolean.FALSE);
+        }
+    }
+
+    private static void hookLocationProviderManager(ClassLoader cl) {
+        Class<?> lpmClass = HookApi.findClassIfExists("com.android.server.location.provider.LocationProviderManager", cl);
+        Class<?> locRegClass = HookApi.findClassIfExists("com.android.server.location.provider.LocationProviderManager$LocationRegistration", cl);
+        Class<?> curRegClass = HookApi.findClassIfExists("com.android.server.location.provider.LocationProviderManager$GetCurrentLocationListenerRegistration", cl);
+
+        if (lpmClass != null) {
+            HookApi.hookAllMethods(lpmClass, "onReportLocation", new HookApi.MethodHook() {
+                @Override
+                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                    if (Boolean.TRUE.equals(sInSelfPush.get())) return;
+                    SimState cur = sState;
+                    if (!cur.active || !cur.globalMode) return;
+                    if (param.args.length < 1 || !(param.args[0] instanceof LocationResult)) return;
+                    try {
+                        String mName = (String) HookApi.getObjectField(param.thisObject, "mName");
+                        if (!"gps".equals(mName) && !"network".equals(mName) && !"fused".equals(mName)) return;
+                        LocationResult orig = (LocationResult) param.args[0];
+                        Location last = orig.size() > 0 ? orig.getLastLocation() : null;
+                        param.args[0] = LocationResult.create(GeoMath.buildSpoofedLocation(mName, cur, last));
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    }
+                }
+            });
+
+            HookApi.hookAllMethods(lpmClass, "setLastLocation", new HookApi.MethodHook() {
+                @Override
+                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                    if (Boolean.TRUE.equals(sInSelfPush.get())) return;
+                    SimState cur = sState;
+                    if (!cur.active || !cur.globalMode) return;
+                    if (param.args.length < 1 || !(param.args[0] instanceof Location)) return;
+                    try {
+                        String mName = (String) HookApi.getObjectField(param.thisObject, "mName");
+                        if ("gps".equals(mName) || "network".equals(mName)
+                                || "fused".equals(mName) || "passive".equals(mName)) {
+                            param.args[0] = GeoMath.buildSpoofedLocation(mName, cur, (Location) param.args[0]);
+                        }
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    }
+                }
+            });
+        }
+
+        HookApi.MethodHook acceptHook = new HookApi.MethodHook() {
+            @Override
+            protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                try {
+                    SimState cur = sState;
+                    if (!cur.active || param.args.length < 1 || param.args[0] == null) return;
+                    Object identity = HookApi.callMethod(param.thisObject, "getIdentity");
+                    String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
+                    if (!cur.isPackageTargeted(pkg)) return;
+
+                    Object outer = HookApi.getObjectField(param.thisObject, "this$0");
+                    String prov = outer != null ? (String) HookApi.getObjectField(outer, "mName") : "gps";
+                    LocationResult orig = (LocationResult) param.args[0];
+                    Location tpl = orig.size() > 0 ? orig.getLastLocation() : null;
+                    Location spoofed = GeoMath.buildSpoofedLocation(prov, cur, tpl);
+                    param.args[0] = LocationResult.create(spoofed);
+                } catch (Throwable t) {
+                    HookApi.log(t);
+                }
+            }
+        };
+
+        if (locRegClass != null) {
+            HookApi.findAndHookMethod(locRegClass, "acceptLocationChange", LocationResult.class, acceptHook);
+        }
+        if (curRegClass != null) {
+            HookApi.findAndHookMethod(curRegClass, "acceptLocationChange", LocationResult.class, acceptHook);
+        }
+
+        if (lpmClass != null) {
+            HookApi.hookAllMethods(lpmClass, "getLastLocation", new HookApi.MethodHook() {
+                @Override
+                protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                    try {
+                        SimState cur = sState;
+                        if (!cur.active || param.args.length < 2 || param.args[1] == null) return;
+                        String pkg = (String) HookApi.callMethod(param.args[1], "getPackageName");
+                        if (!cur.isPackageTargeted(pkg)) return;
+                        String prov = (String) HookApi.getObjectField(param.thisObject, "mName");
+                        Location orig = (Location) param.getResult();
+                        param.setResult(GeoMath.buildSpoofedLocation(prov, cur, orig));
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    }
+                }
+            });
+        }
+    }
+
+    private static void hookGnssProviders(ClassLoader cl) {
+        Class<?> nmeaApplyClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssNmeaProvider$1", cl);
+        final Class<?> listenerOpClass = HookApi.findClassIfExists("com.android.internal.listeners.ListenerExecutor$ListenerOperation", cl);
+        if (nmeaApplyClass != null && listenerOpClass != null) {
+            HookApi.hookAllMethods(nmeaApplyClass, "apply", new HookApi.MethodHook() {
+                @Override
+                protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                    try {
+                        SimState cur = sState;
+                        if (!cur.active || param.getResult() == null || param.args.length < 1 || param.args[0] == null) {
+                            return;
+                        }
+                        Object identity = HookApi.callMethod(param.args[0], "getIdentity");
+                        String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
+                        if (!cur.isPackageTargeted(pkg)) return;
+
+                        final long ts = HookApi.getLongField(param.thisObject, "val$timestamp");
+                        final String nmea = GeoMath.buildGpgga(cur.lat, cur.lon, cur.alt, System.currentTimeMillis())
+                                + GeoMath.buildGprmc(cur.lat, cur.lon, cur.speed, cur.bearing, System.currentTimeMillis());
+
+                        Object proxy = Proxy.newProxyInstance(
+                                listenerOpClass.getClassLoader(),
+                                new Class<?>[]{listenerOpClass},
+                                (p, method, args) -> {
+                                    if ("operate".equals(method.getName()) && args != null && args.length == 1
+                                            && args[0] instanceof IGnssNmeaListener) {
+                                        ((IGnssNmeaListener) args[0]).onNmeaReceived(ts, nmea);
+                                    }
+                                    return null;
+                                });
+                        param.setResult(proxy);
+                    } catch (Throwable t) {
+                        HookApi.log(t);
+                    }
+                }
+            });
+        }
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            Class<?> svClass = HookApi.findClassIfExists("com.android.server.location.gnss.GnssStatusProvider", cl);
+            if (svClass != null) {
+                HookApi.hookAllMethods(svClass, "lambda$onReportSvStatus$2", new HookApi.MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                        try {
+                            SimState cur = sState;
+                            if (!cur.active || param.args.length < 2 || param.args[1] == null) return;
+                            Object identity = HookApi.callMethod(param.args[1], "getIdentity");
+                            String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
+                            if (!cur.isPackageTargeted(pkg)) return;
+
+                            GnssStatus orig = (GnssStatus) param.args[0];
+                            int used = 0;
+                            if (orig != null) {
+                                int cnt = orig.getSatelliteCount();
+                                for (int i = 0; i < cnt; i++) {
+                                    if (orig.usedInFix(i)) used++;
+                                }
+                            }
+                            if (used < 4) {
+                                param.args[0] = buildSyntheticGnssStatus();
+                            }
+                        } catch (Throwable t) {
+                            HookApi.log(t);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    private static GnssStatus buildSyntheticGnssStatus() {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        GnssStatus.Builder b = new GnssStatus.Builder();
+        int[] constellations = {1, 1, 1, 1, 1, 3, 3, 3, 6, 6, 5, 5};
+        int[] svids = {3, 7, 11, 18, 24, 2, 9, 15, 4, 19, 12, 22};
+        for (int i = 0; i < constellations.length; i++) {
+            float cn0 = 31.0f + (i % 5) * 2.5f;
+            float elev = 22.0f + (i % 4) * 14.0f;
+            float az = (i * 31.0f) % 360.0f;
+            b.addSatellite(constellations[i], svids[i], cn0, elev, az, true, true, true, true, 1575420000f, false, 0f);
+        }
+        return b.build();
+    }
+
+    private static void hookWifiService(ClassLoader cl) {
+        Class<?> wifiClass = HookApi.findClassIfExists("com.android.server.wifi.WifiServiceImpl", cl);
+        if (wifiClass == null) {
+            IBinder wifiBinder = SystemBridge.getSystemServiceBinder("wifi");
+            if (wifiBinder != null) {
+                wifiClass = HookApi.findClassIfExists(
+                        "com.android.server.wifi.WifiServiceImpl", wifiBinder.getClass().getClassLoader());
+            }
+        }
+        if (wifiClass == null) return;
+
+        HookApi.hookAllMethods(wifiClass, "getConnectionInfo", new HookApi.MethodHook() {
+            @Override
+            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                try {
+                    SimState cur = sState;
+                    if (!cur.active || !cur.wifiEnabled || param.args.length < 1) return;
+                    String pkg = (String) param.args[0];
+                    if (!cur.isPackageTargeted(pkg)) return;
+                    WifiInfo fake = buildFakeWifiInfo(cur);
+                    if (fake != null) param.setResult(fake);
+                } catch (Throwable t) {
+                    HookApi.log(t);
+                }
+            }
+        });
+
+        HookApi.hookAllMethods(wifiClass, "getScanResults", new HookApi.MethodHook() {
+            @Override
+            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                try {
+                    SimState cur = sState;
+                    if (!cur.active || !cur.wifiEnabled || param.args.length < 1) return;
+                    String pkg = (String) param.args[0];
+                    if (!cur.isPackageTargeted(pkg)) return;
+                    param.setResult(new ParceledListSlice<>(buildFakeScanResults(cur)));
+                } catch (Throwable t) {
+                    HookApi.log(t);
+                }
+            }
+        });
+    }
+
+    public static WifiInfo buildFakeWifiInfo(SimState cur) {
+        if (Build.VERSION.SDK_INT < 31) return null;
+        WifiInfo info = new WifiInfo.Builder()
+                .setSsid(cur.wifiSsid.getBytes(StandardCharsets.UTF_8))
+                .setBssid(cur.wifiBssid)
+                .setRssi(cur.wifiRssi)
+                .setNetworkId(1)
+                .setCurrentSecurityType(2)
+                .build();
+        try {
+            HookApi.callMethod(info, "setFrequency", cur.wifiFreq);
+            HookApi.callMethod(info, "setLinkSpeed", 433);
+        } catch (Throwable ignored) {}
+        return info;
+    }
+
+    public static List<ScanResult> buildFakeScanResults(SimState cur) {
+        List<ScanResult> list = new ArrayList<>();
+        long us = SystemClock.elapsedRealtime() * 1000L;
+        list.add(makeScanResult(cur.wifiSsid, cur.wifiBssid, cur.wifiRssi, cur.wifiFreq, us));
+        list.add(makeScanResult(cur.wifiSsid + "_5G", bumpMac(cur.wifiBssid, 1), cur.wifiRssi - 9, 5220, us));
+        list.add(makeScanResult("Office_AP_" + (Math.abs(cur.wifiSsid.hashCode()) % 90 + 10),
+                bumpMac(cur.wifiBssid, 2), cur.wifiRssi - 16, 2437, us));
+        return list;
+    }
+
+    private static ScanResult makeScanResult(String ssid, String bssid, int level, int freq, long ts) {
+        ScanResult sr = new ScanResult();
+        sr.SSID = ssid;
+        sr.BSSID = bssid;
+        sr.level = level;
+        sr.frequency = freq;
+        sr.capabilities = "[WPA2-PSK-CCMP][ESS]";
+        sr.timestamp = ts;
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                HookApi.setObjectField(sr, "wifiSsid", WifiSsid.fromBytes(ssid.getBytes(StandardCharsets.UTF_8)));
+            } catch (Throwable ignored) {}
+        }
+        return sr;
+    }
+
+    private static String bumpMac(String mac, int delta) {
+        if (mac == null || mac.length() < 17) return "02:1a:2b:3c:4d:5" + delta;
+        try {
+            int last = Integer.parseInt(mac.substring(15, 17), 16);
+            return mac.substring(0, 15) + String.format("%02x", (last + delta) & 0xFF);
+        } catch (Throwable t) {
+            return "02:1a:2b:3c:4d:5" + delta;
+        }
+    }
+
+    private static boolean isMarsrutUid(int uid) {
+        if (uid <= 0) return false;
+        if (sMarsrutUid == uid) return true;
+        Context ctx = sContext;
+        if (ctx == null) return false;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            int u = pm.getPackageUid(HookApi.SELF_PKG, 0);
+            sMarsrutUid = u;
+            return u == uid;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isPrivilegedQuerier(int uid) {
+        if (uid == 1000) return true;
+        if (sGmsUid == uid) return true;
+        Context ctx = sContext;
+        if (ctx == null) return false;
+        try {
+            int u = ctx.getPackageManager().getPackageUid(HookApi.GMS_PKG, 0);
+            sGmsUid = u;
+            return u == uid;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isCallerUidTargeted(int uid, SimState cur) {
+        if (cur.globalMode) return uid != sMarsrutUid;
+        Context ctx = sContext;
+        if (ctx == null) return false;
+        try {
+            String[] pkgs = ctx.getPackageManager().getPackagesForUid(uid);
+            if (pkgs == null) return false;
+            for (String p : pkgs) {
+                if (cur.isPackageTargeted(p)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+}

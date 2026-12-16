@@ -26,7 +26,9 @@ PY
 fi
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+mkdir -p "$BUILD/gen" "$BUILD/stubs" "$BUILD/classes" "$BUILD/dex" "$BUILD/native_obj" "$BUILD/jni/lib/arm64-v8a"
+
+SDK_CP="$ROOT/sdk/android_framework.jar:$ROOT/sdk/android_location.jar:$ROOT/sdk/android_wifi.jar:$ROOT/sdk/android_core.jar:$SDK_JAR"
 
 echo "[1/6] Compiling resources with aapt2..."
 aapt2 compile --dir "$ROOT/res" -o "$BUILD/res.zip"
@@ -37,6 +39,7 @@ aapt2 link \
   -I "$SDK_JAR" \
   --manifest "$ROOT/AndroidManifest.xml" \
   --java "$BUILD/gen" \
+  -A "$ROOT/assets" \
   --min-sdk-version 24 \
   --target-sdk-version 34 \
   "$BUILD/res.zip"
@@ -57,35 +60,87 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
   exit 1
 fi
 
-echo "[3/6] Compiling R.java and Pure Kotlin sources..."
+echo "[3/6] Compiling Xposed stubs, Kotlin & Java sources..."
 javac \
   -source 11 -target 11 \
   -Xlint:-options \
-  -cp "$SDK_JAR" \
-  -d "$BUILD/classes" \
-  $(find "$BUILD/gen" -name "*.java")
+  -cp "$SDK_CP" \
+  -d "$BUILD/stubs" \
+  $(find "$ROOT/stubs" -name "*.java")
+(cd "$BUILD/stubs" && jar cf ../stubs.jar .)
+
+JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" -name "*.java")"
+KT_SRCS="$(find "$ROOT/src" -name "*.kt")"
 
 kotlinc \
   -J-Xmx768m \
   -jvm-target 11 \
-  -cp "$SDK_JAR:$BUILD/classes" \
+  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes" \
   -d "$BUILD/classes" \
-  $(find "$ROOT/src" -name "*.kt")
+  $KT_SRCS $JAVA_SRCS
+
+javac \
+  -source 11 -target 11 \
+  -Xlint:-options \
+  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes:$KOTLIN_STDLIB" \
+  -d "$BUILD/classes" \
+  $JAVA_SRCS
 
 echo "[4/6] Dexing bytecode + kotlin-stdlib with d8..."
+D8_LIBS=(--lib "$SDK_JAR")
+for j in "$ROOT/sdk/android_framework.jar" "$ROOT/sdk/android_location.jar" "$ROOT/sdk/android_wifi.jar" "$ROOT/sdk/android_core.jar" "$BUILD/stubs.jar"; do
+  [ -f "$j" ] && D8_LIBS+=(--lib "$j")
+done
+if [ -n "${JAVA_HOME:-}" ] && [ -d "$JAVA_HOME" ]; then
+  D8_LIBS+=(--lib "$JAVA_HOME")
+fi
+
 d8 \
-  --lib "$SDK_JAR" \
+  "${D8_LIBS[@]}" \
   --min-api 24 \
   --release \
   --output "$BUILD/dex" \
   $(find "$BUILD/classes" -name "*.class") \
   "$KOTLIN_STDLIB"
 
-echo "[5/6] Packaging DEX files and 4-byte aligning stored entries..."
-python3 - "$BUILD/base.apk" "$BUILD/dex" "$BUILD/aligned.apk" <<'PY'
+echo "[5/7] Compiling ARM64 ART hook library and ptrace injector..."
+CC_BIN="${CC:-$(command -v clang || true)}"
+LD_BIN="${LD:-$(command -v ld.lld || true)}"
+if [ -z "$CC_BIN" ] || [ -z "$LD_BIN" ]; then
+  echo "ERROR: clang və ya ld.lld tapılmadı (pkg install clang lld)." >&2
+  exit 1
+fi
+
+CRT_SO_BEG="$($CC_BIN -target aarch64-linux-android31 -print-file-name=crtbegin_so.o)"
+CRT_SO_END="$($CC_BIN -target aarch64-linux-android31 -print-file-name=crtend_so.o)"
+CRT_BIN_BEG="$($CC_BIN -target aarch64-linux-android31 -print-file-name=crtbegin_dynamic.o)"
+CRT_BIN_END="$($CC_BIN -target aarch64-linux-android31 -print-file-name=crtend_android.o)"
+BUILTINS="$($CC_BIN -target aarch64-linux-android31 -print-libgcc-file-name)"
+
+"$CC_BIN" -target aarch64-linux-android31 -O2 -fPIC -mbranch-protection=standard -Wall -Wextra -Werror \
+  -c "$ROOT/native/libmarsrut_art.c" -o "$BUILD/native_obj/libmarsrut_art.o"
+"$CC_BIN" -target aarch64-linux-android31 -O2 -fPIC -mbranch-protection=standard \
+  -c "$ROOT/native/trampolines.S" -o "$BUILD/native_obj/trampolines.o"
+"$CC_BIN" -target aarch64-linux-android31 -O2 -fPIE -mbranch-protection=standard -Wall -Wextra -Werror \
+  -c "$ROOT/native/inj64.c" -o "$BUILD/native_obj/inj64.o"
+
+"$LD_BIN" -shared -soname libmarsrut_art.so -z max-page-size=16384 -z now -Bsymbolic --eh-frame-hdr \
+  "$CRT_SO_BEG" "$BUILD/native_obj/libmarsrut_art.o" "$BUILD/native_obj/trampolines.o" "$BUILTINS" \
+  /system/lib64/liblog.so /system/lib64/libdl.so /system/lib64/libc.so "$CRT_SO_END" \
+  -o "$BUILD/jni/lib/arm64-v8a/libmarsrut_art.so"
+
+"$LD_BIN" -pie -dynamic-linker /system/bin/linker64 -z max-page-size=16384 -z now --eh-frame-hdr \
+  "$CRT_BIN_BEG" "$BUILD/native_obj/inj64.o" "$BUILTINS" \
+  /system/lib64/libdl.so /system/lib64/libc.so "$CRT_BIN_END" \
+  -o "$BUILD/jni/lib/arm64-v8a/libmarsrut_inj.so"
+
+chmod 0755 "$BUILD/jni/lib/arm64-v8a/libmarsrut_art.so" "$BUILD/jni/lib/arm64-v8a/libmarsrut_inj.so"
+
+echo "[6/7] Packaging DEX files, ARM64 native libs and aligning stored entries..."
+python3 - "$BUILD/base.apk" "$BUILD/dex" "$BUILD/jni/lib" "$BUILD/aligned.apk" <<'PY'
 import sys, zipfile, struct, zlib, os, glob
 
-base_apk, dex_dir, out_apk = sys.argv[1], sys.argv[2], sys.argv[3]
+base_apk, dex_dir, jni_lib_dir, out_apk = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 
 entries = []
 with zipfile.ZipFile(base_apk, 'r') as zin:
@@ -102,6 +157,13 @@ assert dex_files, f"No classes*.dex found in {dex_dir}"
 for df in dex_files:
     with open(df, 'rb') as f:
         entries.append((os.path.basename(df), f.read(), zipfile.ZIP_STORED))
+
+so_files = sorted(glob.glob(os.path.join(jni_lib_dir, '**', '*.so'), recursive=True))
+assert so_files, f"No native .so files found in {jni_lib_dir}"
+for sf in so_files:
+    rel = os.path.relpath(sf, os.path.dirname(jni_lib_dir)).replace(os.sep, '/')
+    with open(sf, 'rb') as f:
+        entries.append((rel, f.read(), zipfile.ZIP_STORED))
 
 dos_time = 0x0821  # 01:01:02
 dos_date = 0x0221  # 1981-01-01
@@ -125,9 +187,10 @@ with open(out_apk, 'wb') as out:
         local_hdr_len = 30 + len(name_bytes)
         extra = b''
         if method == 0:
-            rem = (offset + local_hdr_len) % 4
+            align = 16384 if name.endswith('.so') else 4
+            rem = (offset + local_hdr_len) % align
             if rem != 0:
-                extra = b'\x00' * (4 - rem)
+                extra = b'\x00' * (align - rem)
 
         flags = 0x0800
         local_hdr = struct.pack(
@@ -140,7 +203,8 @@ with open(out_apk, 'wb') as out:
         out.write(extra)
         data_offset = offset + len(local_hdr) + len(name_bytes) + len(extra)
         if method == 0:
-            assert data_offset % 4 == 0, f"Unaligned stored entry {name}: {data_offset}"
+            req_align = 16384 if name.endswith('.so') else 4
+            assert data_offset % req_align == 0, f"Unaligned stored entry {name}: {data_offset}"
         out.write(payload)
 
         cd_hdr = struct.pack(
@@ -161,11 +225,11 @@ with open(out_apk, 'wb') as out:
         len(cd_data), cd_offset, 0
     )
     out.write(eocd)
-print(f"Packaged aligned APK ({len(entries)} entries)")
+print(f"Packaged aligned APK ({len(entries)} entries, native={len(so_files)})")
 PY
 
 if [ ! -f "$KEYSTORE" ]; then
-  echo "[6/6] Generating signing keystore..."
+  echo "[7/7] Generating signing keystore..."
   keytool -genkeypair -v \
     -keystore "$KEYSTORE" \
     -storepass android123 \
@@ -177,7 +241,7 @@ if [ ! -f "$KEYSTORE" ]; then
     -dname "CN=Marsrut Studiyasi, O=Marsrut, C=AZ" >/dev/null 2>&1
 fi
 
-echo "[6/6] Signing APK..."
+echo "[7/7] Signing APK..."
 apksigner sign \
   --ks "$KEYSTORE" \
   --ks-pass pass:android123 \

@@ -1,0 +1,216 @@
+package com.marsrut.studio.hook;
+
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Member;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Native Root ptrace/ART hook backend loaded inside target processes by libmarsrut_art.so.
+ * Exposes JNI probes and dispatches intercepted Java/ART calls cleanly back into HookApi callbacks.
+ */
+public final class NativeHookBridge implements HookApi.Backend {
+    public static final String NATIVE_STATE_FILE = "/data/local/tmp/marsrut_state.json";
+    private static final String TAG = "MarsrutNativeHook";
+    private static final int MAX_SLOTS = 128;
+
+    private static final SlotEntry[] sSlots = new SlotEntry[MAX_SLOTS];
+    private static volatile boolean sEngineReady = false;
+
+    private static final class SlotEntry {
+        final Member origMember;
+        final Method backupMethod;
+        final List<HookApi.MethodHook> callbacks = new CopyOnWriteArrayList<>();
+
+        SlotEntry(Member origMember, Method backupMethod) {
+            this.origMember = origMember;
+            this.backupMethod = backupMethod;
+        }
+    }
+
+    /** Probe layout markers matched dynamically at runtime by libmarsrut_art.c. */
+    public static final class Probe {
+        private static final void m1() {}
+        public static void m2() {}
+        public static native void m3(int a, long b);
+    }
+
+    private NativeHookBridge() {}
+
+    /** Bound by libmarsrut_art.c via JNI RegisterNatives. */
+    private static native boolean nativeInitArtEngine(Class<?> probeCls);
+
+    /** Bound by libmarsrut_art.c via JNI RegisterNatives. */
+    private static native Method nativeHookMember(Member member, int[] outSlotIdx);
+
+    private static void safeLogInfo(String msg) {
+        try {
+            Log.i(TAG, msg != null ? msg : "");
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private static void safeLogError(String msg, Throwable t) {
+        try {
+            if (t != null) Log.e(TAG, msg != null ? msg : "", t);
+            else Log.e(TAG, msg != null ? msg : "");
+        } catch (UnsatisfiedLinkError ignored) {
+            if (t != null) t.printStackTrace();
+        }
+    }
+
+    /** Entry point invoked by libmarsrut_art.c inside system_server or target process. */
+    public static void initFromNative(String targetPkg, ClassLoader cl, String apkPath) {
+        try {
+            if (!sEngineReady) {
+                sEngineReady = nativeInitArtEngine(Probe.class);
+            }
+            if (!sEngineReady) {
+                safeLogError("ART probe initialization failed in " + targetPkg, null);
+                return;
+            }
+            NativeHookBridge backend = new NativeHookBridge();
+            HookApi.setBackend(backend);
+
+            if ("android".equals(targetPkg)) {
+                SystemServerHooks.init(cl);
+                safeLogInfo("SystemServerHooks active via native ptrace ART engine");
+            } else if (HookApi.GMS_PKG.equals(targetPkg)
+                    || "com.google.android.gms.persistent".equals(targetPkg)) {
+                GmsHooks.init(cl);
+                safeLogInfo("GmsHooks active via native ptrace ART engine for " + targetPkg);
+            } else if ("__test__".equals(targetPkg)) {
+                Class<?> tgtCls = HookApi.findClassIfExists("PtraceTarget", cl);
+                if (tgtCls != null) {
+                    HookApi.hookAllMethods(tgtCls, "getCoords", new HookApi.MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                            Object orig = param.getResult();
+                            param.setResult("99.900,88.800 [PTRACE_HOOKED orig=" + orig + "]");
+                        }
+                    });
+                    safeLogInfo("PtraceTarget test hook active");
+                }
+            } else if (targetPkg != null && !targetPkg.isEmpty()) {
+                AppHooks.init(cl, targetPkg);
+                safeLogInfo("AppHooks active via native ptrace ART engine for " + targetPkg);
+            }
+        } catch (Throwable t) {
+            safeLogError("initFromNative error", t);
+        }
+    }
+
+    @Override
+    public void hookMethod(Member member, HookApi.MethodHook callback) {
+        if (!sEngineReady || member == null || callback == null) return;
+        int[] outSlot = new int[]{-1};
+        Method backup = nativeHookMember(member, outSlot);
+        int idx = outSlot[0];
+        if (idx < 0 || idx >= MAX_SLOTS || backup == null) {
+            safeLogError("nativeHookMember failed for " + member, null);
+            return;
+        }
+        synchronized (sSlots) {
+            SlotEntry entry = sSlots[idx];
+            if (entry == null) {
+                entry = new SlotEntry(member, backup);
+                sSlots[idx] = entry;
+            }
+            entry.callbacks.add(callback);
+        }
+    }
+
+    /** Called directly by C marsrut_jni_dispatch on every hooked Java method invocation. */
+    public static Object onNativeDispatch(int slotIdx, Object thiz, Object[] args) throws Throwable {
+        SlotEntry entry = (slotIdx >= 0 && slotIdx < MAX_SLOTS) ? sSlots[slotIdx] : null;
+        if (entry == null) return null;
+
+        HookApi.MethodHookParam param = new HookApi.MethodHookParam();
+        param.method = entry.origMember;
+        param.thisObject = thiz;
+        param.args = (args != null) ? args : new Object[0];
+
+        int executedBefore = 0;
+        List<HookApi.MethodHook> cbs = entry.callbacks;
+        for (int i = 0; i < cbs.size(); i++) {
+            HookApi.MethodHook cb = cbs.get(i);
+            try {
+                cb.beforeHookedMethod(param);
+                executedBefore = i + 1;
+            } catch (Throwable t) {
+                param.setOriginalThrowable(t);
+                executedBefore = i + 1;
+                param.returnEarly = true;
+                break;
+            }
+            if (param.returnEarly) {
+                break;
+            }
+        }
+
+        if (!param.returnEarly) {
+            try {
+                Object origRes = entry.backupMethod.invoke(param.thisObject, param.args);
+                param.setOriginalResult(origRes);
+            } catch (InvocationTargetException ite) {
+                param.setOriginalThrowable(ite.getCause() != null ? ite.getCause() : ite);
+            } catch (Throwable t) {
+                param.setOriginalThrowable(t);
+            }
+        }
+
+        for (int i = executedBefore - 1; i >= 0; i--) {
+            HookApi.MethodHook cb = cbs.get(i);
+            try {
+                cb.afterHookedMethod(param);
+            } catch (Throwable t) {
+                param.setOriginalThrowable(t);
+            }
+        }
+
+        Throwable thr = param.getThrowable();
+        if (thr != null) {
+            throw thr;
+        }
+        return param.getResult();
+    }
+
+    @Override
+    public void log(String message) {
+        safeLogInfo(message);
+    }
+
+    @Override
+    public void log(Throwable throwable) {
+        safeLogError("Hook exception", throwable);
+    }
+
+    @Override
+    public String readInitialStateJson(String selfPkg, String prefName) {
+        File f = new File("/data/local/tmp/marsrut_rt/marsrut_state.json");
+        if (!f.exists() || !f.canRead()) {
+            f = new File(NATIVE_STATE_FILE);
+        }
+        if (!f.exists() || !f.canRead()) {
+            f = new File("/data/user/0/" + selfPkg + "/shared_prefs/" + prefName + ".xml");
+            if (!f.exists() || !f.canRead()) return null;
+        }
+        try (FileInputStream fis = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            String txt = bos.toString(StandardCharsets.UTF_8.name());
+            return txt != null && txt.trim().startsWith("{") ? txt : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+}

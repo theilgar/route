@@ -2,19 +2,26 @@ package com.marsrut.studio
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -24,10 +31,16 @@ import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import com.marsrut.studio.ipc.PrefsStore
+import com.marsrut.studio.ipc.RootHelper
+import com.marsrut.studio.ipc.SystemBridge
+import com.marsrut.studio.model.SimState
+import com.marsrut.studio.service.SimForegroundService
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -48,8 +61,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         private const val REQ_EXPORT_GPX = 1004
         private const val REQ_EXPORT_GEOJSON = 1005
         private const val REQ_LOCATION = 2001
+        private const val REQ_ENGINE_LOCATION = 2002
+        private const val REQ_OVERLAY_JOYSTICK = 2004
+        private const val REQ_POST_NOTIF = 2005
+        private const val REQ_PICK_RINGTONE = 2006
         private const val STATE_FILE_NAME = "workspace.json"
         private const val CRASH_FILE_NAME = "last_crash.txt"
+
+        @JvmStatic
+        fun isModuleLoadedByXposed(): Boolean = false
     }
 
     private lateinit var state: AppState
@@ -75,6 +95,86 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private lateinit var mapTopContainer: LinearLayout
     private var myLocation: Location? = null
     private var searchPin: SearchResultItem? = null
+    private var teleportPin: Triple<Double, Double, String>? = null
+
+    // Root / LSPosed Simulation Engine state
+    private lateinit var prefsStore: PrefsStore
+    private lateinit var simState: SimState
+    private var simStatus = SimUiStatus()
+    private var hookActiveCached = false
+    private var hookModeCached = SystemBridge.HOOK_MODE_NONE
+    private var lastShownInjectError = ""
+    private var notifPermissionAsked = false
+    private var pendingEngineAction: (() -> Unit)? = null
+    private var pendingOverlayJoystick = false
+    private var pendingSoundPickCallback: ((String, String) -> Unit)? = null
+    private var savedLocationsCached: List<SavedLocationItem> = emptyList()
+
+    private fun reloadSavedLocationsCache() {
+        savedLocationsCached = prefsStore.loadFavorites().map { gp ->
+            SavedLocationItem(
+                name = gp.name.ifBlank { "%.5f, %.5f".format(Locale.US, gp.lat, gp.lon) },
+                lat = gp.lat,
+                lon = gp.lon
+            )
+        }
+    }
+
+    private val simBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent == null || intent.action != SimForegroundService.ACTION_STATE_BROADCAST) return
+            val prevActive = simStatus.active
+            val prevPlaying = simStatus.routePlaying
+            val prevPaused = simStatus.routePaused
+            val prevRouteId = simStatus.activeRouteId
+            val prevJoy = simStatus.joystickVisible
+
+            hookActiveCached = intent.getBooleanExtra("hookActive", hookActiveCached)
+            hookModeCached = intent.getIntExtra("hookMode", hookModeCached)
+            val errMsg = intent.getStringExtra("injectError") ?: SimForegroundService.sLastInjectError
+            val deniedNow = intent.getBooleanExtra("mockDenied", SimForegroundService.sMockSecurityDenied)
+            val sePerm = intent.getBooleanExtra("selinuxPermissive", RootHelper.sSelinuxPermissive)
+            val seLbl = intent.getStringExtra("selinuxLabel") ?: RootHelper.sSelinuxModeLabel
+            if (prevPlaying != intent.getBooleanExtra("routePlaying", false)) {
+                reloadSavedLocationsCache()
+            }
+            refreshSimStatusSnapshot(
+                activeOverride = intent.getBooleanExtra("active", false),
+                latOverride = intent.getDoubleExtra("lat", simState.lat),
+                lonOverride = intent.getDoubleExtra("lon", simState.lon),
+                speedOverride = intent.getFloatExtra("speed", 0f),
+                routePlaying = intent.getBooleanExtra("routePlaying", false),
+                routePaused = intent.getBooleanExtra("routePaused", false),
+                activeRouteId = intent.getStringExtra("activeRouteId") ?: "",
+                activeRouteName = intent.getStringExtra("activeRouteName") ?: "",
+                routeDoneM = intent.getDoubleExtra("routeDoneM", 0.0),
+                routeTotalM = intent.getDoubleExtra("routeTotalM", 0.0),
+                joystick = intent.getBooleanExtra("joystick", false),
+                rootMockReady = intent.getBooleanExtra("rootMockReady", SimForegroundService.sRootMockGranted),
+                mockDenied = deniedNow,
+                injectError = errMsg,
+                selinuxPermissive = sePerm,
+                selinuxLabel = seLbl
+            )
+            if (deniedNow && errMsg.isNotBlank() && errMsg != lastShownInjectError) {
+                lastShownInjectError = errMsg
+                showToast("İnjeksiya xətası: $errMsg", isError = true)
+            } else if (!deniedNow && hookActiveCached) {
+                lastShownInjectError = ""
+            }
+            if (mapOpen) {
+                syncMapOverlays()
+                if (prevActive != simStatus.active || prevPlaying != simStatus.routePlaying ||
+                    prevPaused != simStatus.routePaused || prevRouteId != simStatus.activeRouteId ||
+                    prevJoy != simStatus.joystickVisible || simStatus.routePlaying
+                ) {
+                    renderBottomDock()
+                }
+            } else {
+                workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            }
+        }
+    }
 
     // Active editing state
     private var editActive = false
@@ -87,6 +187,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private var shortcut = ShortcutState()
     private var optPreview = OptPreviewState()
+    private var navPlan = NavPlanState()
     private var cardCollapsed = false
 
     // Playback state
@@ -131,10 +232,56 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         state = loadWorkspaceFromDisk()
+        prefsStore = PrefsStore(this)
+        SimForegroundService.ensureNotificationChannels(this)
+        simState = prefsStore.loadState()
+        reloadSavedLocationsCache()
+        syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+        refreshSimStatusSnapshot()
+
         buildRootHierarchy()
         applySystemBars()
-        workspaceScreens.switchTab(0, state, buildUndoCountsMap(), animate = false)
+        workspaceScreens.switchTab(0, state, buildUndoCountsMap(), animate = false, simStatus = simStatus)
         syncMapLayer()
+
+        val filter = IntentFilter(SimForegroundService.ACTION_STATE_BROADCAST)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(simBroadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(simBroadcastReceiver, filter)
+        }
+        refreshHookCheckAsync()
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("open_live_route", false) == true) {
+            intent.removeExtra("open_live_route")
+            onOpenActiveLiveTarget()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshHookCheckAsync()
+        if (pendingOverlayJoystick && (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this))) {
+            pendingOverlayJoystick = false
+            executeToggleJoystickNow()
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(simBroadcastReceiver)
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -147,10 +294,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onBackPressed() {
         when {
             searchDropdown.visibility == View.VISIBLE -> searchDropdown.visibility = View.GONE
+            navPlan.active -> exitNavPlannerMode()
             editActive -> exitEditorMode()
             optPreview.active -> cancelOptimalPreview()
             playbackActive -> stopPlayback()
             mapOpen -> closeMapOverlay()
+            workspaceScreens.exitBatchModeIfActive(state) -> {}
             else -> super.onBackPressed()
         }
     }
@@ -263,7 +412,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         rootFrame = FrameLayout(this)
         workspaceScreens = WorkspaceScreens(this, this).apply {
             onInternalTabTap = { tabIdx ->
-                workspaceScreens.switchTab(tabIdx, state, buildUndoCountsMap(), animate = true)
+                workspaceScreens.switchTab(tabIdx, state, buildUndoCountsMap(), animate = true, simStatus = simStatus)
             }
         }
         rootFrame.addView(workspaceScreens.rootView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -372,7 +521,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun refreshWorkspaceAndMap() {
         saveWorkspaceToDisk()
-        workspaceScreens.render(state, buildUndoCountsMap())
+        syncSettingsToEngine(pushIfActive = SimForegroundService.sLiveState.active, syncStepFromProfile = false)
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         if (mapOpen) {
             renderMapTopAndFabs()
             renderBottomDock()
@@ -409,6 +560,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         stopPlayback()
         editActive = false
         optPreview = OptPreviewState()
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
         searchDropdown.visibility = View.GONE
         mapOpen = false
         updateToastPosition()
@@ -421,6 +574,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun fitCameraToSelectedRoute(animate: Boolean = true) {
         val r = selectedRoute()
         val pts = when {
+            navPlan.active -> {
+                val chosenCoords = navPlan.candidates.getOrNull(navPlan.selectedIdx)?.coords
+                when {
+                    !chosenCoords.isNullOrEmpty() -> chosenCoords
+                    else -> listOfNotNull(navPlan.pointA, navPlan.pointB)
+                }.ifEmpty {
+                    listOfNotNull(myLocation?.let { RouteWaypoint(it.latitude, it.longitude) })
+                        .ifEmpty { listOf(RouteWaypoint(40.4093, 49.8671)) }
+                }
+            }
             r != null && r.points.isNotEmpty() -> r.points.map { RouteWaypoint(it.latitude, it.longitude) }
             myLocation != null -> listOf(RouteWaypoint(myLocation!!.latitude, myLocation!!.longitude))
             else -> listOf(RouteWaypoint(40.4093, 49.8671))
@@ -551,10 +714,25 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
                 for (item in items) {
                     val row = UiKit.makeChipButton(this, palette, item.title, AppIcon.SEARCH, palette.cardElevated, palette.text, 0, 10f, 10f, 9f, 13f) {
-                        searchPin = item
                         searchDropdown.visibility = View.GONE
-                        mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.5))
-                        syncMapOverlays()
+                        if (navPlan.active) {
+                            searchPin = null
+                            when (navPlan.pickTarget) {
+                                MapPickTarget.SIMPLE_ADD_A -> completeSimplePickA(item.latitude, item.longitude, item.shortName)
+                                MapPickTarget.PICK_A -> {
+                                    setNavPointA(item.latitude, item.longitude, item.shortName)
+                                    mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
+                                }
+                                else -> {
+                                    setNavPointB(item.latitude, item.longitude, item.shortName)
+                                    mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
+                                }
+                            }
+                        } else {
+                            searchPin = item
+                            mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.5))
+                            syncMapOverlays()
+                        }
                     }
                     searchDropdown.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = UiKit.dp(this@MainActivity, 4f)
@@ -596,15 +774,31 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
 
         when {
+            navPlan.active -> buildNavPlannerDockContent(card, palette)
             editActive && route != null -> buildEditorDockContent(card, palette, route)
             optPreview.active && route != null -> buildOptimalPreviewContent(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
             else -> {
                 card.addView(TextView(this).apply {
-                    text = "Seçilmiş marşrut yoxdur"
+                    text = "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun"
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setPadding(0, 0, 0, UiKit.dp(this@MainActivity, 10f))
                 })
+                val emptyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                emptyRow.addView(
+                    UiKit.makeChipButton(this, palette, "Sabit A → B Ünvana Get", AppIcon.BRANCH, palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8.5f, 13f) {
+                        onOpenNavPlanner()
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
+                )
+                emptyRow.addView(
+                    UiKit.makeChipButton(this, palette, "Teleport", AppIcon.SHIELD, palette.purpleSoft, palette.purple, palette.purple, 11f, 10f, 8.5f, 12.5f) {
+                        openTeleportDialog(mapCanvas.centerLat, mapCanvas.centerLon, "Xəritə Mərkəzi")
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                card.addView(emptyRow)
             }
         }
 
@@ -660,6 +854,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         if (cardCollapsed) return
 
+        // Live Simulation Engine Banner when active or Joystick visible
+        if (simStatus.active || simStatus.joystickVisible) {
+            box.addView(buildLiveSimBanner(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(this@MainActivity, 10f)
+            })
+        }
+
         // Playback Bar when active
         if (playbackActive && playbackTotalM > 1.0) {
             box.addView(buildPlaybackControls(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -667,36 +868,162 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             })
         }
 
-        // Action strip
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, 0)
-        }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 7f) }
+        val isSimPlayingThis = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == route.id
 
-        row.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+        // Row 1: Primary Konum & Simulation Controls (always visible, zero scroll!)
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 7f))
+        }
+        val r1Lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+        val r1LastLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+
+        row1.addView(UiKit.makeChipButton(
+            this, palette,
+            if (isSimPlayingThis) "Dayandır" else "Başlat",
+            if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
+            if (isSimPlayingThis) palette.danger else palette.purple,
+            0xFFFFFFFF.toInt(), 0, 11f, 8f, 8f, 12f
+        ) {
+            if (isSimPlayingThis) onStopSimulation() else startRouteSimulation(route)
+        }, r1Lp)
+        if (isSimPlayingThis) {
+            row1.addView(UiKit.makeChipButton(
+                this, palette,
+                if (simStatus.routePaused) "Davam" else "Pauza",
+                if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
+                palette.warningSoft, palette.warning, palette.warning, 11f, 8f, 8f, 12f
+            ) {
+                onPauseResumeSimulation()
+            }, r1Lp)
+        }
+        row1.addView(UiKit.makeChipButton(
+            this, palette, "Teleport", AppIcon.SHIELD,
+            palette.purpleSoft, palette.purple, palette.purple, 11f, 8f, 8f, 12f
+        ) {
+            val pt = teleportPin ?: searchPin?.let { Triple(it.latitude, it.longitude, it.shortName) }
+                ?: route.points.firstOrNull()?.let { Triple(it.latitude, it.longitude, route.name) }
+                ?: Triple(mapCanvas.centerLat, mapCanvas.centerLon, "Xəritə Mərkəzi")
+            openTeleportDialog(pt.first, pt.second, pt.third)
+        }, r1Lp)
+        row1.addView(UiKit.makeChipButton(
+            this, palette, "Joystick", AppIcon.GPS,
+            if (simStatus.joystickVisible) palette.accent else palette.cardElevated,
+            if (simStatus.joystickVisible) 0xFFFFFFFF.toInt() else palette.text,
+            if (simStatus.joystickVisible) 0 else palette.border, 11f, 8f, 8f, 12f
+        ) {
+            onToggleJoystick()
+        }, r1LastLp)
+        box.addView(row1)
+
+        // Row 2: Route Editor & Analysis Tools
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+        row2.addView(UiKit.makeChipButton(this, palette, "A → B Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent, 10f, 10f, 6.5f, 12f) {
+            onOpenNavPlanner()
+        }, lp)
+        row2.addView(UiKit.makeChipButton(this, palette, "Redaktə", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6.5f, 12f) {
             enterEditorMode(EditMode.ROUTE)
         }, lp)
-        row.addView(UiKit.makeChipButton(this, palette, "Qısalt / Alt", AppIcon.BRANCH, palette.warningSoft, palette.warning, palette.warning) {
+        row2.addView(UiKit.makeChipButton(this, palette, "Qısalt / Alt", AppIcon.BRANCH, palette.warningSoft, palette.warning, palette.warning, 10f, 10f, 6.5f, 12f) {
             enterEditorMode(EditMode.SHORTCUT)
         }, lp)
-        row.addView(UiKit.makeChipButton(this, palette, if (playbackActive) "Dayandır" else "Oynat", if (playbackActive) AppIcon.STOP else AppIcon.PLAY, palette.cardElevated, palette.text, palette.border) {
+        row2.addView(UiKit.makeChipButton(this, palette, if (playbackActive) "Önizləməni Durdur" else "Önizləmə", if (playbackActive) AppIcon.STOP else AppIcon.PLAY, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
             if (playbackActive) stopPlayback() else startPlayback(route)
         }, lp)
-        row.addView(UiKit.makeChipButton(this, palette, "Optimal", AppIcon.BOLT, palette.infoSoft, palette.info, palette.info) {
+        row2.addView(UiKit.makeChipButton(this, palette, "Optimal", AppIcon.BOLT, palette.infoSoft, palette.info, palette.info, 10f, 10f, 6.5f, 12f) {
             startOptimalPreview(route)
         }, lp)
         if (!isActive) {
-            row.addView(UiKit.makeChipButton(this, palette, "Aktiv et", AppIcon.CHECK, palette.accentSoft, palette.accent, palette.accent) {
+            row2.addView(UiKit.makeChipButton(this, palette, "Aktiv et", AppIcon.CHECK, palette.accentSoft, palette.accent, palette.accent, 10f, 10f, 6.5f, 12f) {
                 onSetActiveRoute(route.id)
             }, lp)
         }
-        row.addView(UiKit.makeChipButton(this, palette, "Alətlər", AppIcon.TOOLS, palette.cardElevated, palette.text, palette.border) {
+        row2.addView(UiKit.makeChipButton(this, palette, "Alətlər", AppIcon.TOOLS, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
             openToolsForRoute(route)
         })
-        scroll.addView(row)
+        scroll.addView(row2)
         box.addView(scroll)
+    }
+
+    private fun buildLiveSimBanner(palette: ThemePalette): LinearLayout {
+        val engineTag = when {
+            simStatus.hookMode == 2 && simStatus.selinuxLabel.isNotBlank() ->
+                "Native Root ptrace · ${simStatus.selinuxLabel}"
+            simStatus.hookMode == 2 -> "Native Root ptrace"
+            simStatus.hookActive -> "LSPosed Aktiv"
+            simStatus.rootMockReady -> "Developer Mock"
+            simStatus.mockDenied -> "İnjeksiya Xətası"
+            else -> "Konum Xidməti"
+        }
+        val subtitle = when {
+            simStatus.routePlaying ->
+                "${BakCodec.formatDistance(simStatus.routeDoneM)} / ${BakCodec.formatDistance(simStatus.routeTotalM)} · %.1f m/s".format(Locale.US, simStatus.speedMs)
+            simStatus.active ->
+                "Sabit nöqtə: %.5f, %.5f".format(Locale.US, simStatus.lat, simStatus.lon)
+            else -> "Üzən Joystick xidməti aktivdir"
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.roundBox(this@MainActivity, palette.purpleSoft, 13f, palette.purple, 1f)
+            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 7f))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val liveRid = SimForegroundService.sActiveRouteId.ifBlank { simStatus.activeRouteId }
+                val liveRoute = if (liveRid.isNotBlank()) findRoute(liveRid) else null
+                when {
+                    liveRoute != null && activeProfile().selectedRouteId != liveRoute.id ->
+                        onOpenMapForRoute(liveRoute.id)
+                    SimForegroundService.sLiveState.active ->
+                        mapCanvas.animateTo(SimForegroundService.sLiveState.lat, SimForegroundService.sLiveState.lon, maxOf(mapCanvas.zoom, 16.0))
+                    else -> fitCameraToSelectedRoute(animate = true)
+                }
+            }
+            UiKit.attachPressSpring(this, 0.985f)
+
+            val col = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@MainActivity).apply {
+                    text = engineTag + if (simStatus.routePaused) " (Fasilədə)" else ""
+                    setTextColor(palette.purple)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = subtitle
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                    maxLines = 1
+                })
+            }
+            addView(col)
+            if (simStatus.routePlaying) {
+                addView(
+                    UiKit.makeCircleIconButton(
+                        this@MainActivity, palette,
+                        if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
+                        32f, palette.surface, palette.purple, palette.purple
+                    ) {
+                        sendSimServiceAction(SimForegroundService.ACTION_PAUSE_RESUME)
+                    },
+                    LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 32f), UiKit.dp(this@MainActivity, 32f)).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+                )
+            }
+            if (simStatus.active) {
+                addView(
+                    UiKit.makeChipButton(this@MainActivity, palette, "Dayandır", AppIcon.STOP, palette.danger, 0xFFFFFFFF.toInt(), 0, 9f, 9f, 5f, 11.5f) {
+                        onStopSimulation()
+                    }
+                )
+            }
+        }
     }
 
     private fun buildPlaybackControls(palette: ThemePalette): LinearLayout {
@@ -894,6 +1221,727 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         optPreview = OptPreviewState()
         renderBottomDock()
         syncMapOverlays()
+    }
+
+    // ---------------------------------------------------------------------
+    // Fixed A -> Destination B Navigation Planner ("A → B Ünvana Get")
+    // ---------------------------------------------------------------------
+
+    private fun resolveCurrentNavPointA(): RouteWaypoint? {
+        return when {
+            simStatus.active -> RouteWaypoint(
+                simStatus.lat, simStatus.lon,
+                SimForegroundService.sActiveRouteName.ifBlank { "Cari Sabit Konum" }
+            )
+            navPlan.pointA != null -> navPlan.pointA
+            prefsStore.hasNavPointA() -> RouteWaypoint(
+                prefsStore.getNavPointALat(),
+                prefsStore.getNavPointALon(),
+                prefsStore.getNavPointALabel()
+            )
+            teleportPin != null -> teleportPin!!.let { RouteWaypoint(it.first, it.second, it.third) }
+            myLocation != null -> RouteWaypoint(myLocation!!.latitude, myLocation!!.longitude, "Real Konumum")
+            else -> null
+        }
+    }
+
+    override fun onOpenNavPlanner() {
+        stopPlayback()
+        editActive = false
+        optPreview = OptPreviewState()
+        searchPin = null
+        navPlan.active = true
+        navPlan.holdAtA = prefsStore.isNavHoldAtA()
+        navPlan.stayAtB = prefsStore.isNavStayAtB()
+        val defaultA = resolveCurrentNavPointA()
+        if (defaultA != null) {
+            navPlan.pointA = defaultA
+            navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
+        } else {
+            navPlan.pickTarget = MapPickTarget.PICK_A
+        }
+        openMapOverlay(fitToRoute = false)
+        if (navPlan.pointA != null && navPlan.pointB != null && navPlan.candidates.isEmpty()) {
+            fetchNavPlanCandidates()
+        } else if (navPlan.pointA != null) {
+            mapOverlay.post {
+                mapCanvas.animateTo(navPlan.pointA!!.latitude, navPlan.pointA!!.longitude, maxOf(mapCanvas.zoom, 15.2))
+            }
+        }
+    }
+
+    private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) {
+        stopPlayback()
+        editActive = false
+        optPreview = OptPreviewState()
+        searchPin = null
+        navPlan.active = true
+        navPlan.holdAtA = true
+        prefsStore.setNavHoldAtA(true)
+        navPlan.stayAtB = prefsStore.isNavStayAtB()
+        if (!mapOpen) openMapOverlay(fitToRoute = false)
+        setNavPointA(lat, lon, label, forceAnchor = true)
+    }
+
+    private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) {
+        stopPlayback()
+        editActive = false
+        optPreview = OptPreviewState()
+        searchPin = null
+        navPlan.active = true
+        navPlan.holdAtA = prefsStore.isNavHoldAtA()
+        navPlan.stayAtB = prefsStore.isNavStayAtB()
+        if (navPlan.pointA == null) {
+            val a = resolveCurrentNavPointA()
+                ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Başlanğıc A")
+            navPlan.pointA = a
+            prefsStore.setNavPointA(a.latitude, a.longitude, a.name)
+        }
+        if (!mapOpen) openMapOverlay(fitToRoute = false)
+        setNavPointB(lat, lon, label)
+    }
+
+    private fun exitNavPlannerMode() {
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
+        renderBottomDock()
+        syncMapOverlays()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+    }
+
+    private fun setNavPointA(lat: Double, lon: Double, label: String, forceAnchor: Boolean = navPlan.holdAtA) {
+        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
+        val wp = RouteWaypoint(lat, lon, cleanLbl)
+        navPlan.pointA = wp
+        prefsStore.setNavPointA(lat, lon, cleanLbl)
+        navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
+        if (forceAnchor) {
+            startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+        }
+        if (navPlan.pointB != null) {
+            fetchNavPlanCandidates()
+        } else {
+            renderBottomDock()
+            syncMapOverlays()
+            if (!forceAnchor) {
+                showToast("Sabit A təyin edildi — indi hədəf B ünvanını seçin")
+            }
+        }
+    }
+
+    private fun setNavPointB(lat: Double, lon: Double, label: String) {
+        val cleanLbl = label.ifBlank { "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon) }
+        if (navPlan.pointA == null) {
+            val a = resolveCurrentNavPointA()
+                ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Başlanğıc A")
+            navPlan.pointA = a
+            prefsStore.setNavPointA(a.latitude, a.longitude, a.name)
+        }
+        navPlan.pointB = RouteWaypoint(lat, lon, cleanLbl)
+        navPlan.pickTarget = MapPickTarget.NONE
+        fetchNavPlanCandidates()
+    }
+
+    private fun swapNavEndpoints() {
+        val a = navPlan.pointA ?: return
+        val b = navPlan.pointB ?: return
+        navPlan.pointA = b
+        navPlan.pointB = a
+        prefsStore.setNavPointA(b.latitude, b.longitude, b.name)
+        if (navPlan.holdAtA && !(simStatus.active && simStatus.routePlaying)) {
+            startPointSimulation(b.latitude, b.longitude, b.name, alsoJoystick = false)
+        }
+        fetchNavPlanCandidates()
+    }
+
+    private fun fetchNavPlanCandidates() {
+        val a = navPlan.pointA ?: return
+        val b = navPlan.pointB ?: return
+        val prof = navPlan.profile
+        val seq = ++navPlan.reqSeq
+        if (prof == TransportProfile.STRAIGHT) {
+            val d = BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            navPlan.loading = false
+            navPlan.candidates = listOf(
+                RouteCandidate("Birbaşa xətt", prof.labelAz, d, d / 10.0, listOf(a, b))
+            )
+            navPlan.selectedIdx = 0
+            renderBottomDock()
+            syncMapOverlays()
+            mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
+            return
+        }
+        navPlan.loading = true
+        navPlan.candidates = emptyList()
+        renderBottomDock()
+        syncMapOverlays()
+
+        thread {
+            val cands = NetworkEngines.computeOptimalCandidates(
+                waypoints = listOf(a, b),
+                profile = prof,
+                strategy = RouteStrategy.FASTEST,
+                googleKey = state.ui.googleRoutesKey,
+                routeEngine = state.ui.routeEngine
+            )
+            val resolved = if (cands.isNotEmpty()) cands else {
+                val d = BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                listOf(RouteCandidate("Birbaşa yol", prof.labelAz, d, d / 10.0, listOf(a, b)))
+            }
+            runOnUiThread {
+                if (!navPlan.active || navPlan.reqSeq != seq) return@runOnUiThread
+                navPlan.loading = false
+                navPlan.candidates = resolved
+                navPlan.selectedIdx = 0
+                renderBottomDock()
+                syncMapOverlays()
+                mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
+            }
+        }
+    }
+
+    private fun startNavPlanPlayback() {
+        val a = navPlan.pointA
+        val b = navPlan.pointB
+        if (a == null || b == null) {
+            showToast("Əvvəlcə A və B nöqtələrini təyin edin", isError = true)
+            return
+        }
+        val chosen = navPlan.candidates.getOrNull(navPlan.selectedIdx)
+        val coords = if (chosen != null && chosen.coords.size >= 2) chosen.coords else listOf(a, b)
+        startNavPlanPlaybackWithCoords(a, b, coords)
+    }
+
+    private fun startNavPlanPlaybackWithCoords(a: RouteWaypoint, b: RouteWaypoint, coords: List<RouteWaypoint>) {
+        val aLbl = a.name.ifBlank { "Sabit A" }
+        val bLbl = b.name.ifBlank { "%.4f, %.4f".format(Locale.US, b.latitude, b.longitude) }
+        val routeName = "$aLbl → $bLbl"
+        val geoPts = coords.mapIndexed { idx, wp ->
+            val pName = when (idx) {
+                0 -> aLbl
+                coords.lastIndex -> bLbl
+                else -> ""
+            }
+            SimState.GeoPoint(wp.latitude, wp.longitude, simState.alt, 0, pName, "")
+        }
+        runWithLocationPermission {
+            SimForegroundService.setActiveRoutePoints("__nav_ab__", routeName, geoPts)
+            simState.lat = a.latitude
+            simState.lon = a.longitude
+            simState.active = true
+            syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+            prefsStore.addOrPromoteFavorite(SimState.GeoPoint(b.latitude, b.longitude, simState.alt, 0, bLbl, ""))
+            reloadSavedLocationsCache()
+            val repOverride = if (navPlan.stayAtB) 1 else -1
+            sendSimServiceAction(SimForegroundService.ACTION_START_ROUTE) {
+                putExtra(SimForegroundService.EXTRA_REPEAT_OVERRIDE, repOverride)
+            }
+            refreshSimStatusSnapshot(
+                activeOverride = true,
+                latOverride = a.latitude,
+                lonOverride = a.longitude,
+                routePlaying = true,
+                routePaused = false,
+                activeRouteId = "__nav_ab__",
+                activeRouteName = routeName
+            )
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            if (mapOpen) {
+                renderBottomDock()
+                syncMapOverlays()
+            }
+            showToast("Gediş başlandı: $routeName")
+        }
+    }
+
+    private fun completeSimplePickA(lat: Double, lon: Double, label: String) {
+        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
+        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
+        prefsStore.setNavPointA(lat, lon, cleanLbl)
+        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, cleanLbl, ""))
+        reloadSavedLocationsCache()
+        val startNow = navPlan.holdAtA
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
+        if (mapOpen) closeMapOverlay()
+        if (startNow) {
+            startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+        } else {
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast("Sabit A əlavə edildi: $cleanLbl")
+        }
+    }
+
+    private fun executeMoveSimpleAToB(
+        aLat: Double,
+        aLon: Double,
+        aLabel: String,
+        bLat: Double,
+        bLon: Double,
+        bLabel: String,
+        profile: TransportProfile
+    ) {
+        val wpA = RouteWaypoint(aLat, aLon, aLabel)
+        val wpB = RouteWaypoint(bLat, bLon, bLabel)
+        navPlan.pointA = wpA
+        navPlan.pointB = wpB
+        navPlan.profile = profile
+        navPlan.holdAtA = true
+        navPlan.stayAtB = true
+        prefsStore.setNavPointA(aLat, aLon, aLabel)
+        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(aLat, aLon, simState.alt, 0, aLabel, ""))
+        reloadSavedLocationsCache()
+
+        if (profile == TransportProfile.STRAIGHT) {
+            startNavPlanPlaybackWithCoords(wpA, wpB, listOf(wpA, wpB))
+            return
+        }
+        showToast("Yol hesablanır: $aLabel → $bLabel...")
+        thread {
+            val coords = NetworkEngines.computeQuickRoute(
+                waypoints = listOf(wpA, wpB),
+                profile = profile,
+                googleKey = state.ui.googleRoutesKey,
+                routeEngine = state.ui.routeEngine
+            )
+            runOnUiThread {
+                val resolved = if (coords.size >= 2) coords else listOf(wpA, wpB)
+                startNavPlanPlaybackWithCoords(wpA, wpB, resolved)
+            }
+        }
+    }
+
+    override fun onOpenAddPointA() {
+        val initLat = if (simStatus.active) simStatus.lat else simStatus.fixedALat
+        val initLon = if (simStatus.active) simStatus.lon else simStatus.fixedALon
+        SimEngineDialogs.showAddPointADialog(
+            this,
+            ThemePalette.of(state.ui.theme),
+            initLat,
+            initLon,
+            onSavePointA = { lat, lon, label, startNow ->
+                navPlan.holdAtA = startNow
+                completeSimplePickA(lat, lon, label)
+            },
+            onPickFromMap = { startNow ->
+                stopPlayback()
+                editActive = false
+                optPreview = OptPreviewState()
+                searchPin = null
+                navPlan.active = true
+                navPlan.holdAtA = startNow
+                navPlan.pickTarget = MapPickTarget.SIMPLE_ADD_A
+                openMapOverlay(fitToRoute = false)
+                mapOverlay.post { mapCanvas.animateTo(initLat, initLon, maxOf(mapCanvas.zoom, 15.2)) }
+            }
+        )
+    }
+
+    override fun onStartPointA(lat: Double, lon: Double, label: String) {
+        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
+        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
+        prefsStore.setNavPointA(lat, lon, cleanLbl)
+        startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+    }
+
+    override fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String) {
+        val cleanA = aLabel.ifBlank { "Sabit A" }
+        navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
+        prefsStore.setNavPointA(aLat, aLon, cleanA)
+        SimEngineDialogs.showGoToDestinationBDialog(
+            this,
+            ThemePalette.of(state.ui.theme),
+            prefsStore,
+            aLat, aLon, cleanA,
+            onStartMoveToB = { bLat, bLon, bLabel, profile ->
+                executeMoveSimpleAToB(aLat, aLon, cleanA, bLat, bLon, bLabel, profile)
+            },
+            onPickBFromMap = { profile ->
+                stopPlayback()
+                editActive = false
+                optPreview = OptPreviewState()
+                searchPin = null
+                navPlan.active = true
+                navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
+                navPlan.pointB = null
+                navPlan.profile = profile
+                navPlan.stayAtB = true
+                navPlan.pickTarget = MapPickTarget.SIMPLE_PICK_B
+                openMapOverlay(fitToRoute = false)
+                mapOverlay.post { mapCanvas.animateTo(aLat, aLon, maxOf(mapCanvas.zoom, 14.8)) }
+            }
+        )
+    }
+
+    override fun onRenameSavedPointA(lat: Double, lon: Double, curName: String) {
+        UiKit.showPromptDialog(this, ThemePalette.of(state.ui.theme), "Nöqtənin Adı", "Yeni ad", curName) { name ->
+            if (name.isNotBlank()) {
+                prefsStore.renameFavorite(lat, lon, name)
+                if (prefsStore.hasNavPointA() &&
+                    kotlin.math.abs(prefsStore.getNavPointALat() - lat) < 0.00002 &&
+                    kotlin.math.abs(prefsStore.getNavPointALon() - lon) < 0.00002
+                ) {
+                    prefsStore.setNavPointA(lat, lon, name)
+                }
+                reloadSavedLocationsCache()
+                refreshSimStatusSnapshot()
+                workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+                showToast("Ad yeniləndi")
+            }
+        }
+    }
+
+    override fun onDeleteSavedPointA(lat: Double, lon: Double) {
+        UiKit.showConfirmDialog(
+            this, ThemePalette.of(state.ui.theme),
+            "Nöqtəni sil?",
+            "Bu saxlanmış sabit A nöqtəsi siyahıdan silinsin?",
+            "Sil",
+            danger = true
+        ) {
+            prefsStore.deleteFavorite(lat, lon)
+            reloadSavedLocationsCache()
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast("Nöqtə silindi")
+        }
+    }
+
+    override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
+        stopPlayback()
+        editActive = false
+        optPreview = OptPreviewState()
+        navPlan.active = true
+        navPlan.pointA = RouteWaypoint(lat, lon, label)
+        navPlan.pickTarget = MapPickTarget.PICK_B
+        openMapOverlay(fitToRoute = false)
+        mapOverlay.post { mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.4)) }
+    }
+
+    private fun saveNavPlanAsRoute() {
+        val a = navPlan.pointA
+        val b = navPlan.pointB
+        if (a == null || b == null) {
+            showToast("Yadda saxlamaq üçün A və B təyin olunmalıdır", isError = true)
+            return
+        }
+        val chosen = navPlan.candidates.getOrNull(navPlan.selectedIdx)
+        val coords = if (chosen != null && chosen.coords.size >= 2) chosen.coords else listOf(a, b)
+        val aLbl = a.name.ifBlank { "Başlanğıc A" }
+        val bLbl = b.name.ifBlank { "Ünvan B" }
+        val pts = coords.mapIndexed { i, c ->
+            RoutePoint(c.latitude, c.longitude, id = BakCodec.generateId(i), name = c.name)
+        }
+        val prof = activeProfile()
+        val newRoute = BakCodec.createEmptyRoute("$aLbl → $bLbl", pts)
+        newRoute.waypoints = mutableListOf(a.copy(), b.copy())
+        BakCodec.syncRouteEndpoints(newRoute)
+        prof.routes.add(0, newRoute)
+        prof.selectedRouteId = newRoute.id
+        if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
+        refreshWorkspaceAndMap()
+        showToast("Marşrut siyahıya saxlanıldı")
+    }
+
+    private fun buildNavPlannerDockContent(box: LinearLayout, palette: ThemePalette) {
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        hdr.addView(TextView(this).apply {
+            text = "Sabit A → B Ünvana Get"
+            setTextColor(palette.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (navPlan.pointA != null && navPlan.pointB != null) {
+            hdr.addView(
+                UiKit.makeChipButton(this, palette, "A↔B", null, palette.cardElevated, palette.textMuted, palette.border, 10f, 9f, 5f, 11.5f) {
+                    swapNavEndpoints()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiKit.dp(this@MainActivity, 6f)
+                }
+            )
+        }
+        hdr.addView(UiKit.makeChipButton(this, palette, "Çıx", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 10f, 5.5f, 12f) {
+            exitNavPlannerMode()
+        })
+        box.addView(hdr)
+
+        if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__") {
+            box.addView(buildLiveSimBanner(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(this@MainActivity, 8f)
+            })
+        }
+
+        if (navPlan.pickTarget != MapPickTarget.NONE) {
+            val isSimpleAdd = navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A
+            val isA = isSimpleAdd || navPlan.pickTarget == MapPickTarget.PICK_A
+            val targetName = if (isA) "Sabit A nöqtəsi" else "Hədəf B ünvanı"
+            val pickClr = if (isA) palette.accent else palette.danger
+            box.addView(TextView(this).apply {
+                text = "$targetName üçün xəritəyə toxunun və ya yuxarıdan ünvan axtarın"
+                setTextColor(pickClr)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                background = UiKit.roundBox(this@MainActivity, if (isA) palette.accentSoft else palette.dangerSoft, 10f)
+                setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 6f))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(this@MainActivity, 7f)
+            })
+            if (isSimpleAdd) return
+        }
+
+        // Point A Row
+        val aCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundBox(this@MainActivity, palette.cardElevated, 12f, if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.border, 1f)
+            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f))
+        }
+        val aTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        aTop.addView(UiKit.makeBadge(this, "A", palette.accent, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = UiKit.dp(this@MainActivity, 8f)
+        })
+        aTop.addView(TextView(this).apply {
+            val a = navPlan.pointA
+            text = if (a != null) {
+                val n = a.name.ifBlank { "Sabit A" }
+                "$n · %.4f, %.4f".format(Locale.US, a.latitude, a.longitude)
+            } else "Başlanğıc A seçilməyib"
+            setTextColor(if (a != null) palette.text else palette.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        aTop.addView(UiKit.makeChipButton(
+            this, palette,
+            if (navPlan.holdAtA) "Sabit: ON" else "Sabit: OFF",
+            null,
+            if (navPlan.holdAtA) palette.accentSoft else palette.surface,
+            if (navPlan.holdAtA) palette.accent else palette.textMuted,
+            if (navPlan.holdAtA) palette.accent else palette.border,
+            99f, 8f, 3.5f, 11f
+        ) {
+            navPlan.holdAtA = !navPlan.holdAtA
+            prefsStore.setNavHoldAtA(navPlan.holdAtA)
+            if (navPlan.holdAtA && navPlan.pointA != null && !(simStatus.active && simStatus.routePlaying)) {
+                val pt = navPlan.pointA!!
+                startPointSimulation(pt.latitude, pt.longitude, pt.name, alsoJoystick = false)
+            }
+            renderBottomDock()
+        })
+        aCard.addView(aTop)
+        val aActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(this@MainActivity, 6f), 0, 0)
+        }
+        val chipGap = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 5f) }
+        val chipLast = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        aActions.addView(UiKit.makeChipButton(this, palette, "Cari Konum", AppIcon.GPS, palette.surface, palette.accent, palette.border, 9f, 6f, 4.5f, 11f) {
+            val cur = resolveCurrentNavPointA()
+                ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Xəritə Mərkəzi")
+            setNavPointA(cur.latitude, cur.longitude, cur.name)
+        }, chipGap)
+        aActions.addView(UiKit.makeChipButton(
+            this, palette, "Xəritədən Seç", null,
+            if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.surface,
+            if (navPlan.pickTarget == MapPickTarget.PICK_A) 0xFFFFFFFF.toInt() else palette.text,
+            if (navPlan.pickTarget == MapPickTarget.PICK_A) 0 else palette.border,
+            9f, 6f, 4.5f, 11f
+        ) {
+            navPlan.pickTarget = MapPickTarget.PICK_A
+            renderBottomDock()
+            syncMapOverlays()
+        }, chipGap)
+        aActions.addView(UiKit.makeChipButton(this, palette, "Saxlanmış", AppIcon.LIST_CHECK, palette.surface, palette.text, palette.border, 9f, 6f, 4.5f, 11f) {
+            SimEngineDialogs.showSavedPlacesSheet(this, palette, prefsStore, "Sabit A Nöqtəsi Seç") { lat, lon, lbl ->
+                setNavPointA(lat, lon, lbl)
+                mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.2))
+            }
+        }, chipLast)
+        aCard.addView(aActions)
+        box.addView(aCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = UiKit.dp(this@MainActivity, 8f)
+        })
+
+        // Point B Row
+        val bCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundBox(this@MainActivity, palette.cardElevated, 12f, if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.border, 1f)
+            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f))
+        }
+        val bTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bTop.addView(UiKit.makeBadge(this, "B", palette.danger, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = UiKit.dp(this@MainActivity, 8f)
+        })
+        bTop.addView(TextView(this).apply {
+            val b = navPlan.pointB
+            text = if (b != null) {
+                val n = b.name.ifBlank { "Hədəf B" }
+                "$n · %.4f, %.4f".format(Locale.US, b.latitude, b.longitude)
+            } else "Gediləcək B ünvanını seçin..."
+            setTextColor(if (b != null) palette.text else palette.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bCard.addView(bTop)
+        val bActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(this@MainActivity, 6f), 0, 0)
+        }
+        bActions.addView(UiKit.makeChipButton(this, palette, "Ünvan Axtar", AppIcon.SEARCH, palette.surface, palette.info, palette.border, 9f, 6f, 4.5f, 11f) {
+            navPlan.pickTarget = MapPickTarget.PICK_B
+            renderBottomDock()
+            etSearch.requestFocus()
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT)
+        }, chipGap)
+        bActions.addView(UiKit.makeChipButton(
+            this, palette, "Xəritədən Seç", null,
+            if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.surface,
+            if (navPlan.pickTarget == MapPickTarget.PICK_B) 0xFFFFFFFF.toInt() else palette.text,
+            if (navPlan.pickTarget == MapPickTarget.PICK_B) 0 else palette.border,
+            9f, 6f, 4.5f, 11f
+        ) {
+            navPlan.pickTarget = MapPickTarget.PICK_B
+            renderBottomDock()
+            syncMapOverlays()
+        }, chipGap)
+        bActions.addView(UiKit.makeChipButton(this, palette, "Saxlanmış", AppIcon.LIST_CHECK, palette.surface, palette.text, palette.border, 9f, 6f, 4.5f, 11f) {
+            SimEngineDialogs.showSavedPlacesSheet(this, palette, prefsStore, "Hədəf B Ünvanı Seç") { lat, lon, lbl ->
+                setNavPointB(lat, lon, lbl)
+            }
+        }, chipLast)
+        bCard.addView(bActions)
+        box.addView(bCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = UiKit.dp(this@MainActivity, 6f)
+        })
+
+        // Transport + Stay-at-B row
+        val tScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val tRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(this@MainActivity, 7f), 0, UiKit.dp(this@MainActivity, 5f))
+        }
+        val tProfiles = listOf(
+            TransportProfile.CAR to AppIcon.CAR,
+            TransportProfile.FOOT to AppIcon.FOOT,
+            TransportProfile.BIKE to AppIcon.BIKE,
+            TransportProfile.STRAIGHT to AppIcon.STRAIGHT
+        )
+        for ((p, ico) in tProfiles) {
+            val sel = navPlan.profile == p
+            tRow.addView(UiKit.makeChipButton(
+                this, palette, p.labelAz, ico,
+                if (sel) palette.accent else palette.cardElevated,
+                if (sel) 0xFFFFFFFF.toInt() else palette.text,
+                if (sel) 0 else palette.border,
+                9f, 8f, 4.5f, 11.2f
+            ) {
+                navPlan.profile = p
+                if (navPlan.pointA != null && navPlan.pointB != null) fetchNavPlanCandidates() else renderBottomDock()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = UiKit.dp(this@MainActivity, 5f)
+            })
+        }
+        tRow.addView(UiKit.makeChipButton(
+            this, palette,
+            if (navPlan.stayAtB) "B-də sabit qal (1x)" else "Dövr (Sonsuz)",
+            AppIcon.REVERSE,
+            if (navPlan.stayAtB) palette.purpleSoft else palette.cardElevated,
+            if (navPlan.stayAtB) palette.purple else palette.textMuted,
+            if (navPlan.stayAtB) palette.purple else palette.border,
+            9f, 8f, 4.5f, 11.2f
+        ) {
+            navPlan.stayAtB = !navPlan.stayAtB
+            prefsStore.setNavStayAtB(navPlan.stayAtB)
+            renderBottomDock()
+        })
+        tScroll.addView(tRow)
+        box.addView(tScroll)
+
+        // Route Candidates strip when A and B are set
+        if (navPlan.pointA != null && navPlan.pointB != null) {
+            if (navPlan.loading) {
+                box.addView(TextView(this).apply {
+                    text = "A → B marşrutu hesablanır..."
+                    setTextColor(palette.info)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(0, UiKit.dp(this@MainActivity, 4f), 0, UiKit.dp(this@MainActivity, 6f))
+                })
+            } else if (navPlan.candidates.isNotEmpty()) {
+                val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+                val cRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, UiKit.dp(this@MainActivity, 2f), 0, UiKit.dp(this@MainActivity, 6f))
+                }
+                navPlan.candidates.forEachIndexed { idx, cand ->
+                    val sel = idx == navPlan.selectedIdx
+                    val durS = cand.distanceMeters / (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(3.0)
+                    cRow.addView(UiKit.makeChipButton(
+                        this, palette,
+                        "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)} · ~${BakCodec.formatDuration(durS)}",
+                        null,
+                        if (sel) palette.infoSoft else palette.cardElevated,
+                        if (sel) palette.info else palette.text,
+                        if (sel) palette.info else palette.border,
+                        9f, 9f, 5f, 11.2f
+                    ) {
+                        navPlan.selectedIdx = idx
+                        renderBottomDock()
+                        syncMapOverlays()
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = UiKit.dp(this@MainActivity, 6f)
+                    })
+                }
+                cScroll.addView(cRow)
+                box.addView(cScroll)
+            }
+
+            // Primary Action Row
+            val actRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, UiKit.dp(this@MainActivity, 4f), 0, 0)
+            }
+            val isNavPlaying = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__"
+            if (isNavPlaying) {
+                actRow.addView(UiKit.makeChipButton(
+                    this, palette,
+                    if (simStatus.routePaused) "Davam" else "Pauza",
+                    if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
+                    palette.warningSoft, palette.warning, palette.warning, 11f, 10f, 8.5f, 12.5f
+                ) { onPauseResumeSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(this@MainActivity, 6f)
+                })
+                actRow.addView(UiKit.makeChipButton(
+                    this, palette, "Dayandır", AppIcon.STOP,
+                    palette.danger, 0xFFFFFFFF.toInt(), 0, 11f, 10f, 8.5f, 12.5f
+                ) { onStopSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(this@MainActivity, 6f)
+                })
+            } else {
+                actRow.addView(UiKit.makeChipButton(
+                    this, palette, "Get · Başlat", AppIcon.PLAY,
+                    palette.purple, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8.5f, 13f
+                ) { startNavPlanPlayback() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f).apply {
+                    marginEnd = UiKit.dp(this@MainActivity, 8f)
+                })
+            }
+            actRow.addView(UiKit.makeChipButton(
+                this, palette, "Saxla", AppIcon.SAVE,
+                palette.accentSoft, palette.accent, palette.accent, 11f, 10f, 8.5f, 12.5f
+            ) { saveNavPlanAsRoute() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f))
+            box.addView(actRow)
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -1535,7 +2583,24 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         var pickSpan: List<RouteWaypoint> = emptyList()
         var redSpan: List<RouteWaypoint> = emptyList()
 
-        if (route != null && route.points.isNotEmpty()) {
+        if (navPlan.active) {
+            val selIdx = navPlan.selectedIdx.coerceIn(0, maxOf(0, navPlan.candidates.lastIndex))
+            if (navPlan.candidates.isNotEmpty()) {
+                val chosen = navPlan.candidates[selIdx]
+                mainCoords = chosen.coords
+                if (navPlan.candidates.size > 1) {
+                    buildCandidateOverlays(navPlan.candidates, selIdx, altLines, markers)
+                }
+            } else if (navPlan.pointA != null && navPlan.pointB != null) {
+                mainCoords = listOf(navPlan.pointA!!, navPlan.pointB!!)
+            }
+            navPlan.pointA?.let { a ->
+                markers.add(MapMarker("nav_a", MapMarkerKind.START_A, a.latitude, a.longitude, "A", 0, draggable = true, selected = navPlan.pickTarget == MapPickTarget.PICK_A))
+            }
+            navPlan.pointB?.let { b ->
+                markers.add(MapMarker("nav_b", MapMarkerKind.END_B, b.latitude, b.longitude, "B", 1, draggable = true, selected = navPlan.pickTarget == MapPickTarget.PICK_B))
+            }
+        } else if (route != null && route.points.isNotEmpty()) {
             mainCoords = route.points.map { RouteWaypoint(it.latitude, it.longitude) }
 
             val firstPt = route.points.first()
@@ -1615,6 +2680,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         myLocation?.let { loc ->
             markers.add(MapMarker("my_loc", MapMarkerKind.MY_LOCATION, loc.latitude, loc.longitude))
         }
+        if (simStatus.active) {
+            markers.add(MapMarker("live_sim", MapMarkerKind.LIVE_SIM_CURSOR, simStatus.lat, simStatus.lon))
+        }
+        if (!(navPlan.active && navPlan.pointA != null)) {
+            teleportPin?.let { (tLat, tLon, tLabel) ->
+                markers.add(MapMarker("teleport_pin", MapMarkerKind.TELEPORT_PIN, tLat, tLon, "TP"))
+            }
+        }
         searchPin?.let { pin ->
             markers.add(MapMarker("search_pin", MapMarkerKind.SEARCH_PIN, pin.latitude, pin.longitude, pin.shortName))
         }
@@ -1662,6 +2735,21 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onMapTap(lat: Double, lon: Double) {
         searchDropdown.visibility = View.GONE
+        if (navPlan.active) {
+            when (navPlan.pickTarget) {
+                MapPickTarget.SIMPLE_ADD_A -> completeSimplePickA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
+                MapPickTarget.PICK_A -> setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
+                MapPickTarget.PICK_B, MapPickTarget.SIMPLE_PICK_B -> setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
+                MapPickTarget.NONE -> {
+                    if (navPlan.pointA == null) {
+                        setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
+                    } else if (navPlan.pointB == null) {
+                        setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
+                    }
+                }
+            }
+            return
+        }
         val route = selectedRoute() ?: return
         if (!editActive) return
 
@@ -1703,7 +2791,43 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
+    override fun onMapLongPress(lat: Double, lon: Double) {
+        if (editActive || optPreview.active) return
+        teleportPin = Triple(lat, lon, "Xəritə Pini")
+        syncMapOverlays()
+        openTeleportDialog(lat, lon, "Xəritə Pini")
+    }
+
     override fun onMarkerTap(marker: MapMarker) {
+        if (marker.kind == MapMarkerKind.TELEPORT_PIN) {
+            val tp = teleportPin ?: Triple(marker.latitude, marker.longitude, "Xəritə Pini")
+            openTeleportDialog(tp.first, tp.second, tp.third)
+            return
+        }
+        if (navPlan.active) {
+            when (marker.kind) {
+                MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
+                MapMarkerKind.SEARCH_PIN -> searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
+                MapMarkerKind.START_A -> {
+                    navPlan.pickTarget = MapPickTarget.PICK_A
+                    renderBottomDock()
+                    syncMapOverlays()
+                    showToast("Yeni A üçün xəritəyə toxunun və ya pini sürüşdürün")
+                }
+                MapMarkerKind.END_B -> {
+                    navPlan.pickTarget = MapPickTarget.PICK_B
+                    renderBottomDock()
+                    syncMapOverlays()
+                    showToast("Yeni B üçün xəritəyə toxunun və ya pini sürüşdürün")
+                }
+                else -> Unit
+            }
+            return
+        }
+        if (marker.kind == MapMarkerKind.SEARCH_PIN && !editActive) {
+            searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
+            return
+        }
         val route = selectedRoute() ?: return
         when (marker.kind) {
             MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
@@ -1714,7 +2838,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     searchPin = null
                     rebuildRouteFromWaypoints(route)
                 } else {
-                    searchPin?.let { showToast("${it.shortName}: %.5f, %.5f".format(it.latitude, it.longitude)) }
+                    searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
                 }
             }
             MapMarkerKind.WAYPOINT -> {
@@ -1764,6 +2888,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onMarkerDragMove(marker: MapMarker, lat: Double, lon: Double) {
+        if (navPlan.active) {
+            if (marker.kind == MapMarkerKind.START_A) {
+                navPlan.pointA = RouteWaypoint(lat, lon, navPlan.pointA?.name ?: "Sabit A")
+                syncMapOverlays()
+            } else if (marker.kind == MapMarkerKind.END_B) {
+                navPlan.pointB = RouteWaypoint(lat, lon, navPlan.pointB?.name ?: "Hədəf B")
+                syncMapOverlays()
+            }
+            return
+        }
         val route = selectedRoute() ?: return
         val now = System.currentTimeMillis()
         when (marker.kind) {
@@ -1799,6 +2933,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onMarkerDragEnd(marker: MapMarker, lat: Double, lon: Double) {
+        if (navPlan.active) {
+            if (marker.kind == MapMarkerKind.START_A) {
+                setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
+            } else if (marker.kind == MapMarkerKind.END_B) {
+                setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
+            }
+            return
+        }
         val route = selectedRoute() ?: return
         when (marker.kind) {
             MapMarkerKind.START_A -> {
@@ -1898,6 +3040,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         } else if (optPreview.active) {
             if (candidateIndex in optPreview.candidates.indices) {
                 optPreview.selectedIdx = candidateIndex
+                renderBottomDock()
+                syncMapOverlays()
+            }
+        } else if (navPlan.active) {
+            if (candidateIndex in navPlan.candidates.indices) {
+                navPlan.selectedIdx = candidateIndex
                 renderBottomDock()
                 syncMapOverlays()
             }
@@ -2009,6 +3157,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             this, ThemePalette.of(state.ui.theme), state,
             onSelectProfile = { profId ->
                 state.activeProfileId = profId
+                syncSettingsToEngine(pushIfActive = SimForegroundService.sLiveState.active, syncStepFromProfile = true)
                 refreshWorkspaceAndMap()
             },
             onCreateProfile = { name ->
@@ -2062,12 +3211,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         activeProfile().selectedRouteId = routeId
         editActive = false
         optPreview = OptPreviewState()
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
     }
 
     override fun onOpenMapForShortcut(routeId: String) {
         activeProfile().selectedRouteId = routeId
         optPreview = OptPreviewState()
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
         enterEditorMode(EditMode.SHORTCUT)
     }
@@ -2078,6 +3231,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
+        navPlan.active = false
+        navPlan.pickTarget = MapPickTarget.NONE
         routeWaypoints = mutableListOf()
         openMapOverlay(fitToRoute = false)
         enterEditorMode(EditMode.ROUTE)
@@ -2430,6 +3585,48 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_RINGTONE) {
+            if (resultCode != RESULT_OK || data == null) return
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            val uriStr: String
+            val title: String
+            when {
+                pickedUri == null -> {
+                    uriStr = "silent"
+                    title = "Səssiz (Yalnız bildiriş)"
+                }
+                pickedUri == Settings.System.DEFAULT_NOTIFICATION_URI -> {
+                    uriStr = ""
+                    title = "Standart sistem səsi"
+                }
+                else -> {
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(
+                            pickedUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    uriStr = pickedUri.toString()
+                    val resolved = runCatching {
+                        RingtoneManager.getRingtone(this, pickedUri)?.getTitle(this)
+                    }.getOrNull()?.trim().orEmpty()
+                    val disp = runCatching { queryDisplayName(pickedUri) }.getOrNull().orEmpty()
+                    title = resolved.ifBlank { disp.ifBlank { "Sistem Səsi" } }
+                }
+            }
+            prefsStore.setRouteCompleteSoundUri(uriStr)
+            prefsStore.setRouteCompleteSoundTitle(title)
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            pendingSoundPickCallback?.invoke(uriStr, title)
+            showToast("Bildiriş səsi seçildi: $title")
+            return
+        }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
 
@@ -2516,6 +3713,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 undoStacks.clear()
             }
         }
+        if (bundle.kind == "bak") {
+            val prof = activeProfile()
+            simState.stepEnabled = prof.settings.isMockStep
+            simState.stepStrideHz = prof.settings.mockStrideFrequency.toFloat().coerceIn(0.5f, 8.0f)
+            prefsStore.saveState(simState)
+        }
         showToast("${bundle.routes.size} marşrut əlavə edildi")
         refreshWorkspaceAndMap()
         if (mapOpen) fitCameraToSelectedRoute(animate = true)
@@ -2565,6 +3768,21 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_LOCATION && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
             fetchLastOrFreshLocation()
+        } else if (requestCode == REQ_ENGINE_LOCATION) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                val pending = pendingEngineAction
+                pendingEngineAction = null
+                pending?.invoke()
+            } else {
+                pendingEngineAction = null
+                showToast("Konum xidməti üçün Məkan icazəsi vacibdir", isError = true)
+            }
+        } else if (requestCode == REQ_POST_NOTIF) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                showToast("Bildiriş icazəsi aktivləşdirildi")
+            } else {
+                openAppNotificationSettings()
+            }
         }
     }
 
@@ -2602,6 +3820,737 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     override fun onProviderDisabled(p: String) {}
                 }, Looper.getMainLooper())
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Root & LSPosed Simulation Engine Controls + Settings Callbacks
+    // ---------------------------------------------------------------------
+
+    private fun runWithLocationPermission(action: () -> Unit) {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            val mode = prefsStore.getRunMode()
+            if (mode == "root" || RootHelper.sRootUidGranted) {
+                thread {
+                    RootHelper.requestRootAndGrantPermissions(this)
+                    SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
+                    runOnUiThread {
+                        refreshSimStatusSnapshot()
+                        val nowFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        val nowCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (nowFine || nowCoarse) {
+                            action()
+                        } else {
+                            requestStandardLocationThen(action)
+                        }
+                    }
+                }
+                return
+            }
+            requestStandardLocationThen(action)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !notifPermissionAsked) {
+            notifPermissionAsked = true
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2005)
+            }
+        }
+        action()
+    }
+
+    private fun requestStandardLocationThen(action: () -> Unit) {
+        pendingEngineAction = action
+        val perms = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= 33 && !notifPermissionAsked) {
+            notifPermissionAsked = true
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        requestPermissions(perms.toTypedArray(), REQ_ENGINE_LOCATION)
+    }
+
+    private fun copySimConfigToServiceLive() {
+        val live = SimForegroundService.sLiveState
+        live.alt = simState.alt
+        live.accuracy = simState.accuracy
+        live.jitterEnabled = simState.jitterEnabled
+        live.jitterRadiusMeters = simState.jitterRadiusMeters
+        live.globalMode = simState.globalMode
+        live.targetPackages.clear()
+        live.targetPackages.addAll(simState.targetPackages)
+        live.wifiEnabled = simState.wifiEnabled
+        live.wifiSsid = simState.wifiSsid
+        live.wifiBssid = simState.wifiBssid
+        live.wifiRssi = simState.wifiRssi
+        live.wifiFreq = simState.wifiFreq
+        live.cellEnabled = simState.cellEnabled
+        live.cellMcc = simState.cellMcc
+        live.cellMnc = simState.cellMnc
+        live.cellLac = simState.cellLac
+        live.cellCi = simState.cellCi
+        live.cellPci = simState.cellPci
+        live.cellDbm = simState.cellDbm
+        live.stepEnabled = simState.stepEnabled
+        live.stepStrideHz = simState.stepStrideHz
+        live.stepTotal = simState.stepTotal
+    }
+
+    private fun syncSettingsToEngine(pushIfActive: Boolean = false, syncStepFromProfile: Boolean = false) {
+        if (!::prefsStore.isInitialized || !::simState.isInitialized) return
+        val prof = activeProfile()
+        prefsStore.setWorkingSpeedKmh(prof.settings.workingSpeed.toFloat())
+        prefsStore.setFloatingSpeed(prof.settings.mockFloatingSpeed)
+        prefsStore.setRepeatCount(prof.settings.mockRepeatCount)
+        prefsStore.setRepeatIntervalSec(prof.settings.mockRepeatInterval)
+        prefsStore.setSpeedProfile(prof.settings.speedProfile)
+        prefsStore.setCornerSlowdown(prof.settings.cornerSlowdown)
+        prefsStore.setCornerSlowdownPct(prof.settings.cornerSlowdownPct)
+        prefsStore.setStraightBoost(prof.settings.straightBoost)
+        prefsStore.setStraightBoostPct(prof.settings.straightBoostPct)
+        prefsStore.setNaturalWavePct(prof.settings.naturalWavePct)
+        prefsStore.setThemeDark(state.ui.theme == "dark")
+        if (syncStepFromProfile) {
+            simState.stepEnabled = prof.settings.isMockStep
+            simState.stepStrideHz = prof.settings.mockStrideFrequency.toFloat().coerceIn(0.5f, 8.0f)
+        }
+        prefsStore.saveState(simState)
+        copySimConfigToServiceLive()
+        if (pushIfActive && SimForegroundService.sLiveState.active) {
+            sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
+        }
+    }
+
+    private fun sendSimServiceAction(action: String, extras: (Intent.() -> Unit)? = null) {
+        val intent = Intent(this, SimForegroundService::class.java).apply {
+            this.action = action
+            extras?.invoke(this)
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    private fun refreshHookCheckAsync() {
+        thread {
+            val mode = SystemBridge.getHookBackendMode()
+            runOnUiThread {
+                hookModeCached = mode
+                hookActiveCached = mode != SystemBridge.HOOK_MODE_NONE
+                refreshSimStatusSnapshot()
+                if (!mapOpen) {
+                    workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+                }
+            }
+        }
+    }
+
+    private fun refreshSimStatusSnapshot(
+        activeOverride: Boolean? = null,
+        latOverride: Double? = null,
+        lonOverride: Double? = null,
+        speedOverride: Float? = null,
+        routePlaying: Boolean = SimForegroundService.sRoutePlaying,
+        routePaused: Boolean = SimForegroundService.sRoutePaused,
+        activeRouteId: String = SimForegroundService.sActiveRouteId,
+        activeRouteName: String = SimForegroundService.sActiveRouteName,
+        routeDoneM: Double = simStatus.routeDoneM,
+        routeTotalM: Double = simStatus.routeTotalM,
+        joystick: Boolean = SimForegroundService.sJoystickVisible,
+        rootMockReady: Boolean = SimForegroundService.sRootMockGranted,
+        mockDenied: Boolean = SimForegroundService.sMockSecurityDenied,
+        injectError: String = SimForegroundService.sLastInjectError,
+        selinuxPermissive: Boolean = RootHelper.sSelinuxPermissive,
+        selinuxLabel: String = RootHelper.sSelinuxModeLabel
+    ) {
+        val live = SimForegroundService.sLiveState
+        val isActive = activeOverride ?: live.active
+        val curLat = latOverride ?: if (isActive) live.lat else simState.lat
+        val curLon = lonOverride ?: if (isActive) live.lon else simState.lon
+        simStatus = SimUiStatus(
+            active = isActive,
+            routePlaying = routePlaying,
+            routePaused = routePaused,
+            activeRouteId = activeRouteId,
+            activeRouteName = activeRouteName,
+            lat = curLat,
+            lon = curLon,
+            speedMs = speedOverride ?: live.speed,
+            routeDoneM = routeDoneM,
+            routeTotalM = routeTotalM,
+            joystickVisible = joystick,
+            hookActive = hookActiveCached,
+            hookMode = hookModeCached,
+            selinuxPermissive = selinuxPermissive,
+            selinuxLabel = selinuxLabel,
+            selfXposed = isModuleLoadedByXposed(),
+            rootUidGranted = RootHelper.sRootUidGranted,
+            rootMockReady = rootMockReady || RootHelper.sRootMockGranted,
+            mockDenied = mockDenied,
+            injectError = injectError,
+            runMode = prefsStore.getRunMode(),
+            globalMode = simState.globalMode,
+            targetCount = simState.targetPackages.size,
+            jitterEnabled = simState.jitterEnabled,
+            jitterRadiusM = simState.jitterRadiusMeters,
+            wifiEnabled = simState.wifiEnabled,
+            wifiSsid = simState.wifiSsid,
+            cellEnabled = simState.cellEnabled,
+            cellMcc = simState.cellMcc,
+            cellMnc = simState.cellMnc,
+            stepEnabled = simState.stepEnabled,
+            stepTotal = live.stepTotal.coerceAtLeast(simState.stepTotal),
+            stepStrideHz = simState.stepStrideHz,
+            updateIntervalMs = prefsStore.getUpdateIntervalMs(),
+            routeCompleteAlert = prefsStore.isRouteCompleteAlertEnabled(),
+            routeCompleteSoundUri = prefsStore.getRouteCompleteSoundUri(),
+            routeCompleteSoundTitle = prefsStore.getRouteCompleteSoundTitle(),
+            routeCompleteVolumePct = prefsStore.getRouteCompleteVolumePct(),
+            routeCompleteVibrate = prefsStore.isRouteCompleteVibrateEnabled(),
+            hasFixedA = prefsStore.hasNavPointA() || isActive,
+            fixedALat = if (isActive) curLat else if (prefsStore.hasNavPointA()) prefsStore.getNavPointALat() else simState.lat,
+            fixedALon = if (isActive) curLon else if (prefsStore.hasNavPointA()) prefsStore.getNavPointALon() else simState.lon,
+            fixedALabel = when {
+                isActive && !routePlaying && activeRouteName.isNotBlank() -> activeRouteName
+                prefsStore.hasNavPointA() -> prefsStore.getNavPointALabel()
+                else -> "Sabit A"
+            },
+            savedLocations = savedLocationsCached
+        )
+    }
+
+    private fun startRouteSimulation(route: RouteModel) {
+        if (route.points.isEmpty()) {
+            showToast("Marşrutda nöqtə yoxdur", isError = true)
+            return
+        }
+        if (route.points.size == 1) {
+            val pt = route.points[0]
+            startPointSimulation(pt.latitude, pt.longitude, pt.name.ifBlank { route.name }, alsoJoystick = false)
+            return
+        }
+        runWithLocationPermission {
+            val geoPts = route.points.map { pt ->
+                SimState.GeoPoint(pt.latitude, pt.longitude, pt.altitude, pt.stickTime, pt.name, "")
+            }
+            SimForegroundService.setActiveRoutePoints(route.id, route.name, geoPts)
+            val first = geoPts.first()
+            simState.lat = first.lat
+            simState.lon = first.lon
+            simState.active = true
+            syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+            SimForegroundService.sLiveState.lat = first.lat
+            SimForegroundService.sLiveState.lon = first.lon
+            SimForegroundService.sLiveState.active = true
+            teleportPin = null
+            sendSimServiceAction(SimForegroundService.ACTION_START_ROUTE)
+            refreshSimStatusSnapshot(
+                activeOverride = true,
+                latOverride = first.lat,
+                lonOverride = first.lon,
+                routePlaying = true,
+                routePaused = false,
+                activeRouteId = route.id,
+                activeRouteName = route.name
+            )
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            if (mapOpen) {
+                renderBottomDock()
+                syncMapOverlays()
+            }
+            showToast("Canlı simulyasiya başlandı: ${route.name}")
+        }
+    }
+
+    private fun startPointSimulation(lat: Double, lon: Double, label: String, alsoJoystick: Boolean = false) {
+        runWithLocationPermission {
+            teleportPin = Triple(lat, lon, label)
+            simState.lat = lat
+            simState.lon = lon
+            simState.active = true
+            syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+            prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, label.ifBlank { "Teleport" }, ""))
+            reloadSavedLocationsCache()
+            sendSimServiceAction(SimForegroundService.ACTION_START_POINT) {
+                putExtra("lat", lat)
+                putExtra("lon", lon)
+                putExtra("alt", simState.alt)
+                putExtra("label", label)
+            }
+            if (alsoJoystick && !SimForegroundService.sJoystickVisible) {
+                executeToggleJoystickNow()
+            }
+            refreshSimStatusSnapshot(activeOverride = true, latOverride = lat, lonOverride = lon, routePlaying = false, activeRouteId = "")
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            if (mapOpen) {
+                renderBottomDock()
+                syncMapOverlays()
+            }
+            showToast("Konum dəyişdirildi: %.5f, %.5f".format(Locale.US, lat, lon))
+        }
+    }
+
+    private fun openTeleportDialog(lat: Double, lon: Double, labelHint: String) {
+        SimEngineDialogs.showPointTeleportSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            lat, lon, labelHint,
+            onTeleportStart = { nLat, nLon, nLbl ->
+                startPointSimulation(nLat, nLon, nLbl, alsoJoystick = false)
+            },
+            onTeleportWithJoystick = { nLat, nLon, nLbl ->
+                startPointSimulation(nLat, nLon, nLbl, alsoJoystick = true)
+            },
+            onSetAsFixedA = { nLat, nLon, nLbl ->
+                enterNavPlannerModeWithA(nLat, nLon, nLbl)
+            },
+            onGoToAsB = { nLat, nLon, nLbl ->
+                enterNavPlannerModeWithB(nLat, nLon, nLbl)
+            }
+        )
+    }
+
+    private fun executeToggleJoystickNow() {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            val mode = prefsStore.getRunMode()
+            if (mode == "root" || mode == "auto" || RootHelper.sRootUidGranted) {
+                thread {
+                    val granted = RootHelper.requestRootAndGrantPermissions(this)
+                    SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
+                    runOnUiThread {
+                        refreshSimStatusSnapshot()
+                        if (!mapOpen) workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+                        if (granted && Settings.canDrawOverlays(this)) {
+                            runWithLocationPermission {
+                                syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+                                sendSimServiceAction(SimForegroundService.ACTION_TOGGLE_JOYSTICK)
+                            }
+                        } else {
+                            showOverlayPermissionPrompt()
+                        }
+                    }
+                }
+                return
+            }
+            showOverlayPermissionPrompt()
+            return
+        }
+        runWithLocationPermission {
+            syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+            sendSimServiceAction(SimForegroundService.ACTION_TOGGLE_JOYSTICK)
+        }
+    }
+
+    private fun showOverlayPermissionPrompt() {
+        UiKit.showConfirmDialog(
+            this,
+            ThemePalette.of(state.ui.theme),
+            "Üst Pəncərə İcazəsi",
+            "Üzən Joystick-in digər tətbiqlərin (Bolt, Waze, Maps) üstündə görünməsi üçün 'Digər tətbiqlərin üstündə göstər' icazəsini verin.",
+            "Ayarları Aç",
+            danger = false
+        ) {
+            pendingOverlayJoystick = true
+            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            startActivityForResult(i, REQ_OVERLAY_JOYSTICK)
+        }
+    }
+
+    override fun onStartRouteSimulation(routeId: String) {
+        val route = findRoute(routeId) ?: return
+        startRouteSimulation(route)
+    }
+
+    override fun onStartDefaultSimulation() {
+        val prof = activeProfile()
+        val route = prof.routes.firstOrNull { it.id == prof.activeRouteId }
+            ?: selectedRoute()
+            ?: prof.routes.firstOrNull()
+        if (route != null && route.points.size >= 2) {
+            startRouteSimulation(route)
+        } else {
+            val pt = route?.points?.firstOrNull()
+            val lat = pt?.latitude ?: simState.lat
+            val lon = pt?.longitude ?: simState.lon
+            val lbl = route?.name ?: "Sabit Nöqtə"
+            startPointSimulation(lat, lon, lbl, alsoJoystick = false)
+        }
+    }
+
+    override fun onPauseResumeSimulation() {
+        sendSimServiceAction(SimForegroundService.ACTION_PAUSE_RESUME)
+    }
+
+    override fun onQuickTeleport() {
+        val route = selectedRoute()
+        val pt = teleportPin
+            ?: searchPin?.let { Triple(it.latitude, it.longitude, it.shortName) }
+            ?: route?.points?.firstOrNull()?.let { Triple(it.latitude, it.longitude, route.name) }
+            ?: Triple(simStatus.lat, simStatus.lon, "Cari Konum")
+        openTeleportDialog(pt.first, pt.second, pt.third)
+    }
+
+    override fun onToggleRepeatLoop() {
+        val prof = activeProfile()
+        val nextCount = if (prof.settings.mockRepeatCount == 1) -1 else 1
+        prof.settings.mockRepeatCount = nextCount
+        prefsStore.setRepeatCount(nextCount)
+        saveWorkspaceToDisk()
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        showToast(
+            if (nextCount == 1) "Təkrar söndürüldü (B nöqtəsində sabit qalacaq)"
+            else "Təkrar aktiv edildi (Sonsuz dövr)"
+        )
+    }
+
+    override fun onOpenCompleteAlertConfig() {
+        SimForegroundService.ensureNotificationChannels(this)
+        SimEngineDialogs.showCompleteSoundSheet(
+            ctx = this,
+            palette = ThemePalette.of(state.ui.theme),
+            prefs = prefsStore,
+            onPickSystemSound = { onPicked ->
+                pendingSoundPickCallback = onPicked
+                try {
+                    val existing: Uri? = when (val cur = prefsStore.getRouteCompleteSoundUri()) {
+                        "silent" -> null
+                        "" -> Settings.System.DEFAULT_NOTIFICATION_URI
+                        else -> runCatching { Uri.parse(cur) }.getOrNull()
+                    }
+                    val pickIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Tamamlanma Bildirişi Səsi Seç")
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_NOTIFICATION_URI)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existing)
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(pickIntent, REQ_PICK_RINGTONE)
+                } catch (e: Exception) {
+                    showToast("Sistem səs seçicisi açılmadı: ${e.message}", isError = true)
+                }
+            },
+            onTestSound = { uriStr, volPct, vibrateEnabled ->
+                SimForegroundService.playCompletionAudioPreview(this, uriStr, volPct, vibrateEnabled)
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                when {
+                    am != null && am.ringerMode != AudioManager.RINGER_MODE_NORMAL ->
+                        showToast("Telefon hazırda Səssiz/Vibrasiya rejimindədir — səs yalnız Normal rejimdə çalar")
+                    uriStr == "silent" ->
+                        showToast(if (vibrateEnabled) "Səs 'Səssiz' seçilib — yalnız vibrasiya test edildi" else "Bildiriş səsi 'Səssiz' rejimdədir")
+                    else ->
+                        showToast("Bildiriş səsi test edilir ($volPct%)")
+                }
+            },
+            onOpenChannelSettings = {
+                openCompleteChannelSettings()
+            },
+            onRequestNotificationPermission = {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    if (!notifPermissionAsked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                        notifPermissionAsked = true
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIF)
+                    } else {
+                        openAppNotificationSettings()
+                    }
+                } else if (nm != null && !nm.areNotificationsEnabled()) {
+                    openAppNotificationSettings()
+                } else {
+                    openCompleteChannelSettings()
+                }
+            },
+            onUpdated = {
+                refreshSimStatusSnapshot()
+                workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            }
+        )
+    }
+
+    private fun openCompleteChannelSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                SimForegroundService.ensureNotificationChannels(this)
+                startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, SimForegroundService.CHANNEL_COMPLETE_ID)
+                })
+                return
+            }
+        } catch (_: Exception) {}
+        openAppNotificationSettings()
+    }
+
+    private fun openAppNotificationSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                })
+                return
+            }
+        } catch (_: Exception) {}
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    override fun onOpenActiveLiveTarget() {
+        val liveRid = SimForegroundService.sActiveRouteId
+            .ifBlank { simStatus.activeRouteId }
+        if (liveRid == "__nav_ab__") {
+            onOpenNavPlanner()
+            return
+        }
+        val effectiveRid = liveRid.ifBlank { activeProfile().activeRouteId ?: "" }
+        val targetRoute = (if (effectiveRid.isNotBlank()) findRoute(effectiveRid) else null) ?: selectedRoute()
+        when {
+            targetRoute != null -> onOpenMapForRoute(targetRoute.id)
+            SimForegroundService.sLiveState.active || simStatus.joystickVisible -> {
+                editActive = false
+                optPreview = OptPreviewState()
+                openMapOverlay(fitToRoute = false)
+                mapOverlay.post {
+                    mapCanvas.animateTo(
+                        SimForegroundService.sLiveState.lat,
+                        SimForegroundService.sLiveState.lon,
+                        maxOf(mapCanvas.zoom, 16.0)
+                    )
+                }
+            }
+            else -> showToast("Açılacaq aktiv marşrut yoxdur")
+        }
+    }
+
+    override fun onStopSimulation() {
+        teleportPin = null
+        sendSimServiceAction(SimForegroundService.ACTION_STOP_SIM)
+        simState.active = false
+        prefsStore.saveState(simState)
+        refreshSimStatusSnapshot(activeOverride = false, routePlaying = false, routePaused = false, activeRouteId = "")
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        if (mapOpen) {
+            renderBottomDock()
+            syncMapOverlays()
+        }
+        showToast("Canlı konum dayandırıldı")
+    }
+
+    override fun onToggleJoystick() {
+        executeToggleJoystickNow()
+    }
+
+    override fun onSelectEngineRunMode(mode: String) {
+        prefsStore.setRunMode(mode)
+        if (mode == "root") {
+            requestRootAccessAsync(showSuccessToast = true)
+            if (SimForegroundService.sLiveState.active) {
+                sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
+            }
+            return
+        }
+        if (SimForegroundService.sLiveState.active) {
+            sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
+        }
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        showToast("Mühərrik rejimi yeniləndi")
+    }
+
+    private fun requestRootAccessAsync(showSuccessToast: Boolean = true) {
+        thread {
+            val ok = RootHelper.requestRootAndGrantPermissions(this)
+            SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
+            runOnUiThread {
+                refreshSimStatusSnapshot()
+                workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+                if (ok) {
+                    if (showSuccessToast) {
+                        showToast("Root icazəsi (UID 0), Mock və Overlay icazələri aktiv edildi!")
+                    }
+                    if (SimForegroundService.sLiveState.active) {
+                        sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
+                    }
+                } else {
+                    val err = RootHelper.sLastError.ifBlank { "KernelSU / Magisk pəncərəsindən Root icazəsi rədd edildi və ya su tapılmadı" }
+                    showToast("Root xətası: $err", isError = true)
+                }
+            }
+        }
+    }
+
+    override fun onRequestRootAccess() {
+        requestRootAccessAsync(showSuccessToast = true)
+    }
+
+    override fun onOpenTargetAppsPicker() {
+        SimEngineDialogs.showAppPickerSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            simState.globalMode,
+            simState.targetPackages
+        ) { globalMode, selected ->
+            simState.globalMode = globalMode
+            simState.targetPackages.clear()
+            simState.targetPackages.addAll(selected)
+            syncSettingsToEngine(pushIfActive = true, syncStepFromProfile = false)
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast(if (globalMode) "Qlobal rejim aktiv edildi" else "${selected.size} hədəf tətbiq seçildi")
+        }
+    }
+
+    override fun onInstantSpeedChanged(speedKmh: Double, commitToDisk: Boolean) {
+        val prof = activeProfile()
+        val clamped = speedKmh.coerceIn(1.0, 450.0)
+        prof.settings.workingSpeed = clamped
+        prefsStore.setWorkingSpeedKmh(clamped.toFloat())
+        if (SimForegroundService.sLiveState.active) {
+            sendSimServiceAction(SimForegroundService.ACTION_SET_SPEED) {
+                putExtra("speed_kmh", clamped.toFloat())
+            }
+        }
+        if (commitToDisk) {
+            saveWorkspaceToDisk()
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        }
+    }
+
+    override fun onOpenSpeedRepeatConfig() {
+        val prof = activeProfile()
+        SimEngineDialogs.showSpeedRepeatSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            prof.settings
+        ) { updated, commitToDisk ->
+            prof.settings.workingSpeed = updated.workingSpeed
+            prof.settings.mockFloatingSpeed = updated.mockFloatingSpeed
+            prof.settings.mockRepeatCount = updated.mockRepeatCount
+            prof.settings.mockRepeatInterval = updated.mockRepeatInterval
+            prof.settings.speedProfile = updated.speedProfile
+            prof.settings.cornerSlowdown = updated.cornerSlowdown
+            prof.settings.cornerSlowdownPct = updated.cornerSlowdownPct
+            prof.settings.straightBoost = updated.straightBoost
+            prof.settings.straightBoostPct = updated.straightBoostPct
+            prof.settings.naturalWavePct = updated.naturalWavePct
+            syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
+            if (SimForegroundService.sLiveState.active) {
+                sendSimServiceAction(SimForegroundService.ACTION_SET_SPEED) {
+                    putExtra("speed_kmh", updated.workingSpeed.toFloat())
+                }
+            }
+            if (commitToDisk) {
+                refreshWorkspaceAndMap()
+            } else {
+                refreshSimStatusSnapshot()
+            }
+        }
+    }
+
+    override fun onOpenAntiDriftConfig() {
+        SimEngineDialogs.showAntiDriftSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            simState,
+            prefsStore.getUpdateIntervalMs()
+        ) { jitterOn, radiusM, accM, altM, ivMs ->
+            simState.jitterEnabled = jitterOn
+            simState.jitterRadiusMeters = radiusM
+            simState.accuracy = accM
+            simState.alt = altM
+            prefsStore.setUpdateIntervalMs(ivMs)
+            syncSettingsToEngine(pushIfActive = true, syncStepFromProfile = false)
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast("Anti-drift & GPS parametrləri yeniləndi")
+        }
+    }
+
+    override fun onOpenStepSpoofConfig() {
+        val prof = activeProfile()
+        SimEngineDialogs.showStepSpoofSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            prof.settings,
+            simState
+        ) { enabled, strideHz, reset ->
+            prof.settings.isMockStep = enabled
+            prof.settings.mockStrideFrequency = strideHz.toDouble()
+            simState.stepEnabled = enabled
+            simState.stepStrideHz = strideHz
+            if (reset) {
+                simState.stepTotal = 0L
+                SimForegroundService.sLiveState.stepTotal = 0L
+            }
+            refreshWorkspaceAndMap()
+            showToast(if (enabled) "Addım simulyasiyası aktiv edildi" else "Addım simulyasiyası söndürüldü")
+        }
+    }
+
+    override fun onOpenWifiCellConfig() {
+        SimEngineDialogs.showWifiCellSpoofSheet(
+            this,
+            ThemePalette.of(state.ui.theme),
+            simState
+        ) { wifiOn, ssid, bssid, rssi, freq, cellOn, mcc, mnc, lac, ci, pci, dbm ->
+            simState.wifiEnabled = wifiOn
+            simState.wifiSsid = ssid
+            simState.wifiBssid = bssid
+            simState.wifiRssi = rssi
+            simState.wifiFreq = freq
+            simState.cellEnabled = cellOn
+            simState.cellMcc = mcc
+            simState.cellMnc = mnc
+            simState.cellLac = lac
+            simState.cellCi = ci
+            simState.cellPci = pci
+            simState.cellDbm = dbm
+            syncSettingsToEngine(pushIfActive = true, syncStepFromProfile = false)
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+            showToast("Wi-Fi & CellInfo parametrləri saxlanıldı")
+        }
+    }
+
+    override fun onRefreshEngineStatus() {
+        thread {
+            val mode = SystemBridge.getHookBackendMode()
+            val hookOk = mode != SystemBridge.HOOK_MODE_NONE
+            val selfXp = isModuleLoadedByXposed()
+            if (prefsStore.getRunMode() == "root") {
+                RootHelper.requestRootAndGrantPermissions(this)
+                SimForegroundService.sRootMockGranted = RootHelper.sRootMockGranted
+            }
+            runOnUiThread {
+                hookModeCached = mode
+                hookActiveCached = hookOk
+                refreshSimStatusSnapshot()
+                workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+                val seInfo = if (RootHelper.sSelinuxModeLabel.isNotBlank()) " [SELinux: ${RootHelper.sSelinuxModeLabel}]" else ""
+                val msg = when {
+                    mode == SystemBridge.HOOK_MODE_NATIVE -> "Native Root ptrace (inj64) & ART hook aktivdir$seInfo"
+                    hookOk && RootHelper.sRootUidGranted -> "LSPosed sistem hooku & Root (UID 0) tam aktivdir!"
+                    hookOk -> "LSPosed sistem hooku & Binder IPC aktivdir!"
+                    RootHelper.sRootUidGranted -> "Root (UID 0) hazırdır; Başladanda inj64 + SELinux Permissive qoşulacaq$seInfo"
+                    selfXp -> "Modul LSPosed-da aktivdir, amma 'android' (Sistem Çərçivəsi) Scope-da işarələyin"
+                    SimForegroundService.sLastInjectError.isNotBlank() -> SimForegroundService.sLastInjectError
+                    else -> "LSPosed-da modulu aktivləşdirin və ya 'Root İcazəsi'nə toxunun"
+                }
+                showToast(msg, isError = !hookOk && !RootHelper.sRootUidGranted)
             }
         }
     }

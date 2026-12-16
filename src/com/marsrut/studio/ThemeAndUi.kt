@@ -1,5 +1,8 @@
 package com.marsrut.studio
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -11,11 +14,14 @@ import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.*
 
 /** Active Dark / Light color palette applied consistently across native views and modals. */
@@ -137,7 +143,10 @@ enum class AppIcon {
     SPARKLES,
     COPY,
     EXTERNAL,
-    LIST_CHECK
+    LIST_CHECK,
+    SHIELD,
+    WIFI,
+    BELL
 }
 
 /**
@@ -444,6 +453,39 @@ class VectorIconDrawable(
                 canvas.drawCircle(12f, 12f, 1.7f, fillPaint)
                 canvas.drawCircle(12f, 18f, 1.7f, fillPaint)
             }
+            AppIcon.SHIELD -> {
+                val p = Path().apply {
+                    moveTo(12f, 3f); lineTo(19f, 6.2f); lineTo(19f, 11.5f)
+                    cubicTo(19f, 16.2f, 15.8f, 19.6f, 12f, 21f)
+                    cubicTo(8.2f, 19.6f, 5f, 16.2f, 5f, 11.5f)
+                    lineTo(5f, 6.2f); close()
+                }
+                canvas.drawPath(p, strokePaint)
+                val chk = Path().apply { moveTo(9f, 12f); lineTo(11.2f, 14.2f); lineTo(15.5f, 9.8f) }
+                canvas.drawPath(chk, strokePaint)
+            }
+            AppIcon.WIFI -> {
+                canvas.drawCircle(12f, 18.2f, 1.6f, fillPaint)
+                val p1 = Path().apply { moveTo(8.5f, 15f); quadTo(12f, 12f, 15.5f, 15f) }
+                val p2 = Path().apply { moveTo(5.8f, 12f); quadTo(12f, 7f, 18.2f, 12f) }
+                val p3 = Path().apply { moveTo(3.2f, 9f); quadTo(12f, 2.2f, 20.8f, 9f) }
+                canvas.drawPath(p1, strokePaint)
+                canvas.drawPath(p2, strokePaint)
+                canvas.drawPath(p3, strokePaint)
+            }
+            AppIcon.BELL -> {
+                val body = Path().apply {
+                    moveTo(6f, 16.5f); lineTo(18f, 16.5f)
+                    moveTo(7.5f, 16.5f); lineTo(7.5f, 11f)
+                    cubicTo(7.5f, 7.2f, 9.4f, 5f, 12f, 5f)
+                    cubicTo(14.6f, 5f, 16.5f, 7.2f, 16.5f, 11f)
+                    lineTo(16.5f, 16.5f)
+                }
+                val clapper = Path().apply { moveTo(10f, 16.8f); quadTo(12f, 20.5f, 14f, 16.8f) }
+                canvas.drawLine(12f, 3.2f, 12f, 5f, strokePaint)
+                canvas.drawPath(body, strokePaint)
+                canvas.drawPath(clapper, strokePaint)
+            }
         }
         canvas.restore()
     }
@@ -511,6 +553,47 @@ object UiKit {
         }
     }
 
+    fun attachPressSpring(view: View, pressedScale: Float = 0.95f) {
+        view.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(pressedScale)
+                        .scaleY(pressedScale)
+                        .setDuration(90L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(170L)
+                        .setInterpolator(OvershootInterpolator(1.6f))
+                        .start()
+                }
+            }
+            false
+        }
+    }
+
+    fun startPulseLoop(dotView: View) {
+        val anim = ObjectAnimator.ofPropertyValuesHolder(
+            dotView,
+            PropertyValuesHolder.ofFloat("alpha", 1f, 0.35f),
+            PropertyValuesHolder.ofFloat("scaleX", 1f, 1.32f),
+            PropertyValuesHolder.ofFloat("scaleY", 1f, 1.32f)
+        ).apply {
+            duration = 850L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+        }
+        anim.start()
+    }
+
     fun makeChipButton(
         ctx: Context,
         palette: ThemePalette,
@@ -557,6 +640,7 @@ object UiKit {
             }
 
             if (onClick != null) setOnClickListener { onClick() }
+            attachPressSpring(this, 0.95f)
         }
     }
 
@@ -583,6 +667,41 @@ object UiKit {
             }
             addView(iv, FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER))
             setOnClickListener { onClick() }
+            attachPressSpring(this, 0.92f)
+        }
+    }
+
+    fun makeStyledSlider(
+        ctx: Context,
+        palette: ThemePalette,
+        minVal: Int,
+        maxVal: Int,
+        currentVal: Int,
+        tintColor: Int = palette.accent,
+        onChanged: (Int) -> Unit,
+        onStopTracking: ((Int) -> Unit)? = null
+    ): SeekBar {
+        val safeMax = maxOf(1, maxVal - minVal)
+        val initProg = (currentVal - minVal).coerceIn(0, safeMax)
+        return SeekBar(ctx).apply {
+            max = safeMax
+            progress = initProg
+            progressTintList = ColorStateList.valueOf(tintColor)
+            thumbTintList = ColorStateList.valueOf(tintColor)
+            progressBackgroundTintList = ColorStateList.valueOf(palette.border)
+            splitTrack = false
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
+                    if (fromUser) onChanged(minVal + prog)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    sb?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val v = minVal + (sb?.progress ?: initProg)
+                    onStopTracking?.invoke(v)
+                }
+            })
         }
     }
 
@@ -727,6 +846,9 @@ object UiKit {
             }
             addView(handle, hLp)
             addView(contentView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            translationY = dpF(ctx, 24f)
+            alpha = 0f
+            animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
         }
 
         val scroll = ScrollView(ctx).apply {

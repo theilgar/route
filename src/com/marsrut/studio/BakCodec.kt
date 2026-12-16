@@ -703,10 +703,10 @@ object BakCodec {
     private fun headerFromJson(h: JSONObject?): RouteHeader {
         if (h == null) return RouteHeader()
         return RouteHeader(
-            appPackageName = h.optString("AppPackageName", "com.lerist.fakelocation"),
-            appVersionCode = h.optString("AppVersionCode", "1702"),
-            appVersionName = h.optString("AppVersionName", "1.5.2"),
-            language = h.optString("Language", "ru"),
+            appPackageName = h.optString("AppPackageName", "com.marsrut.studio"),
+            appVersionCode = h.optString("AppVersionCode", "25"),
+            appVersionName = h.optString("AppVersionName", "2.3.0"),
+            language = h.optString("Language", "az"),
             version = h.optString("Version", "1.1")
         )
     }
@@ -719,15 +719,28 @@ object BakCodec {
         put("Version", h.version)
     }
 
-    private fun settingsFromJson(rb: JSONObject?): FakeLocationSettings {
-        if (rb == null) return FakeLocationSettings()
-        return FakeLocationSettings(
+    private fun settingsFromJson(rb: JSONObject?): SimProfileSettings {
+        if (rb == null) return SimProfileSettings()
+        val flt = rb.optBoolean("mock_floating_speed", true)
+        val prof = rb.optString("speed_profile", if (flt) "city" else "fixed")
+            .let { if (it in listOf("city", "dynamic", "walk", "fixed")) it else "city" }
+        val defCorner = prof != "fixed"
+        val defCornerPct = when (prof) { "dynamic" -> 65; "walk" -> 30; "fixed" -> 0; else -> 55 }
+        val defBoostPct = when (prof) { "dynamic" -> 25; "walk" -> 8; "fixed" -> 0; else -> 15 }
+        val defWavePct = when (prof) { "dynamic" -> 14; "walk" -> 12; "fixed" -> 0; else -> 10 }
+        return SimProfileSettings(
             workingSpeed = rb.optDouble("working_speed", 30.0).takeIf { it.isFinite() } ?: 30.0,
             mockStrideFrequency = rb.optDouble("mock_stride_frequency", 2.5).takeIf { it.isFinite() } ?: 2.5,
-            mockFloatingSpeed = rb.optBoolean("mock_floating_speed", true),
+            mockFloatingSpeed = flt,
             isMockStep = rb.optBoolean("is_mock_step", false),
             mockRepeatCount = rb.optInt("mock_repeat_count", -1),
-            mockRepeatInterval = rb.optInt("mock_repeat_interval", 0)
+            mockRepeatInterval = rb.optInt("mock_repeat_interval", 0),
+            speedProfile = prof,
+            cornerSlowdown = rb.optBoolean("corner_slowdown", defCorner),
+            cornerSlowdownPct = rb.optInt("corner_slowdown_pct", defCornerPct).coerceIn(0, 80),
+            straightBoost = rb.optBoolean("straight_boost", defCorner),
+            straightBoostPct = rb.optInt("straight_boost_pct", defBoostPct).coerceIn(0, 40),
+            naturalWavePct = rb.optInt("natural_wave_pct", defWavePct).coerceIn(0, 30)
         )
     }
 
@@ -739,7 +752,7 @@ object BakCodec {
         }
         val dataObj = parsed.optJSONObject("data")
         val routeBlock = dataObj?.optJSONObject("route")
-            ?: throw IllegalArgumentException("Bu faylda Fake Location marşrut strukturu (data.route) tapılmadı.")
+            ?: throw IllegalArgumentException("Bu faylda marşrut strukturu (data.route) tapılmadı.")
 
         val header = headerFromJson(parsed.optJSONObject("header"))
         val settings = settingsFromJson(routeBlock)
@@ -810,6 +823,30 @@ object BakCodec {
         )
     }
 
+    fun parseFlexibleRouteJson(text: String, fileName: String = "route.json"): ImportedBundle {
+        val trimmed = text.trim()
+        val wrappedJson = when {
+            trimmed.startsWith("[") -> {
+                val arr = JSONArray(trimmed)
+                JSONObject().put("data", JSONObject().put("route", JSONObject().put("history_route", arr))).toString()
+            }
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                val hasDataRoute = obj.optJSONObject("data")?.optJSONObject("route") != null
+                when {
+                    hasDataRoute -> trimmed
+                    obj.has("history_route") || obj.has("current_route") || obj.has("working_speed") ->
+                        JSONObject().put("data", JSONObject().put("route", obj)).toString()
+                    obj.has("points") ->
+                        JSONObject().put("data", JSONObject().put("route", JSONObject().put("history_route", JSONArray().put(obj)))).toString()
+                    else -> trimmed
+                }
+            }
+            else -> throw IllegalArgumentException("Marşrut məlumatı etibarlı JSON deyil.")
+        }
+        return parseBakText(wrappedJson, fileName = fileName, uriStr = "")
+    }
+
     fun buildBakText(workspace: ProfileWorkspace, customRoutes: List<RouteModel>? = null, customActiveId: String? = null): String {
         val list = customRoutes ?: workspace.routes
         val exportedHistory = JSONArray()
@@ -826,6 +863,12 @@ object BakCodec {
         routeBlock.put("is_mock_step", workspace.settings.isMockStep)
         routeBlock.put("mock_repeat_count", workspace.settings.mockRepeatCount)
         routeBlock.put("mock_repeat_interval", workspace.settings.mockRepeatInterval)
+        routeBlock.put("speed_profile", workspace.settings.speedProfile)
+        routeBlock.put("corner_slowdown", workspace.settings.cornerSlowdown)
+        routeBlock.put("corner_slowdown_pct", workspace.settings.cornerSlowdownPct)
+        routeBlock.put("straight_boost", workspace.settings.straightBoost)
+        routeBlock.put("straight_boost_pct", workspace.settings.straightBoostPct)
+        routeBlock.put("natural_wave_pct", workspace.settings.naturalWavePct)
         if (activeObj != null) {
             routeBlock.put("current_route", routeToBakJson(activeObj, false))
         }
@@ -1065,6 +1108,12 @@ object BakCodec {
                 put("is_mock_step", p.settings.isMockStep)
                 put("mock_repeat_count", p.settings.mockRepeatCount)
                 put("mock_repeat_interval", p.settings.mockRepeatInterval)
+                put("speed_profile", p.settings.speedProfile)
+                put("corner_slowdown", p.settings.cornerSlowdown)
+                put("corner_slowdown_pct", p.settings.cornerSlowdownPct)
+                put("straight_boost", p.settings.straightBoost)
+                put("straight_boost_pct", p.settings.straightBoostPct)
+                put("natural_wave_pct", p.settings.naturalWavePct)
             })
             put("extraData", edObj)
             put("extraRouteKeys", erObj)
