@@ -1690,22 +1690,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    override fun onDeleteSavedPointA(lat: Double, lon: Double) {
-        UiKit.showConfirmDialog(
-            this, ThemePalette.of(state.ui.theme),
-            "Nöqtəni sil?",
-            "Bu saxlanmış sabit A nöqtəsi siyahıdan silinsin?",
-            "Sil",
-            danger = true
-        ) {
-            prefsStore.deleteFavorite(lat, lon)
-            reloadSavedLocationsCache()
-            refreshSimStatusSnapshot()
-            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-            showToast("Nöqtə silindi")
-        }
-    }
-
     override fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>) {
         if (items.isEmpty()) return
         UiKit.showConfirmDialog(

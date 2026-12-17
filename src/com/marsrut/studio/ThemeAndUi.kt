@@ -129,7 +129,6 @@ enum class AppIcon {
     ROUTES,
     FOLDER,
     PLUS,
-    MINUS,
     EDIT,
     TRASH,
     BACK,
@@ -178,7 +177,6 @@ fun AppIcon.spokenLabel(): String = when (this) {
     AppIcon.ROUTES -> "Marşrutlar"
     AppIcon.FOLDER -> "Qovluq"
     AppIcon.PLUS -> "Əlavə et"
-    AppIcon.MINUS -> "Azalt"
     AppIcon.EDIT -> "Redaktə et"
     AppIcon.TRASH -> "Sil"
     AppIcon.BACK -> "Geri"
@@ -261,9 +259,6 @@ class VectorIconDrawable(
         when (icon) {
             AppIcon.PLUS -> {
                 canvas.drawLine(12f, 5f, 12f, 19f, strokePaint)
-                canvas.drawLine(5f, 12f, 19f, 12f, strokePaint)
-            }
-            AppIcon.MINUS -> {
                 canvas.drawLine(5f, 12f, 19f, 12f, strokePaint)
             }
             AppIcon.CLOSE -> {

@@ -210,25 +210,6 @@ object BakCodec {
         return bestIdx
     }
 
-    fun nearestWaypointIndexInRange(coords: List<RouteWaypoint>, lat: Double, lon: Double, minIdx: Int, maxIdx: Int): Int {
-        if (coords.isEmpty()) return 0
-        val lo = minIdx.coerceIn(0, coords.size - 1)
-        val hi = maxIdx.coerceIn(lo, coords.size - 1)
-        val cosLat = cos(lat * (Math.PI / 180.0))
-        var bestIdx = lo
-        var bestD2 = Double.POSITIVE_INFINITY
-        for (i in lo..hi) {
-            val dy = coords[i].latitude - lat
-            val dx = (coords[i].longitude - lon) * cosLat
-            val d2 = dy * dy + dx * dx
-            if (d2 < bestD2) {
-                bestD2 = d2
-                bestIdx = i
-            }
-        }
-        return bestIdx
-    }
-
     fun buildStitchedPoints(
         rawCoords: List<RouteWaypoint>,
         startRef: RoutePoint?,
@@ -796,30 +777,6 @@ object BakCodec {
             extraRouteKeys = extraRouteKeys,
             activeRouteId = activeRouteId
         )
-    }
-
-    fun parseFlexibleRouteJson(text: String, fileName: String = "route.json"): ImportedBundle {
-        val trimmed = text.trim()
-        val wrappedJson = when {
-            trimmed.startsWith("[") -> {
-                val arr = JSONArray(trimmed)
-                JSONObject().put("data", JSONObject().put("route", JSONObject().put("history_route", arr))).toString()
-            }
-            trimmed.startsWith("{") -> {
-                val obj = JSONObject(trimmed)
-                val hasDataRoute = obj.optJSONObject("data")?.optJSONObject("route") != null
-                when {
-                    hasDataRoute -> trimmed
-                    obj.has("history_route") || obj.has("current_route") || obj.has("working_speed") ->
-                        JSONObject().put("data", JSONObject().put("route", obj)).toString()
-                    obj.has("points") ->
-                        JSONObject().put("data", JSONObject().put("route", JSONObject().put("history_route", JSONArray().put(obj)))).toString()
-                    else -> trimmed
-                }
-            }
-            else -> throw IllegalArgumentException("Marşrut məlumatı etibarlı JSON deyil.")
-        }
-        return parseBakText(wrappedJson, fileName = fileName, uriStr = "")
     }
 
     fun buildBakText(workspace: ProfileWorkspace, customRoutes: List<RouteModel>? = null, customActiveId: String? = null): String {

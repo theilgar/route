@@ -404,10 +404,6 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         listener?.onViewportChanged(endZ, endLat, endLon)
     }
 
-    fun adjustZoomBy(delta: Double) {
-        animateTo(centerLat, centerLon, zoom + delta)
-    }
-
     fun fitBounds(coords: List<RouteWaypoint>, topReservePx: Int = 140, bottomReservePx: Int = 260, animate: Boolean = true) {
         if (coords.isEmpty()) return
         if (coords.size == 1) {

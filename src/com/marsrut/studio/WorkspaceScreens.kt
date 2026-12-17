@@ -59,7 +59,6 @@ interface WorkspaceCallbacks {
     fun onStartPointA(lat: Double, lon: Double, label: String)
     fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String)
     fun onRenameSavedPointA(lat: Double, lon: Double, curName: String)
-    fun onDeleteSavedPointA(lat: Double, lon: Double)
     fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>)
     fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String)
     fun onPauseResumeSimulation()

@@ -63,38 +63,6 @@ object DialogViews {
             background = UiKit.rippleBox(ctx, palette.card, palette.ripple, UiKit.RADIUS_MD + 2f, palette.border, 1f)
         }
 
-    fun showDrawChoiceDialog(
-        ctx: Context,
-        palette: ThemePalette,
-        onInteractiveDraw: () -> Unit,
-        onEmptyRoute: () -> Unit
-    ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Yeni Marşrut Yarat", "Xəritədə interaktiv çəkin və ya boş şablon açın", AppIcon.PLUS))
-        lateinit var dlg: Dialog
-
-        val opt1 = makeOptionRow(
-            ctx, palette, AppIcon.ROUTES,
-            "Xəritədə Yol Çək",
-            "Nöqtələr qoyaraq Avto/Piyada/Velosiped və ya Düz marşrut çəkin",
-            palette.accent
-        ) { dlg.dismiss(); onInteractiveDraw() }
-        val opt2 = makeOptionRow(
-            ctx, palette, AppIcon.POINTS,
-            "Mövcud Mərkəzdə Başlanğıc Yarat",
-            "Xəritənin mərkəzində 2 nöqtəli şablon açın",
-            palette.info
-        ) { dlg.dismiss(); onEmptyRoute() }
-
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(ctx, 10f)
-        }
-        box.addView(opt1, lp)
-        box.addView(opt2, lp)
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
-    }
-
     /** Preview of the file's routes: totals line plus up to 4 rows with a shape thumbnail. */
     private fun buildImportPreview(ctx: Context, palette: ThemePalette, bundle: ImportedBundle): LinearLayout {
         val dens = ctx.resources.displayMetrics.density
