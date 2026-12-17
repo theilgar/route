@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.graphics.drawable.GradientDrawable
 import android.widget.*
 
 /** Actions emitted from the modern 2-tab workspace screens back to [MainActivity]. */
@@ -1175,9 +1176,20 @@ class WorkspaceScreens(
     ): EditText {
         var current = initialQuery
         return UiKit.makeEditText(ctx, palette, hint, initialQuery).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            background = UiKit.roundBox(ctx, palette.card, 14f, palette.border, 0.8f)
-            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 9f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused),
+                    UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_PILL, palette.accent, 1.5f))
+                addState(intArrayOf(), UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_PILL, palette.border, 1f))
+            }
+            minimumHeight = UiKit.dp(ctx, UiKit.HEIGHT_LG)
+            setPadding(UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f))
+            val icSz = UiKit.dp(ctx, 18f)
+            setCompoundDrawablesRelative(
+                VectorIconDrawable(AppIcon.SEARCH, palette.textMuted, 2.0f).apply { setBounds(0, 0, icSz, icSz) },
+                null, null, null
+            )
+            compoundDrawablePadding = UiKit.dp(ctx, 10f)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -1203,9 +1215,10 @@ class WorkspaceScreens(
             setPadding(UiKit.dp(ctx, 2f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 2f), UiKit.dp(ctx, 8f))
         }
         secHdr.addView(TextView(ctx).apply {
-            text = titleText
+            text = titleText.uppercase(java.util.Locale("az"))
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            letterSpacing = 0.09f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -1228,25 +1241,43 @@ class WorkspaceScreens(
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = UiKit.roundBox(ctx, palette.card, 16f, palette.border, 0.8f)
-            setPadding(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 26f), UiKit.dp(ctx, 18f), UiKit.dp(ctx, 26f))
-            addView(ImageView(ctx).apply {
-                setImageDrawable(VectorIconDrawable(icon, palette.accent, 1.9f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)))
+            background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 4f).apply {
+                setStroke(UiKit.dp(ctx, 1.2f), palette.border, UiKit.dpF(ctx, 6f), UiKit.dpF(ctx, 5f))
+            }
+            setPadding(UiKit.dp(ctx, 22f), UiKit.dp(ctx, 30f), UiKit.dp(ctx, 22f), UiKit.dp(ctx, 28f))
+            // Icon sits in a soft accent disc ringed by a faint halo.
+            val halo = FrameLayout(ctx).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(UiKit.withAlpha(palette.accent, 0x14))
+                }
+                addView(FrameLayout(ctx).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(UiKit.withAlpha(palette.accent, 0x26))
+                        setStroke(UiKit.dp(ctx, 1f), UiKit.withAlpha(palette.accent, 0x40))
+                    }
+                    addView(ImageView(ctx).apply {
+                        setImageDrawable(VectorIconDrawable(icon, palette.accent, 1.9f))
+                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 28f), UiKit.dp(ctx, 28f), Gravity.CENTER))
+                }, FrameLayout.LayoutParams(UiKit.dp(ctx, 60f), UiKit.dp(ctx, 60f), Gravity.CENTER))
+            }
+            addView(halo, LinearLayout.LayoutParams(UiKit.dp(ctx, 84f), UiKit.dp(ctx, 84f)))
             addView(TextView(ctx).apply {
                 text = title
                 setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 4f))
+                setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 4f))
             })
             addView(TextView(ctx).apply {
                 text = subtitle
                 setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setLineSpacing(0f, 1.15f)
                 gravity = Gravity.CENTER
-                if (ctaLabel != null) setPadding(0, 0, 0, UiKit.dp(ctx, 12f))
+                if (ctaLabel != null) setPadding(0, 0, 0, UiKit.dp(ctx, 16f))
             })
             if (ctaLabel != null && onCta != null) {
                 addView(UiKit.makeChipButton(ctx, palette, ctaLabel, AppIcon.PLUS, palette.accent, 0xFFFFFFFF.toInt(), 0) {
@@ -1277,8 +1308,10 @@ class WorkspaceScreens(
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(ctx, bg, palette.ripple, 14f, stroke, if (highlighted) 1.2f else 0.8f)
-            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f))
+            background = UiKit.rippleBox(ctx, bg, palette.ripple, UiKit.RADIUS_MD + 2f,
+                if (highlighted) UiKit.withAlpha(stroke, 0xB3) else stroke, if (highlighted) 1.4f else 1f)
+            if (isRunning) UiKit.applyShadow(this, palette.accent, 3f)
+            setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f))
             isClickable = true
             isFocusable = true
             isLongClickable = true
@@ -1297,23 +1330,37 @@ class WorkspaceScreens(
         UiKit.attachPressSpring(card, 0.985f)
 
         if (isBatchMode) {
-            card.addView(CheckBox(ctx).apply {
-                isChecked = isBatchChecked
-                buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            // Round selection mark: outlined ring when unchecked, filled accent disc with check when checked.
+            val mark = FrameLayout(ctx).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    if (isBatchChecked) setColor(palette.accent)
+                    else setStroke(UiKit.dp(ctx, 2f), palette.textMuted)
+                }
+                if (isBatchChecked) {
+                    addView(ImageView(ctx).apply {
+                        setImageDrawable(VectorIconDrawable(AppIcon.CHECK, 0xFFFFFFFF.toInt(), 3f))
+                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), Gravity.CENTER))
+                }
+                isClickable = true
                 setOnClickListener { onToggleBatch() }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = UiKit.dp(ctx, 8f)
+            }
+            card.addView(mark, LinearLayout.LayoutParams(UiKit.dp(ctx, 24f), UiKit.dp(ctx, 24f)).apply {
+                marginStart = UiKit.dp(ctx, 6f)
+                marginEnd = UiKit.dp(ctx, 14f)
             })
         } else {
             val iconActive = isRunning || isSelected
+            // Active items get a solid gradient tile; idle ones a soft tinted tile in the accent hue.
             val indicator = FrameLayout(ctx).apply {
-                background = UiKit.roundBox(ctx, if (iconActive) palette.accentSoft else palette.cardElevated, 11f)
+                background = if (iconActive) UiKit.gradientBox(ctx, palette.accent, 13f)
+                    else UiKit.roundBox(ctx, UiKit.withAlpha(palette.accent, 0x1F), 13f, UiKit.withAlpha(palette.accent, 0x2E), 1f)
                 addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, if (iconActive) palette.accent else palette.textMuted, 2.0f))
-                }, FrameLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f), Gravity.CENTER))
+                    setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else palette.accent, 2.0f))
+                }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
             }
-            card.addView(indicator, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply {
-                marginEnd = UiKit.dp(ctx, 11f)
+            card.addView(indicator, LinearLayout.LayoutParams(UiKit.dp(ctx, 42f), UiKit.dp(ctx, 42f)).apply {
+                marginEnd = UiKit.dp(ctx, 12f)
             })
         }
 
@@ -1325,7 +1372,7 @@ class WorkspaceScreens(
         titleLine.addView(TextView(ctx).apply {
             text = title
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1360,12 +1407,18 @@ class WorkspaceScreens(
         col.addView(TextView(ctx).apply {
             text = subtitle
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, UiKit.dp(ctx, 2f), 0, 0)
+            setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
         })
         card.addView(col)
+        if (!isBatchMode) {
+            // Trailing chevron signals the card opens something on tap.
+            card.addView(ImageView(ctx).apply {
+                setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_RIGHT, UiKit.withAlpha(palette.textMuted, 0xB3), 2.0f))
+            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f)).apply { marginStart = UiKit.dp(ctx, 8f) })
+        }
         return card
     }
 
@@ -2159,16 +2212,17 @@ class WorkspaceScreens(
             }
         }
         outer.addView(TextView(ctx).apply {
-            text = header
+            text = header.uppercase(java.util.Locale("az"))
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            letterSpacing = 0.09f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(UiKit.dp(ctx, 6f), 0, 0, UiKit.dp(ctx, 6f))
+            setPadding(UiKit.dp(ctx, 8f), 0, 0, UiKit.dp(ctx, 8f))
         })
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundBox(ctx, palette.card, 18f, palette.border, 0.7f)
-            setPadding(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f))
+            background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 4f, palette.border, 1f)
+            setPadding(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 6f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 6f))
         }
         fill(card)
         outer.addView(card)
