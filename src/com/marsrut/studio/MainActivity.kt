@@ -2265,14 +2265,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val pInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
 
-        val profiles = listOf(
-            TransportProfile.CAR to AppIcon.CAR,
-            TransportProfile.FOOT to AppIcon.FOOT,
-            TransportProfile.BIKE to AppIcon.BIKE,
-            TransportProfile.STRAIGHT to AppIcon.STRAIGHT
-        )
-        for ((p, ic) in profiles) {
-            pInner.addView(UiKit.makeFilterChip(this, palette, p.labelAz, ic, routeTransport == p) {
+        for (p in TransportProfile.values()) {
+            pInner.addView(UiKit.makeFilterChip(this, palette, p.labelAz, transportIcon(p), routeTransport == p) {
                 routeTransport = p
                 if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route) else renderBottomDock()
             }, pGap)
@@ -2305,7 +2299,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val total = route.points.size
         box.addView(UiKit.makeText(this, TextSize.SMALL, palette.textMuted).apply {
             text = if (selectedVertexIdx in 0 until total) {
-                "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))})"
+                "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${BakCodec.routeDistanceText(route)})"
             } else {
                 "Qırmızı nöqtəyə toxunun və ya sürüşdürün. Yaxınlaşdırıb (zoom) '+' ilə ara nöqtə artırın."
             }
@@ -2358,62 +2352,42 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val maxIdx = route.points.lastIndex.coerceAtLeast(1)
         when (shortcut.sub) {
             ShortcutSubMode.PICK -> {
-                val isH1 = shortcut.activeHandle == 1
-                // Compact row 1: tappable Nöqtə 1 pill + SeekBar 1
-                val s1Row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(6f), 0, 0)
-                }
-                s1Row.addView(UiKit.makeChipButton(
-                    this, palette, "1 · #${shortcut.startIdx + 1}", null,
-                    if (isH1) palette.accent else palette.accentSoft,
-                    if (isH1) UiKit.WHITE else palette.accent,
-                    0, 99f, 10f, 4f, 11.5f
-                ) { shortcut.activeHandle = 1; renderBottomDock(); syncMapOverlays() })
-                val sb1 = SeekBar(this).apply {
-                    max = maxIdx
-                    progress = shortcut.startIdx.coerceIn(0, (shortcut.endIdx - 1).coerceAtLeast(0))
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                            if (fromUser) {
-                                shortcut.startIdx = p.coerceIn(0, (shortcut.endIdx - 1).coerceAtLeast(0))
-                                syncMapOverlays()
+                // One row per handle: tappable "N · #idx" pill + slider. 1 = start (accent), 2 = end (red).
+                fun handleRow(handle: Int, color: Int, soft: Int, idx: Int, clamp: (Int) -> Int, set: (Int) -> Unit, topPadDp: Float) {
+                    val active = shortcut.activeHandle == handle
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(topPadDp), 0, 0)
+                    }
+                    row.addView(UiKit.makeChipButton(
+                        this, palette, "$handle · #${idx + 1}", null,
+                        if (active) color else soft,
+                        if (active) UiKit.WHITE else color,
+                        0, 99f, 10f, 4f, 11.5f
+                    ) { shortcut.activeHandle = handle; renderBottomDock(); syncMapOverlays() })
+                    val sb = SeekBar(this).apply {
+                        max = maxIdx
+                        progress = clamp(idx)
+                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                                if (fromUser) {
+                                    set(clamp(p))
+                                    syncMapOverlays()
+                                }
                             }
-                        }
-                        override fun onStartTrackingTouch(s: SeekBar?) { shortcut.activeHandle = 1 }
-                        override fun onStopTrackingTouch(s: SeekBar?) { renderBottomDock() }
-                    })
+                            override fun onStartTrackingTouch(s: SeekBar?) { shortcut.activeHandle = handle }
+                            override fun onStopTrackingTouch(s: SeekBar?) { renderBottomDock() }
+                        })
+                    }
+                    UiKit.styleSeekBar(sb, palette, color)
+                    row.addView(sb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    box.addView(row)
                 }
-                UiKit.styleSeekBar(sb1, palette, palette.accent)
-                s1Row.addView(sb1, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                box.addView(s1Row)
-
-                // Compact row 2: tappable Nöqtə 2 pill + SeekBar 2
-                val s2Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                s2Row.addView(UiKit.makeChipButton(
-                    this, palette, "2 · #${shortcut.endIdx + 1}", null,
-                    if (!isH1) palette.danger else palette.dangerSoft,
-                    if (!isH1) UiKit.WHITE else palette.danger,
-                    0, 99f, 10f, 4f, 11.5f
-                ) { shortcut.activeHandle = 2; renderBottomDock(); syncMapOverlays() })
-                val sb2 = SeekBar(this).apply {
-                    max = maxIdx
-                    progress = shortcut.endIdx.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx)
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                            if (fromUser) {
-                                shortcut.endIdx = p.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx)
-                                syncMapOverlays()
-                            }
-                        }
-                        override fun onStartTrackingTouch(s: SeekBar?) { shortcut.activeHandle = 2 }
-                        override fun onStopTrackingTouch(s: SeekBar?) { renderBottomDock() }
-                    })
-                }
-                UiKit.styleSeekBar(sb2, palette, palette.danger)
-                s2Row.addView(sb2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                box.addView(s2Row)
+                handleRow(1, palette.accent, palette.accentSoft, shortcut.startIdx,
+                    { it.coerceIn(0, (shortcut.endIdx - 1).coerceAtLeast(0)) }, { shortcut.startIdx = it }, 6f)
+                handleRow(2, palette.danger, palette.dangerSoft, shortcut.endIdx,
+                    { it.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx) }, { shortcut.endIdx = it }, 0f)
 
                 val spanDist = BakCodec.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }

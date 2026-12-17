@@ -818,6 +818,9 @@ object BakCodec {
 
     // --- GPX / GeoJSON Import Codecs ---
 
+    /** Route length formatted for display ("2.4 km", "850 m"). */
+    fun routeDistanceText(route: RouteModel): String = formatDistance(routeDistanceMeters(route))
+
     fun parseGpxText(xmlText: String, fallbackName: String = "GPX"): MutableList<RouteModel> {
         val factory = DocumentBuilderFactory.newInstance()
         factory.isNamespaceAware = false

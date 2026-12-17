@@ -1335,8 +1335,8 @@ object UiKit {
 
     /** Bottom sheet with a 4x2 grid of color swatches; the current one is ringed and checked. */
     fun showColorPicker(ctx: Context, palette: ThemePalette, title: String, current: Int, onPick: (Int) -> Unit) {
-        lateinit var dlg: Dialog
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(makeDialogTitle(ctx, palette, AppIcon.SPARKLES, palette.purple, title))
         val grid = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(ctx, 16f), 0, dp(ctx, 4f)) }
         ROUTE_COLORS.chunked(4).forEach { rowItems ->
@@ -1367,7 +1367,7 @@ object UiKit {
                     })
                     setOnClickListener {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        dlg.dismiss()
+                        sheet.dismiss()
                         onPick(c)
                     }
                 }
@@ -1376,8 +1376,20 @@ object UiKit {
             grid.addView(row)
         }
         box.addView(grid)
-        dlg = createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
+    }
+
+    /**
+     * A bottom sheet being built: add views to [box], call [dismiss] from row actions, then [show].
+     * Replaces the `lateinit var dlg` + createBottomSheet + show() steps every sheet repeated;
+     * [dismiss] before [show] is a no-op instead of a crash.
+     */
+    class Sheet(private val ctx: Context, private val palette: ThemePalette) {
+        val box: LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        private var dialog: Dialog? = null
+        val isShowing: Boolean get() = dialog?.isShowing == true
+        fun dismiss() { dialog?.dismiss() }
+        fun show(): Dialog = UiKit.createBottomSheet(ctx, palette, box).also { dialog = it; it.show() }
     }
 
     /** Rounded card that groups sheet rows (action, choice and route menus all use it). */
@@ -1404,20 +1416,19 @@ object UiKit {
 
     /** Bottom sheet listing secondary actions as icon rows; tapping a row dismisses and runs it. */
     fun showActionSheet(ctx: Context, palette: ThemePalette, title: String, subtitle: String?, actions: List<SheetAction>, icon: AppIcon? = null) {
-        lateinit var dlg: Dialog
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(makeModalHeader(ctx, palette, title, subtitle, icon), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10f) })
         val list = makeSheetGroup(ctx, palette)
         actions.forEach { a ->
             addToGroup(ctx, palette, list, makeSettingsRow(ctx, palette, a.icon, a.title, a.subtitle, "", a.tint ?: palette.accent, true) {
-                dlg.dismiss()
+                sheet.dismiss()
                 a.onClick()
             })
         }
         box.addView(list)
-        dlg = createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     /**
@@ -1661,7 +1672,8 @@ object UiKit {
         confirmLabel: String = "Yadda saxla",
         onConfirm: (String) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(makeDialogTitle(ctx, palette, AppIcon.EDIT, palette.accent, title))
 
         val et = makeEditText(ctx, palette, hintText, initialValue)
@@ -1670,26 +1682,24 @@ object UiKit {
             bottomMargin = dp(ctx, 14f)
         })
 
-        lateinit var dlg: Dialog
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val btnCancel = makeChipButton(
             ctx, palette, "Ləğv et",
             fillColor = palette.cardElevated, textColor = palette.textMuted
-        ) { dlg.dismiss() }
+        ) { sheet.dismiss() }
         val btnOk = makeChipButton(
             ctx, palette, confirmLabel, AppIcon.CHECK,
             fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0
         ) {
             val v = et.text.toString().trim()
-            dlg.dismiss()
+            sheet.dismiss()
             onConfirm(v)
         }
         row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1f).apply { marginEnd = dp(ctx, 8f) })
         row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1.3f))
         box.addView(row)
 
-        dlg = createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
         et.requestFocus()
         et.setSelection(et.text.length)
     }
@@ -1703,7 +1713,8 @@ object UiKit {
         danger: Boolean = true,
         onConfirm: () -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(makeDialogTitle(ctx, palette,
             if (danger) AppIcon.TRASH else AppIcon.CHECK,
             if (danger) palette.danger else palette.accent, title))
@@ -1712,23 +1723,21 @@ object UiKit {
             setPadding(dp(ctx, 57f), dp(ctx, 2f), 0, dp(ctx, 18f))
         })
 
-        lateinit var dlg: Dialog
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnCancel = makeChipButton(ctx, palette, "Ləğv et") { dlg.dismiss() }
+        val btnCancel = makeChipButton(ctx, palette, "Ləğv et") { sheet.dismiss() }
         val okFill = if (danger) palette.danger else palette.accent
         val btnOk = makeChipButton(
             ctx, palette, confirmLabel, AppIcon.CHECK,
             fillColor = okFill, textColor = UiKit.WHITE, strokeColor = 0
         ) {
-            dlg.dismiss()
+            sheet.dismiss()
             onConfirm()
         }
         row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1f).apply { marginEnd = dp(ctx, 8f) })
         row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1.2f))
         box.addView(row)
 
-        dlg = createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     /** Dialog title row: soft tinted icon tile followed by the bold title. */

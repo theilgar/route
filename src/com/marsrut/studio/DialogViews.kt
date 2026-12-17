@@ -89,7 +89,7 @@ object DialogViews {
                     addView(LinearLayout(ctx).apply {
                         orientation = LinearLayout.VERTICAL
                         addView(UiKit.makeText(ctx, r.name, TextSize.BODY, palette.text, bold = true, maxLines = 1))
-                        addView(UiKit.makeText(ctx, "${BakCodec.formatDistance(BakCodec.routeDistanceMeters(r))} · ${r.points.size} nöqtə", TextSize.CAPTION, palette.textMuted))
+                        addView(UiKit.makeText(ctx, "${BakCodec.routeDistanceText(r)} · ${r.points.size} nöqtə", TextSize.CAPTION, palette.textMuted))
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 })
             }
@@ -106,7 +106,8 @@ object DialogViews {
         activeProfileName: String,
         onChoice: (ImportMode) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(
             UiKit.makeModalHeader(
                 ctx, palette,
@@ -117,7 +118,6 @@ object DialogViews {
         )
         box.addView(buildImportPreview(ctx, palette, bundle), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 12f) })
-        lateinit var dlg: Dialog
 
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 10f)
@@ -127,24 +127,23 @@ object DialogViews {
             "Yeni Profil kimi aç",
             "\"${bundle.fileName.substringBeforeLast('.')}\" adlı yeni profil yaradır",
             palette.accent
-        ) { dlg.dismiss(); onChoice(ImportMode.NEW_PROFILE) }, lp)
+        ) { sheet.dismiss(); onChoice(ImportMode.NEW_PROFILE) }, lp)
 
         box.addView(makeOptionRow(
             ctx, palette, AppIcon.PLUS,
             "Cari profilə əlavə et ($activeProfileName)",
             "Mövcud marşrutları saxlayır, yenilərini üzərinə artırır",
             palette.info
-        ) { dlg.dismiss(); onChoice(ImportMode.APPEND_CURRENT) }, lp)
+        ) { sheet.dismiss(); onChoice(ImportMode.APPEND_CURRENT) }, lp)
 
         box.addView(makeOptionRow(
             ctx, palette, AppIcon.OPEN_FILE,
             "Cari profili əvəz et ($activeProfileName)",
             "Bu profildəki köhnə marşrutları fayldakılarla əvəzləyir",
             palette.warning
-        ) { dlg.dismiss(); onChoice(ImportMode.REPLACE_CURRENT) }, lp)
+        ) { sheet.dismiss(); onChoice(ImportMode.REPLACE_CURRENT) }, lp)
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showProfileManagerDialog(
@@ -157,9 +156,9 @@ object DialogViews {
         onDuplicateProfile: (String) -> Unit,
         onDeleteProfile: (String) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "Profillər", "Hər profilin öz .bak faylı və marşrut siyahısı var", AppIcon.USER))
-        lateinit var dlg: Dialog
 
         for (prof in state.profiles) {
             val isActive = prof.id == state.activeProfileId
@@ -179,7 +178,7 @@ object DialogViews {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
-                setOnClickListener { dlg.dismiss(); onSelectProfile(prof.id) }
+                setOnClickListener { sheet.dismiss(); onSelectProfile(prof.id) }
 
                 val infoCol = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
@@ -203,14 +202,14 @@ object DialogViews {
                 fillColor = if (isActive) palette.accent else palette.surface,
                 textColor = if (isActive) UiKit.WHITE else palette.text,
                 padHDp = 10f, padVDp = 6f, textSp = 12f
-            ) { dlg.dismiss(); onSelectProfile(prof.id) }
+            ) { sheet.dismiss(); onSelectProfile(prof.id) }
 
             val btnRen = UiKit.makeChipButton(
                 ctx, palette, "Ad", AppIcon.EDIT,
                 fillColor = palette.surface, textColor = palette.text,
                 padHDp = 9f, padVDp = 6f, textSp = 12f
             ) {
-                dlg.dismiss()
+                sheet.dismiss()
                 UiKit.showPromptDialog(ctx, palette, "Profil Adını Dəyiş", "Yeni ad", prof.name) { newName ->
                     if (newName.isNotBlank()) onRenameProfile(prof.id, newName)
                 }
@@ -220,7 +219,7 @@ object DialogViews {
                 ctx, palette, "Kopya", AppIcon.COPY,
                 fillColor = palette.surface, textColor = palette.text,
                 padHDp = 9f, padVDp = 6f, textSp = 12f
-            ) { dlg.dismiss(); onDuplicateProfile(prof.id) }
+            ) { sheet.dismiss(); onDuplicateProfile(prof.id) }
 
             actRow.addView(btnSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) })
             actRow.addView(btnRen, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) })
@@ -232,7 +231,7 @@ object DialogViews {
                     fillColor = palette.dangerSoft, textColor = palette.danger, strokeColor = palette.danger,
                     padHDp = 9f, padVDp = 6f, textSp = 12f
                 ) {
-                    dlg.dismiss()
+                    sheet.dismiss()
                     UiKit.showConfirmDialog(ctx, palette, "Profili sil?", "\"${prof.name}\" və içindəki ${prof.routes.size} marşrut silinəcək.", "Sil", true) {
                         onDeleteProfile(prof.id)
                     }
@@ -251,7 +250,7 @@ object DialogViews {
             fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0,
             padVDp = 11f
         ) {
-            dlg.dismiss()
+            sheet.dismiss()
             UiKit.showPromptDialog(ctx, palette, "Yeni Profil", "Profil adı (məs. Şəhər içi)", "") { name ->
                 if (name.isNotBlank()) onCreateProfile(name)
             }
@@ -260,8 +259,7 @@ object DialogViews {
             topMargin = UiKit.dp(ctx, 14f)
         })
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showRouteToolsDialog(
@@ -270,9 +268,9 @@ object DialogViews {
         route: RouteModel,
         onAction: (RouteToolAction) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))}", AppIcon.TOOLS, palette.textMuted))
-        lateinit var dlg: Dialog
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.routeDistanceText(route)}", AppIcon.TOOLS, palette.textMuted))
 
         val items = listOf(
             Triple(RouteToolAction.REVERSE, AppIcon.REVERSE, "Əks istiqamətə çevir (B -> A)" to "Başlanğıc və sonu yerini dəyişir"),
@@ -290,13 +288,12 @@ object DialogViews {
         }
         for ((act, ic, pair) in items) {
             box.addView(makeOptionRow(ctx, palette, ic, pair.first, pair.second, palette.accent) {
-                dlg.dismiss()
+                sheet.dismiss()
                 onAction(act)
             }, lp)
         }
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showVertexInspectorDialog(
@@ -309,9 +306,9 @@ object DialogViews {
         onDelete: () -> Unit,
         onTruncateAfter: () -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar", AppIcon.POINTS, palette.purple))
-        lateinit var dlg: Dialog
 
         val etName = UiKit.makeEditText(ctx, palette, "Nöqtə adı (isteğe bağlı)", point.name)
         val etLat = UiKit.makeEditText(ctx, palette, "Enlik (Lat)", point.latitude.toString(), true, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED)
@@ -332,7 +329,7 @@ object DialogViews {
             val nLon = etLon.text.toString().trim().toDoubleOrNull() ?: point.longitude
             val nStick = etStick.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
             val nName = etName.text.toString().trim()
-            dlg.dismiss()
+            sheet.dismiss()
             onSave(nLat, nLon, nStick, nName)
         }
         row1.addView(btnSave, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f))
@@ -340,8 +337,7 @@ object DialogViews {
 
         // Delete / truncate live in the selected-vertex panel that opens this sheet.
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showGeminiPlannerDialog(
@@ -354,9 +350,9 @@ object DialogViews {
         onSaveApiKey: (String) -> Unit,
         onRoutesReady: (AiPlanResult, replaceExisting: Boolean) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A → B və çoxlu ssenarili marşrutlar yaradın", AppIcon.SPARKLES, palette.purple))
-        lateinit var dlg: Dialog
 
         var activeKey = BakCodec.sanitizeApiKey(currentGeminiKey)
         val keyContainer = LinearLayout(ctx).apply {
@@ -466,7 +462,7 @@ object DialogViews {
                 try {
                     val result = GeminiClient.planRoutesWithGemini(cleanKey, preferredModel, promptText, targetCount, baseLat, baseLon)
                     (ctx as? android.app.Activity)?.runOnUiThread {
-                        if (dlg.isShowing) dlg.dismiss()
+                        if (sheet.isShowing) sheet.dismiss()
                         onRoutesReady(result, replaceMode)
                     }
                 } catch (e: Exception) {
@@ -480,8 +476,7 @@ object DialogViews {
         }
         box.addView(btnGen, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 12f) })
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showCreateHubSheet(
@@ -494,21 +489,20 @@ object DialogViews {
         onOpenFile: () -> Unit,
         onDeleteAll: () -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Əməliyyatları", "Yeni marşrut yaradın və ya fayldan əlavə edin", AppIcon.PLUS))
-        lateinit var dlg: Dialog
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 8f)
         }
-        box.addView(makeOptionRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Yol Çək", "Nöqtələr qoyaraq avtomatik yol çək", palette.accent) { dlg.dismiss(); onInteractiveDraw() }, lp)
-        box.addView(makeOptionRow(ctx, palette, AppIcon.SPARKLES, "AI Marşrut Planlayıcısı", "Gemini AI ilə mətn əsasında marşrutlar yarat", palette.accent) { dlg.dismiss(); onAiPlan() }, lp)
-        box.addView(makeOptionRow(ctx, palette, AppIcon.POINTS, "Mərkəzdə Şablon Yarat", "Xəritə mərkəzində 2 nöqtəli marşrut aç", palette.info) { dlg.dismiss(); onEmptyRoute() }, lp)
-        box.addView(makeOptionRow(ctx, palette, AppIcon.OPEN_FILE, "Fayl Aç (.bak / GPX / GeoJSON)", "Cihazdan marşrut faylı idxal et", palette.warning) { dlg.dismiss(); onOpenFile() }, lp)
+        box.addView(makeOptionRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Yol Çək", "Nöqtələr qoyaraq avtomatik yol çək", palette.accent) { sheet.dismiss(); onInteractiveDraw() }, lp)
+        box.addView(makeOptionRow(ctx, palette, AppIcon.SPARKLES, "AI Marşrut Planlayıcısı", "Gemini AI ilə mətn əsasında marşrutlar yarat", palette.accent) { sheet.dismiss(); onAiPlan() }, lp)
+        box.addView(makeOptionRow(ctx, palette, AppIcon.POINTS, "Mərkəzdə Şablon Yarat", "Xəritə mərkəzində 2 nöqtəli marşrut aç", palette.info) { sheet.dismiss(); onEmptyRoute() }, lp)
+        box.addView(makeOptionRow(ctx, palette, AppIcon.OPEN_FILE, "Fayl Aç (.bak / GPX / GeoJSON)", "Cihazdan marşrut faylı idxal et", palette.warning) { sheet.dismiss(); onOpenFile() }, lp)
         if (routeCount > 0) {
-            box.addView(makeOptionRow(ctx, palette, AppIcon.TRASH, "Hamısını Sil ($routeCount)", "Cari profildəki bütün marşrutları təmizlə", palette.danger) { dlg.dismiss(); onDeleteAll() }, lp)
+            box.addView(makeOptionRow(ctx, palette, AppIcon.TRASH, "Hamısını Sil ($routeCount)", "Cari profildəki bütün marşrutları təmizlə", palette.danger) { sheet.dismiss(); onDeleteAll() }, lp)
         }
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showRouteCardOverflowSheet(
@@ -520,12 +514,12 @@ object DialogViews {
         isSimPlayingThis: Boolean = false,
         onAction: (RouteCardMenuAction) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val distStr = BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
+        val distStr = BakCodec.routeDistanceText(route)
         box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə", AppIcon.ROUTES,
             if (route.color != 0) route.color else palette.accent))
         val group = UiKit.makeSheetGroup(ctx, palette)
-        lateinit var dlg: Dialog
 
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(
             ctx, palette,
@@ -535,42 +529,41 @@ object DialogViews {
             if (isSimPlayingThis) "İŞLƏYİR" else "",
             if (isSimPlayingThis) palette.danger else palette.accent
         ) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.TOGGLE_SIM)
+            sheet.dismiss(); onAction(RouteCardMenuAction.TOGGLE_SIM)
         })
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Aç", "Yolu göstər və redaktə et", "", palette.accent) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_MAP)
+            sheet.dismiss(); onAction(RouteCardMenuAction.OPEN_MAP)
         })
         if (!isActive) {
             UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Seçilmiş Et", "Başlanğıc seçimi kimi işarələ (işə salmır)", "", palette.accent) {
-                dlg.dismiss(); onAction(RouteCardMenuAction.SET_ACTIVE)
+                sheet.dismiss(); onAction(RouteCardMenuAction.SET_ACTIVE)
             })
         }
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.BRANCH, "Qısalt / Alternativ Tap", "Seçilən hissəni qısalt və ya əl ilə dəyiş", "", palette.warning) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_SHORTCUT)
+            sheet.dismiss(); onAction(RouteCardMenuAction.OPEN_SHORTCUT)
         })
         if (undoCount > 0) {
             UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.UNDO, "Son Dəyişikliyi Geri Al ($undoCount)", "Əvvəlki vəziyyətə qaytar", "", palette.warning) {
-                dlg.dismiss(); onAction(RouteCardMenuAction.UNDO)
+                sheet.dismiss(); onAction(RouteCardMenuAction.UNDO)
             })
         }
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.EDIT, "Adını Dəyiş", "", "", palette.info) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.RENAME)
+            sheet.dismiss(); onAction(RouteCardMenuAction.RENAME)
         })
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.COPY, "Dublikat Yarat", "", "", palette.textMuted) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.DUPLICATE)
+            sheet.dismiss(); onAction(RouteCardMenuAction.DUPLICATE)
         })
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", "", palette.purple) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.COLOR)
+            sheet.dismiss(); onAction(RouteCardMenuAction.COLOR)
         })
         UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.TRASH, "Marşrutu Sil", "", "", palette.danger, false) {
-            dlg.dismiss(); onAction(RouteCardMenuAction.DELETE)
+            sheet.dismiss(); onAction(RouteCardMenuAction.DELETE)
         })
 
         box.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 12f)
         })
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showSingleChoiceSheet(
@@ -583,10 +576,10 @@ object DialogViews {
         idleIcon: AppIcon = AppIcon.ROUTES,
         onSelect: (String) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle.ifBlank { null }, idleIcon))
         val group = UiKit.makeSheetGroup(ctx, palette)
-        lateinit var dlg: Dialog
         for ((id, lbl, sub) in options) {
             val sel = id == selectedId
             UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(
@@ -598,15 +591,14 @@ object DialogViews {
                 if (sel) palette.accent else palette.textMuted,
                 false
             ) {
-                dlg.dismiss()
+                sheet.dismiss()
                 onSelect(id)
             })
         }
         box.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 12f)
         })
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 
     fun showApiKeyModal(
@@ -619,9 +611,9 @@ object DialogViews {
         onVerify: ((String, (GeminiVerifyResult) -> Unit) -> Unit)? = null,
         onSave: (String) -> Unit
     ) {
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sheet = UiKit.Sheet(ctx, palette)
+        val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle, AppIcon.SHIELD, palette.info))
-        lateinit var dlg: Dialog
 
         var plain = false
         val et = UiKit.makeEditText(ctx, palette, "AIza...", initialKey).apply {
@@ -667,12 +659,11 @@ object DialogViews {
 
         row.addView(UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
             val clean = BakCodec.sanitizeApiKey(et.text.toString())
-            dlg.dismiss()
+            sheet.dismiss()
             onSave(clean)
         }, lpEnd)
         box.addView(row)
 
-        dlg = UiKit.createBottomSheet(ctx, palette, box)
-        dlg.show()
+        sheet.show()
     }
 }

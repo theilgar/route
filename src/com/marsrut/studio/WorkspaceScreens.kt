@@ -1757,7 +1757,8 @@ class WorkspaceScreens(
         val collator = java.text.Collator.getInstance(java.util.Locale("az"))
         val filtered = when (state.ui.routeSort) {
             "name" -> matched.sortedWith { a, b -> collator.compare(a.name, b.name) }
-            "distance" -> matched.sortedByDescending { BakCodec.routeDistanceMeters(it) }
+            // Length computed once per route (sortedByDescending would recompute it on every comparison).
+            "distance" -> matched.map { it to BakCodec.routeDistanceMeters(it) }.sortedByDescending { it.second }.map { it.first }
             "points" -> matched.sortedByDescending { it.points.size }
             else -> matched
         }

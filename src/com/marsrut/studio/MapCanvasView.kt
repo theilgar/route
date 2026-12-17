@@ -1212,16 +1212,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     canvas.drawCircle(px, py, 8f * density, markerFillPaint)
                     canvas.drawCircle(px, py, 8f * density, markerStrokePaint)
                 }
-                MapMarkerKind.LIVE_SIM_CURSOR -> {
-                    markerFillPaint.color = 0x4410B981
-                    canvas.drawCircle(px, py, 22f * density, markerFillPaint)
-                    markerFillPaint.color = 0xFF10B981.toInt()
-                    markerStrokePaint.strokeWidth = 2.8f * density
-                    canvas.drawCircle(px, py, 11.5f * density, markerFillPaint)
-                    canvas.drawCircle(px, py, 11.5f * density, markerStrokePaint)
-                    markerFillPaint.color = UiKit.WHITE
-                    canvas.drawCircle(px, py, 4.4f * density, markerFillPaint)
-                }
+                MapMarkerKind.LIVE_SIM_CURSOR -> drawLiveDot(canvas, px, py, 1.1f)
                 MapMarkerKind.TELEPORT_PIN -> {
                     drawPinBadge(canvas, px, py, 14.5f, 0xFF059669.toInt(), m.label.ifBlank { "TP" }, true)
                 }
@@ -1262,6 +1253,18 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** Live position dot: soft halo, green disc with outline, white core. [scale] 1 = 20dp halo. */
+    private fun drawLiveDot(canvas: Canvas, px: Float, py: Float, scale: Float) {
+        markerFillPaint.color = 0x4410B981
+        canvas.drawCircle(px, py, 20f * scale * density, markerFillPaint)
+        markerFillPaint.color = 0xFF10B981.toInt()
+        markerStrokePaint.strokeWidth = 2.6f * scale * density
+        canvas.drawCircle(px, py, 10.5f * scale * density, markerFillPaint)
+        canvas.drawCircle(px, py, 10.5f * scale * density, markerStrokePaint)
+        markerFillPaint.color = UiKit.WHITE
+        canvas.drawCircle(px, py, 4.0f * scale * density, markerFillPaint)
+    }
+
     private fun drawLiveCursor(canvas: Canvas) {
         if (!liveCursorActive) return
         val now = android.os.SystemClock.uptimeMillis()
@@ -1284,14 +1287,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                 val startAng = liveCurDisplayBearing - 90f - 28f
                 canvas.drawArc(headingConeRect, startAng, 56f, true, headingConePaint)
             }
-            markerFillPaint.color = 0x4410B981
-            canvas.drawCircle(px, py, 20f * density, markerFillPaint)
-            markerFillPaint.color = 0xFF10B981.toInt()
-            markerStrokePaint.strokeWidth = 2.6f * density
-            canvas.drawCircle(px, py, 10.5f * density, markerFillPaint)
-            canvas.drawCircle(px, py, 10.5f * density, markerStrokePaint)
-            markerFillPaint.color = UiKit.WHITE
-            canvas.drawCircle(px, py, 4.0f * density, markerFillPaint)
+            drawLiveDot(canvas, px, py, 1f)
         }
 
         if (rawT < 1f) {
