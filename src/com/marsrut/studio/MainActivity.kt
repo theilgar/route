@@ -368,6 +368,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun buildUndoCountsMap(): Map<String, Int> = undo.counts()
 
+    /** The engine section's name for a save: marks the workspace dirty, and [WorkspaceStore] writes it 400 ms later. */
+    private fun saveWorkspaceToDisk() = workspaceStore.markDirty()
+
     private fun showToast(msg: String, isError: Boolean = false) {
         runOnUiThread {
             toastOverlay.show(msg, palette, isError)
@@ -4150,7 +4153,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val nextCount = if (prof.settings.mockRepeatCount == 1) -1 else 1
         prof.settings.mockRepeatCount = nextCount
         prefsStore.setRepeatCount(nextCount)
-        workspaceStore.markDirty()
+        saveWorkspaceToDisk()
         refreshSimStatusSnapshot()
         workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         showToast(
@@ -4386,7 +4389,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
         }
         if (commitToDisk) {
-            workspaceStore.markDirty()
+            saveWorkspaceToDisk()
             refreshSimStatusSnapshot()
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         }
