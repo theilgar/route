@@ -797,34 +797,6 @@ class WorkspaceScreens(
         }
         drawerPanel.addView(navScroll)
 
-        // Footer: Quick Theme Switch + Version
-        drawerPanel.addView(UiKit.makeDivider(ctx, palette, 6f))
-        val isDark = state.ui.theme == "dark"
-        val themeBtn = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(ctx, palette.cardElevated, palette.ripple, 12f, palette.border, 0.7f)
-            setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f))
-            isClickable = true
-            isFocusable = true
-            addView(ImageView(ctx).apply {
-                setImageDrawable(VectorIconDrawable(if (isDark) AppIcon.MOON else AppIcon.SUN, palette.accent, 2.0f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f)).apply { marginEnd = UiKit.dp(ctx, 10f) })
-            addView(TextView(ctx).apply {
-                text = if (isDark) "Qaranlıq Mövzu" else "Açıq Mövzu"
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(UiKit.makeBadge(ctx, "Dəyiş", palette.accentSoft, palette.accent, 99f))
-            setOnClickListener {
-                cb.onToggleTheme(if (isDark) "light" else "dark")
-            }
-        }
-        drawerPanel.addView(themeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(ctx, 6f)
-        })
     }
 
     // Shared Live Control Card (Identical layout & emerald theme in both Konum and Marşrutlar)
@@ -1792,17 +1764,14 @@ class WorkspaceScreens(
             ) { cb.onOpenProfileManager() })
         })
 
-        fileBody.addView(makeGroupBox(palette, "Fayl Əməliyyatları (.bak / GPX / GeoJSON)") { grp ->
-            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.OPEN_FILE, "Fayl Aç", ".bak, GPX və ya GeoJSON faylı idxal et", "", palette.accent) {
-                cb.onOpenBakFile()
-            })
+        fileBody.addView(makeGroupBox(palette, "Saxlama (.bak)") { grp ->
+            // "Fayl Aç" lives in the top bar of this tab; only save actions are listed here.
             if (prof.lastBakUri.isNotBlank()) {
-                grp.addView(UiKit.makeDivider(ctx, palette, 2f))
                 grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Mövcud Faylın Üstünə Yaz", prof.lastBakName, "Saxla", palette.accent) {
                     cb.onOverwriteBakFile()
                 })
+                grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             }
-            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "Fərqli .bak Kimi Saxla", "Yeni marşrut ehtiyat faylı yarat (.bak)", "", palette.accent) {
                 cb.onSaveAsBakFile()
             })
@@ -2060,14 +2029,13 @@ class WorkspaceScreens(
 
         settingsBody.addView(makeGroupBox(palette, "Görünüş və Xəritə") { grp ->
             val isDark = state.ui.theme == "dark"
-            grp.addView(UiKit.makeSettingsRow(
+            grp.addView(UiKit.makeToggleRow(
                 ctx, palette, if (isDark) AppIcon.MOON else AppIcon.SUN,
-                "Görünüş Mövzusu",
+                "Qaranlıq Mövzu",
                 "Qaranlıq rejimdə xəritə qatı avtomatik uyğunlaşır",
-                if (isDark) "Qaranlıq" else "Açıq",
-                palette.accent, false
-            ) {
-                cb.onToggleTheme(if (isDark) "light" else "dark")
+                checked = isDark
+            ) { on ->
+                cb.onToggleTheme(if (on) "dark" else "light")
             })
             grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(

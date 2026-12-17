@@ -374,18 +374,7 @@ object DialogViews {
         row1.addView(btnSave, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f))
         box.addView(row1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 12f) })
 
-        val row2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnCut = UiKit.makeChipButton(ctx, palette, "Sonrasını kəs", AppIcon.TOOLS, palette.warningSoft, palette.warning, palette.warning) {
-            dlg.dismiss()
-            onTruncateAfter()
-        }
-        val btnDel = UiKit.makeChipButton(ctx, palette, "Sil", AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger) {
-            dlg.dismiss()
-            onDelete()
-        }
-        row2.addView(btnCut, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.2f).apply { marginEnd = UiKit.dp(ctx, 8f) })
-        row2.addView(btnDel, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f))
-        box.addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 8f) })
+        // Delete / truncate live in the selected-vertex panel that opens this sheet.
 
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()

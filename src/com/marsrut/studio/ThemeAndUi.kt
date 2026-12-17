@@ -77,11 +77,11 @@ data class ThemePalette(
             } else {
                 ThemePalette(
                     isDark = true,
-                    bg = 0xFF090E1A.toInt(),
-                    surface = 0xFF11192B.toInt(),
-                    card = 0xFF151F34.toInt(),
-                    cardElevated = 0xFF1D2944.toInt(),
-                    border = 0xFF24324E.toInt(),
+                    bg = 0xFF070C17.toInt(),
+                    surface = 0xFF0F1727.toInt(),
+                    card = 0xFF141E33.toInt(),
+                    cardElevated = 0xFF1B2741.toInt(),
+                    border = 0xFF25324D.toInt(),
                     text = 0xFFF1F5F9.toInt(),
                     textMuted = 0xFF94A3B8.toInt(),
                     accent = 0xFF10B981.toInt(),
@@ -514,6 +514,50 @@ class VectorIconDrawable(
  * Reusable native Android View/Drawable builders matching our Dark/Light design tokens.
  */
 object UiKit {
+    // ---- Design tokens: every control snaps to these so screens stay visually consistent ----
+    private const val WHITE = 0xFFFFFFFF.toInt()
+    const val RADIUS_SM = 10f
+    const val RADIUS_MD = 14f
+    const val RADIUS_PILL = 999f
+    const val HEIGHT_SM = 32f
+    const val HEIGHT_MD = 38f
+    const val HEIGHT_LG = 46f
+
+    /** Snaps an arbitrary corner radius to the shared radius scale. */
+    fun snapRadius(r: Float): Float = when {
+        r >= 40f -> RADIUS_PILL
+        r <= 10f -> RADIUS_SM
+        else -> RADIUS_MD
+    }
+
+    /** Snaps fractional text sizes (11.8sp, 12.2sp...) to whole steps of the type scale. */
+    fun snapText(sp: Float): Float = kotlin.math.round(sp).coerceIn(11f, 22f)
+
+    /** Mixes a color toward white (f > 0) or black (f < 0) while keeping its alpha. */
+    fun shade(color: Int, f: Float): Int {
+        val a = Color.alpha(color)
+        fun ch(c: Int): Int = if (f >= 0f) (c + (255 - c) * f).toInt() else (c * (1f + f)).toInt()
+        return Color.argb(a, ch(Color.red(color)), ch(Color.green(color)), ch(Color.blue(color)))
+    }
+
+    fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
+
+    /** Soft colored drop shadow (API 28+); older devices keep the neutral default shadow. */
+    fun applyShadow(view: View, color: Int, elevationDp: Float) {
+        view.elevation = dpF(view.context, elevationDp)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            view.outlineSpotShadowColor = color
+            view.outlineAmbientShadowColor = color
+        }
+    }
+
+    /** Vertical gradient pill/box used for primary (filled) actions. */
+    fun gradientBox(ctx: Context, color: Int, radiusDp: Float): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(shade(color, 0.10f), shade(color, -0.06f))).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(ctx, radiusDp)
+        }
+
     fun dp(ctx: Context, v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics).toInt()
 
@@ -614,21 +658,41 @@ object UiKit {
         textSp: Float = 13f,
         onClick: (() -> Unit)? = null
     ): LinearLayout {
+        // Callers pass many slightly different sizes; snap them to shared tokens.
+        val radius = snapRadius(radiusDp)
+        val sp = snapText(textSp)
+        val compact = padVDp <= 5.5f
+        val minH = when {
+            compact -> HEIGHT_SM
+            padVDp <= 7f -> HEIGHT_MD
+            else -> HEIGHT_LG
+        }
+        val padH = if (compact) 10f else maxOf(12f, kotlin.math.round(padHDp / 2f) * 2f)
+        // Primary = solid colored fill with white label; tonal = soft fill with a colored outline.
+        val isPrimary = textColor == WHITE && Color.alpha(fillColor) > 0 && fillColor != palette.card &&
+            fillColor != palette.cardElevated && fillColor != palette.surface
+        val isTonal = !isPrimary && strokeColor != 0 && strokeColor == textColor
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rippleBox(ctx, fillColor, palette.ripple, radiusDp, strokeColor, 1f)
-            setPadding(dp(ctx, padHDp), dp(ctx, padVDp), dp(ctx, padHDp), dp(ctx, padVDp))
+            background = when {
+                isPrimary -> RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), gradientBox(ctx, fillColor, radius), null)
+                isTonal -> rippleBox(ctx, fillColor, palette.ripple, radius, withAlpha(strokeColor, 0x59), 1f)
+                else -> rippleBox(ctx, fillColor, palette.ripple, radius, strokeColor, 1f)
+            }
+            if (isPrimary) applyShadow(this, fillColor, if (compact) 2f else 4f)
+            minimumHeight = dp(ctx, minH)
+            setPadding(dp(ctx, padH), dp(ctx, 4f), dp(ctx, padH), dp(ctx, 4f))
             isClickable = true
             isFocusable = true
 
             if (icon != null) {
                 val iv = ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, textColor, 2.0f))
+                    setImageDrawable(VectorIconDrawable(icon, textColor, if (isPrimary) 2.2f else 2.0f))
                 }
-                val s = dp(ctx, 17f)
+                val s = dp(ctx, if (compact) 15f else 17f)
                 val lp = LinearLayout.LayoutParams(s, s).apply {
-                    if (label.isNotEmpty()) marginEnd = dp(ctx, 6f)
+                    if (label.isNotEmpty()) marginEnd = dp(ctx, if (compact) 5f else 7f)
                 }
                 addView(iv, lp)
             }
@@ -637,8 +701,10 @@ object UiKit {
                 val tv = TextView(ctx).apply {
                     text = label
                     setTextColor(textColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+                    typeface = Typeface.create("sans-serif-medium", if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
+                    letterSpacing = 0.01f
+                    includeFontPadding = false
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }
@@ -662,12 +728,17 @@ object UiKit {
         onClick: () -> Unit
     ): FrameLayout {
         val sz = dp(ctx, sizeDp)
+        val radius = snapRadius(radiusDp)
+        // A visible fill + outline means a floating map control: lift it with a soft shadow.
+        val floating = Color.alpha(fillColor) > 0 && strokeColor != 0
         return FrameLayout(ctx).apply {
             layoutParams = ViewGroup.LayoutParams(sz, sz)
-            background = rippleBox(ctx, fillColor, palette.ripple, radiusDp, strokeColor, 1f)
+            background = rippleBox(ctx, fillColor, palette.ripple, radius,
+                if (floating) withAlpha(strokeColor, 0x80) else strokeColor, 1f)
+            if (floating) applyShadow(this, if (palette.isDark) 0xFF000000.toInt() else 0xFF0F172A.toInt(), 5f)
             isClickable = true
             isFocusable = true
-            val iconSz = dp(ctx, sizeDp * 0.48f)
+            val iconSz = dp(ctx, sizeDp * 0.46f)
             val iv = ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(icon, iconColor, 2.0f))
             }
@@ -723,8 +794,10 @@ object UiKit {
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = roundBox(ctx, bgColor, radiusDp)
-            setPadding(dp(ctx, 7f), dp(ctx, 3f), dp(ctx, 7f), dp(ctx, 3f))
+            letterSpacing = 0.03f
+            includeFontPadding = false
+            background = roundBox(ctx, bgColor, if (radiusDp >= 8f) RADIUS_PILL else radiusDp)
+            setPadding(dp(ctx, 8f), dp(ctx, 4f), dp(ctx, 8f), dp(ctx, 4f))
             maxLines = 1
         }
     }
@@ -745,8 +818,14 @@ object UiKit {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             isSingleLine = singleLine
             inputType = inputTypeFlags
-            background = roundBox(ctx, palette.bg, 12f, palette.border, 1f)
-            setPadding(dp(ctx, 13f), dp(ctx, 11f), dp(ctx, 13f), dp(ctx, 11f))
+            // Accent outline while focused so the active field is obvious.
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused),
+                    roundBox(ctx, palette.bg, RADIUS_MD, palette.accent, 1.5f))
+                addState(intArrayOf(), roundBox(ctx, palette.bg, RADIUS_MD, palette.border, 1f))
+            }
+            minimumHeight = dp(ctx, HEIGHT_LG)
+            setPadding(dp(ctx, 14f), dp(ctx, 11f), dp(ctx, 14f), dp(ctx, 11f))
         }
     }
 
@@ -781,14 +860,13 @@ object UiKit {
             isClickable = true
             isFocusable = true
 
-            val iconBg = (iconTint and 0x00FFFFFF) or 0x22000000
             val badge = FrameLayout(ctx).apply {
-                background = roundBox(ctx, iconBg, 11f)
+                background = roundBox(ctx, withAlpha(iconTint, 0x26), 12f, withAlpha(iconTint, 0x33), 1f)
                 addView(ImageView(ctx).apply {
                     setImageDrawable(VectorIconDrawable(icon, iconTint, 2.0f))
-                }, FrameLayout.LayoutParams(dp(ctx, 18f), dp(ctx, 18f), Gravity.CENTER))
+                }, FrameLayout.LayoutParams(dp(ctx, 19f), dp(ctx, 19f), Gravity.CENTER))
             }
-            addView(badge, LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 36f)).apply { marginEnd = dp(ctx, 12f) })
+            addView(badge, LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
 
             val col = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -832,6 +910,69 @@ object UiKit {
         }
     }
 
+    /**
+     * Settings row with a trailing on/off switch. The whole row is the touch target;
+     * [onChanged] fires after the knob animation so a full UI rebuild does not cut it off.
+     */
+    fun makeToggleRow(
+        ctx: Context,
+        palette: ThemePalette,
+        icon: AppIcon,
+        title: String,
+        subtitle: String = "",
+        checked: Boolean,
+        iconTint: Int = palette.accent,
+        onChanged: (Boolean) -> Unit
+    ): LinearLayout {
+        val sw = ToggleSwitchView(ctx, palette, checked)
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, WHITE, 12f))
+            setPadding(dp(ctx, 14f), dp(ctx, 11f), dp(ctx, 12f), dp(ctx, 11f))
+            isClickable = true
+            isFocusable = true
+
+            val badge = FrameLayout(ctx).apply {
+                background = roundBox(ctx, withAlpha(iconTint, 0x26), 12f, withAlpha(iconTint, 0x33), 1f)
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(icon, iconTint, 2.0f))
+                }, FrameLayout.LayoutParams(dp(ctx, 19f), dp(ctx, 19f), Gravity.CENTER))
+            }
+            addView(badge, LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
+
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = title
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (subtitle.isNotBlank()) {
+                    addView(TextView(ctx).apply {
+                        text = subtitle
+                        setTextColor(palette.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 10f) })
+
+            addView(sw, LinearLayout.LayoutParams(dp(ctx, 52f), dp(ctx, 32f)))
+
+            setOnClickListener {
+                val next = !sw.isChecked
+                sw.setChecked(next, animate = true)
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                postDelayed({ onChanged(next) }, 180L)
+            }
+        }
+    }
+
     /** Creates an edge-to-edge bottom sheet Dialog styled cleanly with the current theme. */
     fun createBottomSheet(ctx: Context, palette: ThemePalette, contentView: View): Dialog {
         val dlg = Dialog(ctx)
@@ -839,16 +980,16 @@ object UiKit {
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = sheetBox(ctx, palette.surface, 22f, palette.border)
-            setPadding(dp(ctx, 16f), dp(ctx, 10f), dp(ctx, 16f), dp(ctx, 18f))
+            background = sheetBox(ctx, palette.surface, 26f, palette.border)
+            setPadding(dp(ctx, 18f), dp(ctx, 10f), dp(ctx, 18f), dp(ctx, 22f))
 
             // Drag handle bar
             val handle = View(ctx).apply {
-                background = roundBox(ctx, palette.border, 99f)
+                background = roundBox(ctx, withAlpha(palette.textMuted, 0x66), RADIUS_PILL)
             }
-            val hLp = LinearLayout.LayoutParams(dp(ctx, 40f), dp(ctx, 4f)).apply {
+            val hLp = LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 4f)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(ctx, 12f)
+                bottomMargin = dp(ctx, 14f)
             }
             addView(handle, hLp)
             addView(contentView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -886,7 +1027,7 @@ object UiKit {
         val tvTitle = TextView(ctx).apply {
             text = title
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         box.addView(tvTitle)
@@ -911,8 +1052,8 @@ object UiKit {
             dlg.dismiss()
             onConfirm(v)
         }
-        row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, 44f), 1f).apply { marginEnd = dp(ctx, 8f) })
-        row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, 44f), 1.3f))
+        row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1f).apply { marginEnd = dp(ctx, 8f) })
+        row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1.3f))
         box.addView(row)
 
         dlg = createBottomSheet(ctx, palette, box)
@@ -934,7 +1075,7 @@ object UiKit {
         box.addView(TextView(ctx).apply {
             text = title
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
         box.addView(TextView(ctx).apply {
@@ -955,8 +1096,8 @@ object UiKit {
             dlg.dismiss()
             onConfirm()
         }
-        row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, 44f), 1f).apply { marginEnd = dp(ctx, 8f) })
-        row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, 44f), 1.2f))
+        row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1f).apply { marginEnd = dp(ctx, 8f) })
+        row.addView(btnOk, LinearLayout.LayoutParams(0, dp(ctx, HEIGHT_LG), 1.2f))
         box.addView(row)
 
         dlg = createBottomSheet(ctx, palette, box)
@@ -970,7 +1111,7 @@ object UiKit {
             addView(TextView(ctx).apply {
                 text = title
                 setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             })
             if (!subtitle.isNullOrBlank()) {
@@ -1006,6 +1147,10 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         visibility = GONE
         alpha = 0f
         elevation = UiKit.dpF(ctx, 10f)
+        // Room for the label's drop shadow so it is not clipped at the overlay edge.
+        val shadowPad = UiKit.dp(ctx, 8f)
+        setPadding(shadowPad, shadowPad, shadowPad, shadowPad)
+        clipToPadding = false
         label.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1028,9 +1173,108 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         val stroke = if (isError) palette.danger else 0x33FFFFFF
         label.text = message
         label.background = UiKit.roundBox(context, fill, 999f, stroke, 1f)
+        // Leading status icon: check for success/info, close mark for errors.
+        val icSz = UiKit.dp(context, 16f)
+        val ic = VectorIconDrawable(if (isError) AppIcon.CLOSE else AppIcon.CHECK,
+            if (isError) 0xFFFFFFFF.toInt() else palette.accent, 2.4f).apply { setBounds(0, 0, icSz, icSz) }
+        label.setCompoundDrawablesRelative(ic, null, null, null)
+        label.compoundDrawablePadding = UiKit.dp(context, 8f)
+        UiKit.applyShadow(label, if (isError) palette.danger else 0xFF000000.toInt(), 8f)
         visibility = VISIBLE
         translationY = -UiKit.dpF(context, 14f)
         animate().alpha(1f).translationY(0f).setInterpolator(DecelerateInterpolator()).setDuration(180).start()
         postDelayed(hideRunnable, durationMs)
+    }
+}
+
+/**
+ * Material 3 style on/off switch drawn on Canvas: outlined track with a small knob when off,
+ * filled accent track with a larger white knob and check mark when on.
+ * Not clickable by itself; the owning row toggles it via [setChecked].
+ */
+class ToggleSwitchView(ctx: Context, private val palette: ThemePalette, initial: Boolean) : View(ctx) {
+    var isChecked: Boolean = initial
+        private set
+    private var progress = if (initial) 1f else 0f
+    private var animator: ValueAnimator? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val checkPath = Path()
+    private val outline = UiKit.dpF(ctx, 2f)
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setChecked(value: Boolean, animate: Boolean) {
+        if (value == isChecked) return
+        isChecked = value
+        animator?.cancel()
+        val target = if (value) 1f else 0f
+        if (!animate) {
+            progress = target
+            invalidate()
+            return
+        }
+        animator = ValueAnimator.ofFloat(progress, target).apply {
+            duration = 170L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                progress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int = Color.argb(
+        (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).toInt(),
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt()
+    )
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val r = h / 2f
+        val t = progress
+
+        // Track: outlined neutral -> filled accent
+        paint.style = Paint.Style.FILL
+        paint.color = blend(palette.cardElevated, palette.accent, t)
+        canvas.drawRoundRect(0f, 0f, w, h, r, r, paint)
+        if (t < 1f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = outline
+            paint.color = UiKit.withAlpha(palette.textMuted, ((1f - t) * 255).toInt())
+            val o = outline / 2f
+            canvas.drawRoundRect(o, o, w - o, h - o, r - o, r - o, paint)
+        }
+
+        // Knob: grows from 16dp to 24dp while sliding right
+        val knobR = UiKit.dpF(context, 8f + 4f * t)
+        val startX = r
+        val endX = w - r
+        val cx = startX + (endX - startX) * t
+        val cy = h / 2f
+        paint.style = Paint.Style.FILL
+        paint.color = blend(palette.textMuted, 0xFFFFFFFF.toInt(), t)
+        canvas.drawCircle(cx, cy, knobR, paint)
+
+        // Check mark fades in on the knob
+        if (t > 0.5f) {
+            val a = ((t - 0.5f) * 2f * 255).toInt()
+            val s = knobR * 0.5f
+            checkPath.reset()
+            checkPath.moveTo(cx - s, cy + s * 0.05f)
+            checkPath.lineTo(cx - s * 0.25f, cy + s * 0.75f)
+            checkPath.lineTo(cx + s, cy - s * 0.6f)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = UiKit.dpF(context, 2f)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = UiKit.withAlpha(palette.accent, a)
+            canvas.drawPath(checkPath, paint)
+        }
     }
 }

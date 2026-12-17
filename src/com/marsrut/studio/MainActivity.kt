@@ -943,9 +943,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         row2.addView(UiKit.makeChipButton(this, palette, "Redaktə", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6.5f, 12f) {
             enterEditorMode(EditMode.ROUTE)
         }, lp)
-        row2.addView(UiKit.makeChipButton(this, palette, "Qısalt / Alt", AppIcon.BRANCH, palette.warningSoft, palette.warning, palette.warning, 10f, 10f, 6.5f, 12f) {
-            enterEditorMode(EditMode.SHORTCUT)
-        }, lp)
         row2.addView(UiKit.makeChipButton(this, palette, "Optimal", AppIcon.BOLT, palette.infoSoft, palette.info, palette.info, 10f, 10f, 6.5f, 12f) {
             startOptimalPreview(route)
         }, lp)
@@ -2351,7 +2348,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             val lp = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 38f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
             val lpEnd = LinearLayout.LayoutParams(0, UiKit.dp(this, 38f), 1f)
 
-            row.addView(UiKit.makeChipButton(this, palette, "Yoxla / Redaktə", AppIcon.EDIT, palette.info, 0xFFFFFFFF.toInt(), 0, 10f, 8f, 6f, 12f) {
+            row.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.info, 0xFFFFFFFF.toInt(), 0, 10f, 8f, 6f, 12f) {
                 openSelectedVertexModal(route, selectedVertexIdx)
             }, lp)
             row.addView(UiKit.makeChipButton(this, palette, "Sil", AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger, 10f, 8f, 6f, 12f) {
