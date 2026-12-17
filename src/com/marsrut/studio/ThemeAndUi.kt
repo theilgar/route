@@ -955,7 +955,9 @@ object UiKit {
             typeface = UiKit.font(Typeface.BOLD)
             letterSpacing = 0.03f
             includeFontPadding = false
-            background = roundBox(ctx, bgColor, if (radiusDp >= 8f) RADIUS_PILL else radiusDp)
+            // White badge text needs a fill dark enough to read (bright accents in the dark theme).
+            background = roundBox(ctx, if (textColor == WHITE) readableUnderWhite(bgColor) else bgColor,
+                if (radiusDp >= 8f) RADIUS_PILL else radiusDp)
             setPadding(dp(ctx, 8f), dp(ctx, 4f), dp(ctx, 8f), dp(ctx, 4f))
             maxLines = 1
         }
@@ -1033,7 +1035,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = title
                     setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     typeface = UiKit.font(Typeface.NORMAL)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -1105,7 +1107,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = title
                     setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     typeface = UiKit.font(Typeface.NORMAL)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -1279,7 +1281,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = body
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setLineSpacing(0f, 1.12f)
                     setPadding(0, dp(ctx, 2f), 0, 0)
                 })
@@ -1393,10 +1395,10 @@ object UiKit {
     )
 
     /** Bottom sheet listing secondary actions as icon rows; tapping a row dismisses and runs it. */
-    fun showActionSheet(ctx: Context, palette: ThemePalette, title: String, subtitle: String?, actions: List<SheetAction>) {
+    fun showActionSheet(ctx: Context, palette: ThemePalette, title: String, subtitle: String?, actions: List<SheetAction>, icon: AppIcon? = null) {
         lateinit var dlg: Dialog
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(makeModalHeader(ctx, palette, title, subtitle), LinearLayout.LayoutParams(
+        box.addView(makeModalHeader(ctx, palette, title, subtitle, icon), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10f) })
         val list = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -1730,44 +1732,49 @@ object UiKit {
     }
 
     /** Dialog title row: soft tinted icon tile followed by the bold title. */
-    fun makeDialogTitle(ctx: Context, palette: ThemePalette, icon: AppIcon, tint: Int, title: String): LinearLayout {
+    fun makeDialogTitle(ctx: Context, palette: ThemePalette, icon: AppIcon, tint: Int, title: String): LinearLayout =
+        makeModalHeader(ctx, palette, title, null, icon, tint)
+
+    /** Shared bottom-sheet modal header with title and optional muted subtitle. */
+    /** The one sheet/dialog header: optional tinted icon tile, 18sp title, muted subtitle. */
+    fun makeModalHeader(
+        ctx: Context,
+        palette: ThemePalette,
+        title: String,
+        subtitle: String? = null,
+        icon: AppIcon? = null,
+        tint: Int = palette.accent
+    ): LinearLayout {
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(FrameLayout(ctx).apply {
-                background = roundBox(ctx, withAlpha(tint, 0x26), RADIUS_MD, withAlpha(tint, 0x40), 1f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
-                }, FrameLayout.LayoutParams(dp(ctx, 22f), dp(ctx, 22f), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 13f) })
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                letterSpacing = -0.01f
-                typeface = UiKit.font(Typeface.BOLD)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-    }
-
-    /** Shared bottom-sheet modal header with title and optional muted subtitle. */
-    fun makeModalHeader(ctx: Context, palette: ThemePalette, title: String, subtitle: String? = null): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
-                typeface = UiKit.font(Typeface.BOLD)
-            })
-            if (!subtitle.isNullOrBlank()) {
-                addView(TextView(ctx).apply {
-                    text = subtitle
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setPadding(0, dp(ctx, 3f), 0, 0)
-                })
+            if (icon != null) {
+                addView(FrameLayout(ctx).apply {
+                    background = roundBox(ctx, withAlpha(tint, 0x26), RADIUS_MD, withAlpha(tint, 0x40), 1f)
+                    addView(ImageView(ctx).apply {
+                        setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
+                    }, FrameLayout.LayoutParams(dp(ctx, 22f), dp(ctx, 22f), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 13f) })
             }
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = title
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
+                    typeface = UiKit.font(Typeface.BOLD)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (!subtitle.isNullOrBlank()) {
+                    addView(TextView(ctx).apply {
+                        text = subtitle
+                        setTextColor(palette.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setPadding(0, dp(ctx, 3f), 0, 0)
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 

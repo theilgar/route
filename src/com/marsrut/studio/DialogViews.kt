@@ -106,7 +106,7 @@ object DialogViews {
         onEmptyRoute: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Yeni Marşrut Yarat", "Xəritədə interaktiv çəkin və ya boş şablon açın"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Yeni Marşrut Yarat", "Xəritədə interaktiv çəkin və ya boş şablon açın", AppIcon.PLUS))
         lateinit var dlg: Dialog
 
         val opt1 = makeOptionRow(
@@ -197,7 +197,8 @@ object DialogViews {
             UiKit.makeModalHeader(
                 ctx, palette,
                 "Fayl İdxalı: ${bundle.fileName}",
-                "${bundle.routes.size} marşrut tapıldı. Necə əlavə olunsun?"
+                "${bundle.routes.size} marşrut tapıldı. Necə əlavə olunsun?",
+                AppIcon.OPEN_FILE, palette.info
             )
         )
         box.addView(buildImportPreview(ctx, palette, bundle), LinearLayout.LayoutParams(
@@ -243,7 +244,7 @@ object DialogViews {
         onDeleteProfile: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Profillər", "Hər profilin öz .bak faylı və marşrut siyahısı var"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Profillər", "Hər profilin öz .bak faylı və marşrut siyahısı var", AppIcon.USER))
         lateinit var dlg: Dialog
 
         for (prof in state.profiles) {
@@ -365,7 +366,7 @@ object DialogViews {
         onAction: (RouteToolAction) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))}"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))}", AppIcon.TOOLS, palette.textMuted))
         lateinit var dlg: Dialog
 
         val items = listOf(
@@ -404,7 +405,7 @@ object DialogViews {
         onTruncateAfter: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar", AppIcon.POINTS, palette.purple))
         lateinit var dlg: Dialog
 
         val etName = UiKit.makeEditText(ctx, palette, "Nöqtə adı (isteğe bağlı)", point.name)
@@ -449,7 +450,7 @@ object DialogViews {
         onRoutesReady: (AiPlanResult, replaceExisting: Boolean) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A->B və çoxlu ssenarili marşrutlar yaradın"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A → B və çoxlu ssenarili marşrutlar yaradın", AppIcon.SPARKLES, palette.purple))
         lateinit var dlg: Dialog
 
         var activeKey = BakCodec.sanitizeApiKey(currentGeminiKey)
@@ -594,7 +595,7 @@ object DialogViews {
         onDeleteAll: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Əməliyyatları", "Yeni marşrut yaradın və ya fayldan əlavə edin"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Əməliyyatları", "Yeni marşrut yaradın və ya fayldan əlavə edin", AppIcon.PLUS))
         lateinit var dlg: Dialog
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = UiKit.dp(ctx, 8f)
@@ -621,7 +622,8 @@ object DialogViews {
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val distStr = BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))
-        box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə"))
+        box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə", AppIcon.ROUTES,
+            if (route.color != 0) route.color else palette.accent))
         box.addView(UiKit.makeDivider(ctx, palette, 8f))
         lateinit var dlg: Dialog
 
@@ -679,7 +681,7 @@ object DialogViews {
         onSelect: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle.ifBlank { null }))
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle.ifBlank { null }, idleIcon))
         box.addView(UiKit.makeDivider(ctx, palette, 8f))
         lateinit var dlg: Dialog
         for ((id, lbl, sub) in options) {
@@ -712,7 +714,7 @@ object DialogViews {
         onSave: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle))
+        box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle, AppIcon.SHIELD, palette.info))
         lateinit var dlg: Dialog
 
         var plain = false

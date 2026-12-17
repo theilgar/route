@@ -104,6 +104,9 @@ class WorkspaceScreens(
     private var lastAnimatedRouteIds: List<String>? = null
     private var lastAnimatedLocKeys: List<String>? = null
 
+    /** Height of every control in the top bar (menu, chips, selection toggle). */
+    private val TOP_CTRL = 40f
+
     private val TEXT_SCALES = listOf(0.9f to "Kiçik", 1.0f to "Normal", 1.15f to "Böyük", 1.3f to "Çox böyük")
 
     private val ROUTE_SORTS = listOf(
@@ -548,7 +551,12 @@ class WorkspaceScreens(
         val wasHidden = fabCreate.visibility != View.VISIBLE
         fabCreate.visibility = View.VISIBLE
         fabCreate.removeAllViews()
-        fabCreate.background = UiKit.rippleBox(ctx, palette.accent, palette.ripple, 18f, 0, 0f)
+        // Same filled look as primary buttons: gradient, darkened enough for a white icon, tinted shadow.
+        val fabFill = UiKit.readableUnderWhite(palette.accent)
+        fabCreate.background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x33FFFFFF), UiKit.gradientBox(ctx, fabFill, 18f), null)
+        UiKit.applyShadow(fabCreate, fabFill, 6f)
+        fabCreate.contentDescription = if (currentTab == 0) "Yeni konum əlavə et" else "Yeni marşrut yarat"
         fabCreate.addView(ImageView(ctx).apply {
             setImageDrawable(VectorIconDrawable(AppIcon.PLUS, 0xFFFFFFFF.toInt(), 2.4f))
         }, FrameLayout.LayoutParams(UiKit.dp(ctx, 26f), UiKit.dp(ctx, 26f), Gravity.CENTER))
@@ -591,18 +599,19 @@ class WorkspaceScreens(
             UiKit.makeChipButton(ctx, palette, "Xəritə", AppIcon.GPS, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                 onOpenMap()
             },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(ctx, 6f) }
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL)).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         unifiedTopBar.addView(
             UiKit.makeCircleIconButton(
-                ctx, palette, if (isSelectionMode) AppIcon.CLOSE else AppIcon.LIST_CHECK, 38f,
+                ctx, palette, if (isSelectionMode) AppIcon.CLOSE else AppIcon.LIST_CHECK, TOP_CTRL,
                 if (isSelectionMode) palette.accent else palette.cardElevated,
                 if (isSelectionMode) 0xFFFFFFFF.toInt() else palette.textMuted,
                 if (isSelectionMode) 0 else palette.border
             ) {
                 onToggleSelection()
                 render(state, lastUndoCounts)
-            }
+            }.apply { contentDescription = if (isSelectionMode) "Seçimi bitir" else "Çoxlu seçim" },
+            LinearLayout.LayoutParams(UiKit.dp(ctx, TOP_CTRL), UiKit.dp(ctx, TOP_CTRL))
         )
     }
 
@@ -619,10 +628,10 @@ class WorkspaceScreens(
         topBarDivider.setBackgroundColor(palette.border)
 
         unifiedTopBar.addView(
-            UiKit.makeCircleIconButton(ctx, palette, AppIcon.MENU, 40f, palette.cardElevated, palette.text, palette.border) {
+            UiKit.makeCircleIconButton(ctx, palette, AppIcon.MENU, TOP_CTRL, palette.cardElevated, palette.text, palette.border) {
                 openDrawer()
             },
-            LinearLayout.LayoutParams(UiKit.dp(ctx, 40f), UiKit.dp(ctx, 40f)).apply { marginEnd = UiKit.dp(ctx, 11f) }
+            LinearLayout.LayoutParams(UiKit.dp(ctx, TOP_CTRL), UiKit.dp(ctx, TOP_CTRL)).apply { marginEnd = UiKit.dp(ctx, 12f) }
         )
 
         val (secTitle, secSub) = when (currentTab) {
@@ -640,7 +649,7 @@ class WorkspaceScreens(
         titleCol.addView(TextView(ctx).apply {
             text = secTitle
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -648,7 +657,7 @@ class WorkspaceScreens(
         titleCol.addView(TextView(ctx).apply {
             text = secSub
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -686,14 +695,16 @@ class WorkspaceScreens(
                 unifiedTopBar.addView(
                     UiKit.makeChipButton(ctx, palette, "Fayl Aç", AppIcon.OPEN_FILE, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                         cb.onOpenBakFile()
-                    }
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL))
                 )
             }
             else -> {
                 unifiedTopBar.addView(
                     UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SHIELD, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                         cb.onRefreshEngineStatus()
-                    }
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL))
                 )
             }
         }
@@ -726,7 +737,7 @@ class WorkspaceScreens(
         }
         val brandRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         brandRow.addView(FrameLayout(ctx).apply {
-            background = UiKit.gradientBox(ctx, palette.accent, 12f)
+            background = UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 12f)
             UiKit.applyShadow(this, palette.accent, 3f)
             addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.ROUTES, 0xFFFFFFFF.toInt(), 2.2f))
@@ -735,7 +746,7 @@ class WorkspaceScreens(
         brandRow.addView(TextView(ctx).apply {
             text = "Marşrut Studiyası"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -787,7 +798,7 @@ class WorkspaceScreens(
                 addView(TextView(ctx).apply {
                     text = "Profil · ${prof.routes.size} marşrut"
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
                 })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -825,7 +836,7 @@ class WorkspaceScreens(
                     background = UiKit.roundBox(ctx, if (sel) palette.accent else Color.TRANSPARENT, UiKit.RADIUS_PILL)
                 }, LinearLayout.LayoutParams(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 24f)).apply { marginEnd = UiKit.dp(ctx, 8f) })
                 addView(FrameLayout(ctx).apply {
-                    background = if (sel) UiKit.gradientBox(ctx, palette.accent, 11f)
+                    background = if (sel) UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 11f)
                         else UiKit.roundBox(ctx, palette.cardElevated, 11f, palette.border, 1f)
                     addView(ImageView(ctx).apply {
                         setImageDrawable(VectorIconDrawable(icon, if (sel) 0xFFFFFFFF.toInt() else tint, 2.1f))
@@ -837,13 +848,13 @@ class WorkspaceScreens(
                     addView(TextView(ctx).apply {
                         text = title
                         setTextColor(if (sel) palette.accent else palette.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                         typeface = UiKit.font(if (sel) Typeface.BOLD else Typeface.NORMAL)
                     })
                     addView(TextView(ctx).apply {
                         text = sub
                         setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
@@ -968,7 +979,7 @@ class WorkspaceScreens(
             hdrRow.addView(TextView(ctx).apply {
                 text = "Xəritə"
                 setTextColor(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = UiKit.font(Typeface.BOLD)
                 setPadding(0, 0, UiKit.dp(ctx, 2f), 0)
             })
@@ -1128,7 +1139,7 @@ class WorkspaceScreens(
         sliderRow.addView(TextView(ctx).apply {
             text = "1"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         })
         val curSpdInt = prof.settings.workingSpeed.toInt().coerceIn(1, 160)
         val spdSeek = UiKit.makeStyledSlider(
@@ -1153,7 +1164,7 @@ class WorkspaceScreens(
         sliderRow.addView(TextView(ctx).apply {
             text = "160"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         })
         card.addView(sliderRow)
     }
@@ -1426,7 +1437,7 @@ class WorkspaceScreens(
             // Active items get a solid gradient tile; idle ones a soft tinted tile in the accent hue.
             val tint = if (tagColor != 0) tagColor else palette.accent
             val indicator = FrameLayout(ctx).apply {
-                background = if (iconActive) UiKit.gradientBox(ctx, tint, 13f)
+                background = if (iconActive) UiKit.gradientBox(ctx, UiKit.readableUnderWhite(tint, 3.0), 13f)
                     else UiKit.roundBox(ctx, UiKit.withAlpha(tint, 0x1F), 13f, UiKit.withAlpha(tint, 0x2E), 1f)
                 // Routes show a miniature of their own shape; anything else (or a degenerate route) the icon.
                 val thumb = thumbPoints?.let {
@@ -1491,7 +1502,7 @@ class WorkspaceScreens(
         col.addView(TextView(ctx).apply {
             text = subtitle
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
@@ -1813,7 +1824,7 @@ class WorkspaceScreens(
                     ROUTE_SORTS.map { (mode, label, sub) ->
                         UiKit.SheetAction(if (mode == state.ui.routeSort) AppIcon.CHECK else AppIcon.LIST_CHECK, label, sub,
                             if (mode == state.ui.routeSort) palette.accent else palette.textMuted) { cb.onSetRouteSort(mode) }
-                    })
+                    }, icon = AppIcon.LIST_CHECK)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, UiKit.HEIGHT_LG)))
             routesBody.addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = UiKit.dp(ctx, 10f)
@@ -1973,7 +1984,7 @@ class WorkspaceScreens(
         fileBody.addView(TextView(ctx).apply {
             text = "Marşrut Studiyası v2.3.0 · .bak ehtiyat nüsxəsi tam dəstəklənir"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(0, UiKit.dp(ctx, 10f), 0, 0)
         })
@@ -1998,7 +2009,7 @@ class WorkspaceScreens(
         settingsBody.addView(TextView(ctx).apply {
             text = "Marşrut Studiyası v2.3.0 · Native ptrace & LSPosed Mühərriki"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(0, UiKit.dp(ctx, 10f), 0, 0)
         })
@@ -2248,7 +2259,7 @@ class WorkspaceScreens(
                         val sel = kotlin.math.abs(v - scale) < 0.01f
                         UiKit.SheetAction(if (sel) AppIcon.CHECK else AppIcon.EDIT, label, "${(v * 100).toInt()}%",
                             if (sel) palette.accent else palette.textMuted) { if (!sel) cb.onSetTextScale(v) }
-                    })
+                    }, icon = AppIcon.EDIT)
             })
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 grp.addView(UiKit.makeDivider(ctx, palette, 2f))

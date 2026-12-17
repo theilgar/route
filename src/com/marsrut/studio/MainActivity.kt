@@ -942,7 +942,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 addView(TextView(this@MainActivity).apply {
                     text = "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə"
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 })
             }
         }
@@ -1047,7 +1047,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             actions.add(UiKit.SheetAction(AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", palette.purple) { onPickRouteColor(route.id) })
             actions.add(UiKit.SheetAction(AppIcon.TOOLS, "Alətlər", "Əks çevir, sıxlaşdır, sadələşdir, adını dəyiş", palette.textMuted) { openToolsForRoute(route) })
-            UiKit.showActionSheet(this, palette, route.name, "Marşrut əməliyyatları", actions)
+            UiKit.showActionSheet(this, palette, route.name, "Marşrut əməliyyatları", actions,
+                icon = AppIcon.ROUTES)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this, UiKit.HEIGHT_LG)))
         box.addView(row2)
     }
@@ -1182,7 +1183,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         hdr.addView(TextView(this).apply {
             text = "Optimal Marşrut Seçimi"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -1215,14 +1216,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             box.addView(TextView(this).apply {
                 text = "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır..."
                 setTextColor(palette.info)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 8f))
             })
         } else if (optPreview.candidates.isEmpty()) {
             box.addView(TextView(this).apply {
                 text = "Alternativ tapılmadı. İnternet bağlantısını və ya strategiyanı yoxlayın."
                 setTextColor(palette.danger)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 8f))
             })
         } else {
@@ -1786,7 +1787,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             addView(TextView(this@MainActivity).apply {
                 text = "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın"
                 setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
@@ -1829,7 +1830,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         })
 
         val etName = UiKit.makeEditText(this, palette, "Məkan adı (məs: Ev, İş, Metro)", navPlan.pendingAddLabel).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 8f))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1911,7 +1912,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 addView(TextView(this@MainActivity).apply {
                     text = "${navPlan.pointA?.name ?: "A"} → $bTxt"
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 })
@@ -1961,7 +1962,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             bannerRow.addView(TextView(this).apply {
                 text = "$targetName üçün xəritəyə toxun və ya axtar"
                 setTextColor(pickClr)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = UiKit.font(Typeface.BOLD)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2018,7 +2019,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "${a.name.ifBlank { "Sabit A" }} · %.4f, %.4f".format(Locale.US, a.latitude, a.longitude)
             } else "Sabit A nöqtəsini seçin..."
             setTextColor(if (a != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2098,7 +2099,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "${b.name.ifBlank { "Hədəf B" }} · %.4f, %.4f".format(Locale.US, b.latitude, b.longitude)
             } else "Ünvan axtarın və ya xəritədən B seçin..."
             setTextColor(if (b != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2419,7 +2420,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "Qırmızı nöqtəyə toxunun və ya sürüşdürün. Yaxınlaşdırıb (zoom) '+' ilə ara nöqtə artırın."
             }
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, 0, 0, UiKit.dp(this@MainActivity, 8f))
         })
 
