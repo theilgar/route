@@ -1043,7 +1043,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 UiKit.SheetAction(AppIcon.BOLT, "Optimal", "Daha qısa yol variantlarına bax", palette.info) { startOptimalPreview(route) }
             )
             if (!isActive) {
-                actions.add(UiKit.SheetAction(AppIcon.CHECK, "Standart et", "Bu marşrutu seçilmiş et") { onSetActiveRoute(route.id) })
+                actions.add(UiKit.SheetAction(AppIcon.CHECK, "Seçilmiş Et", "Başlanğıc seçimi kimi işarələ (işə salmır)") { onSetActiveRoute(route.id) })
             }
             actions.add(UiKit.SheetAction(AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", palette.purple) { onPickRouteColor(route.id) })
             actions.add(UiKit.SheetAction(AppIcon.TOOLS, "Alətlər", "Əks çevir, sıxlaşdır, sadələşdir, adını dəyiş", palette.textMuted) { openToolsForRoute(route) })
@@ -4199,7 +4199,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     @Suppress("MissingPermission")
-    private fun fetchLastOrFreshLocation() {
+    private fun fetchLastOrFreshLocation(center: Boolean = true) {
         val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
         val last = listOfNotNull(
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER),
@@ -4208,7 +4208,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         if (last != null) {
             myLocation = last
-            mapCanvas.animateTo(last.latitude, last.longitude, maxOf(mapCanvas.zoom, 15.8))
+            if (center) mapCanvas.animateTo(last.latitude, last.longitude, maxOf(mapCanvas.zoom, 15.8))
             syncMapOverlays()
         }
 
@@ -4223,7 +4223,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 lm.requestSingleUpdate(provider, object : LocationListener {
                     override fun onLocationChanged(location: Location) {
                         myLocation = location
-                        mapCanvas.animateTo(location.latitude, location.longitude, maxOf(mapCanvas.zoom, 15.8))
+                        if (center) mapCanvas.animateTo(location.latitude, location.longitude, maxOf(mapCanvas.zoom, 15.8))
                         syncMapOverlays()
                     }
                     @Deprecated("Deprecated")
@@ -4792,6 +4792,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         sendSimServiceAction(SimForegroundService.ACTION_STOP_SIM)
         simState.active = false
         prefsStore.saveState(simState)
+        // Drop the injected coordinate immediately; fetch the real fix once the
+        // service has pushed the inactive state to the location hook backend.
+        myLocation = null
+        if (mapOpen && ::mapCanvas.isInitialized) syncMapOverlays()
+        if (::mapCanvas.isInitialized) {
+            mapCanvas.postDelayed({
+                if (!SimForegroundService.sLiveState.active) fetchLastOrFreshLocation(center = false)
+            }, 500L)
+        }
         refreshSimStatusSnapshot(activeOverride = false, routePlaying = false, routePaused = false, activeRouteId = "")
         workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         if (mapOpen) {

@@ -1045,8 +1045,9 @@ object UiKit {
                         text = subtitle
                         setTextColor(palette.textMuted)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        maxLines = 1
+                        maxLines = 2
                         ellipsize = TextUtils.TruncateAt.END
+                        setLineSpacing(0f, 1.08f)
                     })
                 }
             }
@@ -1385,6 +1386,19 @@ object UiKit {
         dlg.show()
     }
 
+    /** Rounded card that groups sheet rows (action, choice and route menus all use it). */
+    fun makeSheetGroup(ctx: Context, palette: ThemePalette): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundBox(ctx, palette.card, RADIUS_MD + 4f, palette.border, 1f)
+        setPadding(dp(ctx, 4f), dp(ctx, 6f), dp(ctx, 4f), dp(ctx, 6f))
+    }
+
+    /** Appends [row] to a [makeSheetGroup] card, with a hairline divider between rows. */
+    fun addToGroup(ctx: Context, palette: ThemePalette, group: LinearLayout, row: View) {
+        if (group.childCount > 0) group.addView(makeDivider(ctx, palette, 2f))
+        group.addView(row)
+    }
+
     /** One entry of [showActionSheet]. */
     data class SheetAction(
         val icon: AppIcon,
@@ -1400,14 +1414,9 @@ object UiKit {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         box.addView(makeModalHeader(ctx, palette, title, subtitle, icon), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10f) })
-        val list = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBox(ctx, palette.card, RADIUS_MD + 4f, palette.border, 1f)
-            setPadding(dp(ctx, 4f), dp(ctx, 6f), dp(ctx, 4f), dp(ctx, 6f))
-        }
-        actions.forEachIndexed { i, a ->
-            if (i > 0) list.addView(makeDivider(ctx, palette, 2f))
-            list.addView(makeSettingsRow(ctx, palette, a.icon, a.title, a.subtitle, "", a.tint ?: palette.accent, true) {
+        val list = makeSheetGroup(ctx, palette)
+        actions.forEach { a ->
+            addToGroup(ctx, palette, list, makeSettingsRow(ctx, palette, a.icon, a.title, a.subtitle, "", a.tint ?: palette.accent, true) {
                 dlg.dismiss()
                 a.onClick()
             })

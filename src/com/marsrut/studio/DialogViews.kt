@@ -57,47 +57,11 @@ object DialogViews {
         subtitle: String,
         accentColor: Int = palette.accent,
         onClick: () -> Unit
-    ): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(ctx, palette.cardElevated, palette.ripple, 13f, palette.border, 1f)
-            setPadding(UiKit.dp(ctx, 13f), UiKit.dp(ctx, 11f), UiKit.dp(ctx, 13f), UiKit.dp(ctx, 11f))
-            isClickable = true
-            isFocusable = true
-
-            val iconBox = FrameLayout(ctx).apply {
-                background = UiKit.roundBox(ctx, (accentColor and 0x00FFFFFF) or 0x22000000, 11f)
-                val s = UiKit.dp(ctx, 36f)
-                layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiKit.dp(ctx, 12f) }
-                val iv = ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, accentColor, 2.0f))
-                }
-                addView(iv, FrameLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f), Gravity.CENTER))
-            }
-            addView(iconBox)
-
-            val textCol = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(TextView(ctx).apply {
-                    text = title
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = UiKit.font(Typeface.BOLD)
-                })
-                if (subtitle.isNotBlank()) {
-                    addView(TextView(ctx).apply {
-                        text = subtitle
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    })
-                }
-            }
-            addView(textCol)
-            setOnClickListener { onClick() }
+    ): LinearLayout =
+        // Same tile, type and chevron as every other sheet row, in its own bordered card.
+        UiKit.makeSettingsRow(ctx, palette, icon, title, subtitle, "", accentColor, true, onClick).apply {
+            background = UiKit.rippleBox(ctx, palette.card, palette.ripple, UiKit.RADIUS_MD + 2f, palette.border, 1f)
         }
-    }
 
     fun showDrawChoiceDialog(
         ctx: Context,
@@ -624,10 +588,10 @@ object DialogViews {
         val distStr = BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))
         box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə", AppIcon.ROUTES,
             if (route.color != 0) route.color else palette.accent))
-        box.addView(UiKit.makeDivider(ctx, palette, 8f))
+        val group = UiKit.makeSheetGroup(ctx, palette)
         lateinit var dlg: Dialog
 
-        box.addView(UiKit.makeSettingsRow(
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(
             ctx, palette,
             if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
             if (isSimPlayingThis) "Canlı Konumu Dayandır" else "Konumu Başlat (Root / LSPosed)",
@@ -637,35 +601,38 @@ object DialogViews {
         ) {
             dlg.dismiss(); onAction(RouteCardMenuAction.TOGGLE_SIM)
         })
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Aç", "Yolu göstər və redaktə et", "", palette.accent) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.ROUTES, "Xəritədə Aç", "Yolu göstər və redaktə et", "", palette.accent) {
             dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_MAP)
         })
         if (!isActive) {
-            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Standart Marşrut Et", "Başlanğıc seçimi kimi işarələ (işə salmır)", "", palette.accent) {
+            UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Seçilmiş Et", "Başlanğıc seçimi kimi işarələ (işə salmır)", "", palette.accent) {
                 dlg.dismiss(); onAction(RouteCardMenuAction.SET_ACTIVE)
             })
         }
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.BRANCH, "Qısalt / Alternativ Tap", "Seçilən hissəni qısalt və ya əl ilə dəyiş", "", palette.warning) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.BRANCH, "Qısalt / Alternativ Tap", "Seçilən hissəni qısalt və ya əl ilə dəyiş", "", palette.warning) {
             dlg.dismiss(); onAction(RouteCardMenuAction.OPEN_SHORTCUT)
         })
         if (undoCount > 0) {
-            box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.UNDO, "Son Dəyişikliyi Geri Al ($undoCount)", "Əvvəlki vəziyyətə qaytar", "", palette.warning) {
+            UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.UNDO, "Son Dəyişikliyi Geri Al ($undoCount)", "Əvvəlki vəziyyətə qaytar", "", palette.warning) {
                 dlg.dismiss(); onAction(RouteCardMenuAction.UNDO)
             })
         }
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.EDIT, "Adını Dəyiş", "", "", palette.info) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.EDIT, "Adını Dəyiş", "", "", palette.info) {
             dlg.dismiss(); onAction(RouteCardMenuAction.RENAME)
         })
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.COPY, "Dublikat Yarat", "", "", palette.textMuted) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.COPY, "Dublikat Yarat", "", "", palette.textMuted) {
             dlg.dismiss(); onAction(RouteCardMenuAction.DUPLICATE)
         })
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", "", palette.purple) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", "", palette.purple) {
             dlg.dismiss(); onAction(RouteCardMenuAction.COLOR)
         })
-        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.TRASH, "Marşrutu Sil", "", "", palette.danger, false) {
+        UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(ctx, palette, AppIcon.TRASH, "Marşrutu Sil", "", "", palette.danger, false) {
             dlg.dismiss(); onAction(RouteCardMenuAction.DELETE)
         })
 
+        box.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = UiKit.dp(ctx, 12f)
+        })
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()
     }
@@ -682,11 +649,11 @@ object DialogViews {
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         box.addView(UiKit.makeModalHeader(ctx, palette, title, subtitle.ifBlank { null }, idleIcon))
-        box.addView(UiKit.makeDivider(ctx, palette, 8f))
+        val group = UiKit.makeSheetGroup(ctx, palette)
         lateinit var dlg: Dialog
         for ((id, lbl, sub) in options) {
             val sel = id == selectedId
-            box.addView(UiKit.makeSettingsRow(
+            UiKit.addToGroup(ctx, palette, group, UiKit.makeSettingsRow(
                 ctx, palette,
                 if (sel) AppIcon.CHECK else idleIcon,
                 lbl,
@@ -699,6 +666,9 @@ object DialogViews {
                 onSelect(id)
             })
         }
+        box.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = UiKit.dp(ctx, 12f)
+        })
         dlg = UiKit.createBottomSheet(ctx, palette, box)
         dlg.show()
     }
