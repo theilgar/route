@@ -556,7 +556,7 @@ class WorkspaceScreens(
         val detail = when {
             simStatus.mockDenied && simStatus.injectError.isNotBlank() -> simStatus.injectError
             simStatus.routePlaying && simStatus.activeRouteName.isNotBlank() ->
-                "${BakCodec.formatDistance(simStatus.routeDoneM)} / ${BakCodec.formatDistance(simStatus.routeTotalM)} · ${"%.0f".format(java.util.Locale.US, simStatus.speedMs * 3.6)} km/s"
+                "${RouteFormat.formatDistance(simStatus.routeDoneM)} / ${RouteFormat.formatDistance(simStatus.routeTotalM)} · ${"%.0f".format(java.util.Locale.US, simStatus.speedMs * 3.6)} km/s"
             simStatus.active ->
                 "%.6f, %.6f · Sabit nöqtə işləyir".format(java.util.Locale.US, simStatus.lat, simStatus.lon)
             simStatus.joystickVisible -> "Üzən Joystick açıqdır"
@@ -1767,7 +1767,7 @@ class WorkspaceScreens(
         val filtered = when (state.ui.routeSort) {
             "name" -> matched.sortedWith { a, b -> collator.compare(a.name, b.name) }
             // Length computed once per route (sortedByDescending would recompute it on every comparison).
-            "distance" -> matched.map { it to BakCodec.routeDistanceMeters(it) }.sortedByDescending { it.second }.map { it.first }
+            "distance" -> matched.map { it to RouteGeometry.routeDistanceMeters(it) }.sortedByDescending { it.second }.map { it.first }
             "points" -> matched.sortedByDescending { it.points.size }
             else -> matched
         }
@@ -1802,9 +1802,9 @@ class WorkspaceScreens(
             val isActive = route.id == prof.activeRouteId
             val isSimPlayingThis = lastSimStatus.active && lastSimStatus.routePlaying && lastSimStatus.activeRouteId == route.id
             val undoCount = undoCounts[route.id] ?: 0
-            val distM = BakCodec.routeDistanceMeters(route)
+            val distM = RouteGeometry.routeDistanceMeters(route)
             val estDurSec = distM / (prof.settings.workingSpeed / 3.6).coerceAtLeast(3.0)
-            val subtitle = "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(estDurSec)} · ${route.points.size} nöqtə"
+            val subtitle = "${RouteFormat.formatDistance(distM)} · ~${RouteFormat.formatDuration(estDurSec)} · ${route.points.size} nöqtə"
 
             val card = buildSelectableListCard(
                 palette = palette,

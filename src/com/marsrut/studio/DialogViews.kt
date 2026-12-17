@@ -63,13 +63,13 @@ object DialogViews {
     /** Preview of the file's routes: totals line plus up to 4 rows with a shape thumbnail. */
     private fun buildImportPreview(ctx: Context, palette: ThemePalette, bundle: ImportedBundle): LinearLayout {
         val dens = ctx.resources.displayMetrics.density
-        val totalM = bundle.routes.sumOf { BakCodec.routeDistanceMeters(it) }
+        val totalM = bundle.routes.sumOf { RouteGeometry.routeDistanceMeters(it) }
         val totalPts = bundle.routes.sumOf { it.points.size }
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 2f, palette.border, 1f)
             setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f))
-            addView(UiKit.makeText(ctx, "Cəmi ${BakCodec.formatDistance(totalM)} · $totalPts nöqtə", TextSize.CAPTION, palette.textMuted).apply {
+            addView(UiKit.makeText(ctx, "Cəmi ${RouteFormat.formatDistance(totalM)} · $totalPts nöqtə", TextSize.CAPTION, palette.textMuted).apply {
                 setPadding(0, 0, 0, UiKit.dp(ctx, 6f))
             })
             for (r in bundle.routes.take(4)) {
@@ -86,7 +86,7 @@ object DialogViews {
                     addView(LinearLayout(ctx).apply {
                         orientation = LinearLayout.VERTICAL
                         addView(UiKit.makeText(ctx, r.name, TextSize.BODY, palette.text, bold = true, maxLines = 1))
-                        addView(UiKit.makeText(ctx, "${BakCodec.routeDistanceText(r)} · ${r.points.size} nöqtə", TextSize.CAPTION, palette.textMuted))
+                        addView(UiKit.makeText(ctx, "${RouteFormat.routeDistanceText(r)} · ${r.points.size} nöqtə", TextSize.CAPTION, palette.textMuted))
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 })
             }
@@ -267,7 +267,7 @@ object DialogViews {
     ) {
         val sheet = UiKit.Sheet(ctx, palette)
         val box = sheet.box
-        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${BakCodec.routeDistanceText(route)}", AppIcon.TOOLS, palette.textMuted))
+        box.addView(UiKit.makeModalHeader(ctx, palette, "Marşrut Alətləri", "${route.name} · ${route.points.size} nöqtə · ${RouteFormat.routeDistanceText(route)}", AppIcon.TOOLS, palette.textMuted))
 
         val items = listOf(
             Triple(RouteToolAction.REVERSE, AppIcon.REVERSE, "Əks istiqamətə çevir (B -> A)" to "Başlanğıc və sonu yerini dəyişir"),
@@ -351,7 +351,7 @@ object DialogViews {
         val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A → B və çoxlu ssenarili marşrutlar yaradın", AppIcon.SPARKLES, palette.purple))
 
-        var activeKey = BakCodec.sanitizeApiKey(currentGeminiKey)
+        var activeKey = InputParsers.sanitizeApiKey(currentGeminiKey)
         val keyContainer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (activeKey.isBlank()) View.VISIBLE else View.GONE
@@ -429,7 +429,7 @@ object DialogViews {
             fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0, padVDp = 12f
         ) {
             val enteredKey = if (keyContainer.visibility == View.VISIBLE) etKey.text.toString() else activeKey
-            val cleanKey = BakCodec.sanitizeApiKey(enteredKey)
+            val cleanKey = InputParsers.sanitizeApiKey(enteredKey)
             if (cleanKey.isBlank()) {
                 keyContainer.visibility = View.VISIBLE
                 tvStatus.text = "Zəhmət olmasa Gemini API açarını daxil edin."
@@ -513,7 +513,7 @@ object DialogViews {
     ) {
         val sheet = UiKit.Sheet(ctx, palette)
         val box = sheet.box
-        val distStr = BakCodec.routeDistanceText(route)
+        val distStr = RouteFormat.routeDistanceText(route)
         box.addView(UiKit.makeModalHeader(ctx, palette, route.name, "$distStr · ${route.points.size} nöqtə", AppIcon.ROUTES,
             if (route.color != 0) route.color else palette.accent))
         val group = UiKit.makeSheetGroup(ctx, palette)
@@ -655,7 +655,7 @@ object DialogViews {
         }
 
         row.addView(UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
-            val clean = BakCodec.sanitizeApiKey(et.text.toString())
+            val clean = InputParsers.sanitizeApiKey(et.text.toString())
             sheet.dismiss()
             onSave(clean)
         }, lpEnd)

@@ -349,22 +349,22 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (f.exists()) {
             try {
                 val txt = f.readText(StandardCharsets.UTF_8)
-                return BakCodec.loadAppStateJson(txt)
+                return AppStateJson.loadAppStateJson(txt)
             } catch (_: Exception) {
             }
         }
-        val starterRoute = BakCodec.createEmptyRoute("Bakı Şəhər Mərkəzi").apply {
+        val starterRoute = RouteOps.createEmptyRoute("Bakı Şəhər Mərkəzi").apply {
             val pts = listOf(
-                RoutePoint(40.3798, 49.8482, id = BakCodec.generateId(1), name = "28 May"),
-                RoutePoint(40.4005, 49.8528, id = BakCodec.generateId(2), name = "Gənclik"),
-                RoutePoint(40.4126, 49.8551, id = BakCodec.generateId(3), name = "Nərimanov")
+                RoutePoint(40.3798, 49.8482, id = RouteOps.generateId(1), name = "28 May"),
+                RoutePoint(40.4005, 49.8528, id = RouteOps.generateId(2), name = "Gənclik"),
+                RoutePoint(40.4126, 49.8551, id = RouteOps.generateId(3), name = "Nərimanov")
             )
             points = pts.toMutableList()
             waypoints = pts.map { RouteWaypoint(it.latitude, it.longitude, it.name) }.toMutableList()
-            BakCodec.syncRouteEndpoints(this)
+            RouteOps.syncRouteEndpoints(this)
         }
         val defaultProf = ProfileWorkspace(
-            id = BakCodec.generateId(),
+            id = RouteOps.generateId(),
             name = "Əsas Profil",
             routes = mutableListOf(starterRoute),
             activeRouteId = starterRoute.id,
@@ -380,7 +380,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun saveWorkspaceToDisk() {
         try {
-            val json = BakCodec.serializeAppStateJson(state)
+            val json = AppStateJson.serializeAppStateJson(state)
             val tmp = File(filesDir, "$STATE_FILE_NAME.tmp")
             FileOutputStream(tmp).use { it.write(json.toByteArray(StandardCharsets.UTF_8)) }
             tmp.renameTo(File(filesDir, STATE_FILE_NAME))
@@ -945,7 +945,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun buildRouteInfoCardContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
         val isActive = route.id == activeProfile().activeRouteId
-        val distM = BakCodec.routeDistanceMeters(route)
+        val distM = RouteGeometry.routeDistanceMeters(route)
         val durS = distM / (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(3.0)
 
         val head = LinearLayout(this).apply {
@@ -971,7 +971,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(UiKit.makeText(this@MainActivity, route.name, TextSize.TITLE, palette.text, bold = true, maxLines = 1))
             if (cardCollapsed) {
-                addView(UiKit.makeText(this@MainActivity, "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə", TextSize.SMALL, palette.textMuted))
+                addView(UiKit.makeText(this@MainActivity, "${RouteFormat.formatDistance(distM)} · ~${RouteFormat.formatDuration(durS)} · ${route.points.size} nöqtə", TextSize.SMALL, palette.textMuted))
             }
         }
         head.addView(titleCol)
@@ -991,9 +991,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         // Route metrics as three equal tiles
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val gap = dp(8f)
-        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.ROUTES, BakCodec.formatDistance(distM), "Məsafə"),
+        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.ROUTES, RouteFormat.formatDistance(distM), "Məsafə"),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
-        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.PLAY, "~${BakCodec.formatDuration(durS)}", "Təxmini müddət", palette.info),
+        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.PLAY, "~${RouteFormat.formatDuration(durS)}", "Təxmini müddət", palette.info),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
         stats.addView(UiKit.makeStatTile(this, palette, AppIcon.POINTS, "${route.points.size}", "Nöqtə", palette.purple),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1092,7 +1092,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         val subtitle = when {
             simStatus.routePlaying ->
-                "${BakCodec.formatDistance(simStatus.routeDoneM)} / ${BakCodec.formatDistance(simStatus.routeTotalM)} · %.1f m/s".format(Locale.US, simStatus.speedMs)
+                "${RouteFormat.formatDistance(simStatus.routeDoneM)} / ${RouteFormat.formatDistance(simStatus.routeTotalM)} · %.1f m/s".format(Locale.US, simStatus.speedMs)
             simStatus.active ->
                 "Sabit nöqtə işləyir: %.5f, %.5f".format(Locale.US, simStatus.lat, simStatus.lon)
             else -> "Üzən Joystick açıqdır"
@@ -1151,7 +1151,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun startOptimalPreview(route: RouteModel) {
-        val wps = BakCodec.deriveWaypointsFromRoute(route, maxHandles = 10)
+        val wps = RouteGeometry.deriveWaypointsFromRoute(route, maxHandles = 10)
         if (wps.size < 2) {
             showToast("Optimal hesablama üçün ən az 2 nöqtə lazımdır", isError = true)
             return
@@ -1224,7 +1224,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         box.addView(stratScroll)
 
         // Candidate cards
-        val origDist = BakCodec.routeDistanceMeters(route)
+        val origDist = RouteGeometry.routeDistanceMeters(route)
         if (optPreview.loading) {
             box.addView(UiKit.makeText(this, "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır...", TextSize.SMALL, palette.info).apply {
                 setPadding(0, dp(10f), 0, dp(8f))
@@ -1239,9 +1239,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             optPreview.candidates.forEachIndexed { idx, cand ->
                 val sel = idx == optPreview.selectedIdx
                 val diff = cand.distanceMeters - origDist
-                val diffStr = if (diff <= -5) " (-${BakCodec.formatDistance(-diff)})" else if (diff >= 5) " (+${BakCodec.formatDistance(diff)})" else ""
+                val diffStr = if (diff <= -5) " (-${RouteFormat.formatDistance(-diff)})" else if (diff >= 5) " (+${RouteFormat.formatDistance(diff)})" else ""
                 cRow.addView(UiKit.makeChipButton(
-                    this, palette, "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)}$diffStr", null,
+                    this, palette, "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)}$diffStr", null,
                     if (sel) palette.info else palette.cardElevated,
                     if (sel) UiKit.WHITE else palette.text,
                     if (sel) 0 else palette.border, 10f, 11f, 7f, 12f
@@ -1260,10 +1260,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val chosen = optPreview.candidates.getOrNull(optPreview.selectedIdx) ?: return@makeChipButton
                 pushUndo(route)
                 route.points = chosen.coords.mapIndexed { i, c ->
-                    RoutePoint(c.latitude, c.longitude, id = BakCodec.generateId(i), name = c.name)
+                    RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(i), name = c.name)
                 }.toMutableList()
                 route.waypoints = (chosen.waypoints ?: optPreview.waypoints).toMutableList()
-                BakCodec.syncRouteEndpoints(route)
+                RouteOps.syncRouteEndpoints(route)
                 optPreview = OptPreviewState()
                 showToast("Optimal marşrut tətbiq edildi")
                 refreshWorkspaceAndMap()
@@ -1446,7 +1446,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val prof = navPlan.profile
         val seq = ++navPlan.reqSeq
         if (prof == TransportProfile.STRAIGHT) {
-            val d = BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
             navPlan.loading = false
             navPlan.candidates = listOf(
                 RouteCandidate("Birbaşa xətt", prof.labelAz, d, d / 10.0, listOf(a, b))
@@ -1471,7 +1471,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 routeEngine = state.ui.routeEngine
             )
             val resolved = if (cands.isNotEmpty()) cands else {
-                val d = BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
                 listOf(RouteCandidate("Birbaşa yol", prof.labelAz, d, d / 10.0, listOf(a, b)))
             }
             runOnUiThread {
@@ -1744,12 +1744,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val aLbl = a.name.ifBlank { "Başlanğıc A" }
         val bLbl = b.name.ifBlank { "Ünvan B" }
         val pts = coords.mapIndexed { i, c ->
-            RoutePoint(c.latitude, c.longitude, id = BakCodec.generateId(i), name = c.name)
+            RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(i), name = c.name)
         }
         val prof = activeProfile()
-        val newRoute = BakCodec.createEmptyRoute("$aLbl → $bLbl", pts)
+        val newRoute = RouteOps.createEmptyRoute("$aLbl → $bLbl", pts)
         newRoute.waypoints = mutableListOf(a.copy(), b.copy())
-        BakCodec.syncRouteEndpoints(newRoute)
+        RouteOps.syncRouteEndpoints(newRoute)
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
@@ -2095,7 +2095,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 addChipStrip(box, 2f, navPlan.candidates.mapIndexed { idx, cand ->
                     val durS = cand.distanceMeters / (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(3.0)
                     UiKit.makeFilterChip(this, palette,
-                        "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)} · ~${BakCodec.formatDuration(durS)}",
+                        "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)} · ~${RouteFormat.formatDuration(durS)}",
                         null, idx == navPlan.selectedIdx
                     ) {
                         navPlan.selectedIdx = idx
@@ -2134,7 +2134,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         selectedVertexIdx = -1
 
         if (mode == EditMode.ROUTE) {
-            routeWaypoints = BakCodec.deriveWaypointsFromRoute(route, maxHandles = 12).toMutableList()
+            routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(route, maxHandles = 12).toMutableList()
         } else if (mode == EditMode.SHORTCUT) {
             initShortcutStateForRoute(route, preserveSub = false)
         }
@@ -2236,7 +2236,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val total = route.points.size
         box.addView(UiKit.makeText(this, TextSize.SMALL, palette.textMuted).apply {
             text = if (selectedVertexIdx in 0 until total) {
-                "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${BakCodec.routeDistanceText(route)})"
+                "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${RouteFormat.routeDistanceText(route)})"
             } else {
                 "Qırmızı nöqtəyə toxunun və ya sürüşdürün. Yaxınlaşdırıb (zoom) '+' ilə ara nöqtə artırın."
             }
@@ -2315,10 +2315,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 handleRow(2, palette.danger, palette.dangerSoft, shortcut.endIdx,
                     { it.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx) }, { shortcut.endIdx = it }, 0f)
 
-                val spanDist = BakCodec.coordsDistanceMeters(
+                val spanDist = RouteGeometry.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
-                box.addView(UiKit.makeText(this, "Aralıq: ${BakCodec.formatDistance(spanDist)} · indi yuxarıda «Əl ilə çək» və ya «Alternativlər»-i seçin", TextSize.CAPTION, palette.textMuted).apply {
+                box.addView(UiKit.makeText(this, "Aralıq: ${RouteFormat.formatDistance(spanDist)} · indi yuxarıda «Əl ilə çək» və ya «Alternativlər»-i seçin", TextSize.CAPTION, palette.textMuted).apply {
                     setPadding(0, dp(4f), 0, 0)
                 })
             }
@@ -2355,7 +2355,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
 
             ShortcutSubMode.ALT -> {
-                val origSpanM = BakCodec.coordsDistanceMeters(
+                val origSpanM = RouteGeometry.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
                 addChipStrip(box, 8f, listOf(RouteStrategy.SHORTEST, RouteStrategy.FASTEST, RouteStrategy.NO_HIGHWAYS).map { st ->
@@ -2376,8 +2376,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 } else {
                     addChipStrip(box, 8f, shortcut.candidates.mapIndexed { idx, cand ->
                         val diff = cand.distanceMeters - origSpanM
-                        val diffTxt = if (diff <= -5) " (-${BakCodec.formatDistance(-diff)})" else if (diff >= 5) " (+${BakCodec.formatDistance(diff)})" else ""
-                        UiKit.makeFilterChip(this, palette, "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)}$diffTxt", null, idx == shortcut.selectedIdx) {
+                        val diffTxt = if (diff <= -5) " (-${RouteFormat.formatDistance(-diff)})" else if (diff >= 5) " (+${RouteFormat.formatDistance(diff)})" else ""
+                        UiKit.makeFilterChip(this, palette, "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)}$diffTxt", null, idx == shortcut.selectedIdx) {
                             shortcut.selectedIdx = idx
                             renderBottomDock()
                             syncMapOverlays()
@@ -2408,15 +2408,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (routeWaypoints.isEmpty()) {
             route.points.clear()
             route.waypoints = mutableListOf()
-            BakCodec.syncRouteEndpoints(route)
+            RouteOps.syncRouteEndpoints(route)
             refreshWorkspaceAndMap()
             return
         }
         if (routeWaypoints.size == 1) {
             val wp = routeWaypoints[0]
-            route.points = mutableListOf(RoutePoint(wp.latitude, wp.longitude, id = BakCodec.generateId(0), name = wp.name))
+            route.points = mutableListOf(RoutePoint(wp.latitude, wp.longitude, id = RouteOps.generateId(0), name = wp.name))
             route.waypoints = routeWaypoints.toMutableList()
-            BakCodec.syncRouteEndpoints(route)
+            RouteOps.syncRouteEndpoints(route)
             refreshWorkspaceAndMap()
             return
         }
@@ -2431,10 +2431,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             runOnUiThread {
                 if (routingOpSeq.get() != seq) return@runOnUiThread
                 route.points = coords.mapIndexed { idx, c ->
-                    RoutePoint(c.latitude, c.longitude, id = BakCodec.generateId(idx), name = c.name)
+                    RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(idx), name = c.name)
                 }.toMutableList()
                 route.waypoints = snapshotWps.toMutableList()
-                BakCodec.syncRouteEndpoints(route)
+                RouteOps.syncRouteEndpoints(route)
                 refreshWorkspaceAndMap()
             }
         }
@@ -2458,7 +2458,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             runOnUiThread {
                 if (shortcut.reqSeq != seq || shortcut.routeId != route.id) return@runOnUiThread
                 shortcut.loading = false
-                val dist = BakCodec.coordsDistanceMeters(coords)
+                val dist = RouteGeometry.coordsDistanceMeters(coords)
                 shortcut.candidates = listOf(
                     RouteCandidate("Əl ilə çəkilmiş", profile.labelAz, dist, dist / 10.0, coords)
                 )
@@ -2525,10 +2525,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
 
         pushUndo(route)
-        val stitched = BakCodec.spliceRouteSpan(route, shortcut.startIdx, shortcut.endIdx, chosenCoords)
+        val stitched = RouteGeometry.spliceRouteSpan(route, shortcut.startIdx, shortcut.endIdx, chosenCoords)
         route.points = stitched.toMutableList()
-        route.waypoints = BakCodec.deriveWaypointsFromRoute(route, 12).toMutableList()
-        BakCodec.syncRouteEndpoints(route)
+        route.waypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
+        RouteOps.syncRouteEndpoints(route)
 
         // Reset shortcut handles cleanly for further chained edits!
         shortcut.viaPoints.clear()
@@ -2549,7 +2549,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun pushUndo(route: RouteModel) {
         val list = undoStacks.getOrPut(route.id) { mutableListOf() }
-        list.add(UndoEntry(route.id, BakCodec.cloneRoute(route)))
+        list.add(UndoEntry(route.id, RouteOps.cloneRoute(route)))
         if (list.size > 30) list.removeAt(0)
     }
 
@@ -2574,7 +2574,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (idx >= 0) {
             prof.routes[idx] = prev
             if (editActive && editMode == EditMode.ROUTE) {
-                routeWaypoints = BakCodec.deriveWaypointsFromRoute(prev, 12).toMutableList()
+                routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(prev, 12).toMutableList()
             } else if (editActive && editMode == EditMode.SHORTCUT) {
                 shortcut.startIdx = shortcut.startIdx.coerceIn(0, (prev.points.lastIndex - 1).coerceAtLeast(0))
                 shortcut.endIdx = shortcut.endIdx.coerceIn((shortcut.startIdx + 1).coerceAtMost(prev.points.lastIndex.coerceAtLeast(1)), prev.points.lastIndex.coerceAtLeast(1))
@@ -2654,7 +2654,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                             for (i in 0 until route.points.lastIndex) {
                                 val a = route.points[i]
                                 val b = route.points[i + 1]
-                                if (BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude) > 12.0) {
+                                if (RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude) > 12.0) {
                                     midpoints.add(MapMarker("mid_$i", MapMarkerKind.MIDPOINT_ADD, (a.latitude + b.latitude) * 0.5, (a.longitude + b.longitude) * 0.5, "+", i))
                                 }
                             }
@@ -2743,7 +2743,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     kind = MapMarkerKind.ALT_BADGE,
                     latitude = midPt.latitude,
                     longitude = midPt.longitude,
-                    label = BakCodec.formatDistance(cand.distanceMeters),
+                    label = RouteFormat.formatDistance(cand.distanceMeters),
                     index = idx,
                     selected = sel
                 )
@@ -2777,7 +2777,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             EditMode.ROUTE -> {
                 pushUndo(route)
                 if (routeWaypoints.isEmpty() && route.points.isNotEmpty()) {
-                    routeWaypoints = BakCodec.deriveWaypointsFromRoute(route, 12).toMutableList()
+                    routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
                 }
                 routeWaypoints.add(RouteWaypoint(lat, lon))
                 rebuildRouteFromWaypoints(route)
@@ -2791,10 +2791,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 when (shortcut.sub) {
                     ShortcutSubMode.PICK -> {
                         if (shortcut.activeHandle == 1) {
-                            val idx = BakCodec.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
+                            val idx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
                             shortcut.startIdx = idx
                         } else {
-                            val idx = BakCodec.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
+                            val idx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
                             shortcut.endIdx = idx
                         }
                         renderBottomDock()
@@ -2924,7 +2924,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             MapMarkerKind.MIDPOINT_ADD -> {
                 if (editActive && editMode == EditMode.VERTEX && marker.index in 0 until route.points.lastIndex) {
                     pushUndo(route)
-                    val newPt = RoutePoint(marker.latitude, marker.longitude, id = BakCodec.generateId())
+                    val newPt = RoutePoint(marker.latitude, marker.longitude, id = RouteOps.generateId())
                     route.points.add(marker.index + 1, newPt)
                     selectedVertexIdx = marker.index + 1
                     refreshWorkspaceAndMap()
@@ -2974,7 +2974,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when (marker.kind) {
             MapMarkerKind.SHORTCUT_1 -> {
                 val maxEnd = (shortcut.endIdx - 1).coerceAtLeast(0)
-                val newIdx = BakCodec.nearestIndexInRange(route.points, lat, lon, 0, maxEnd)
+                val newIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, maxEnd)
                 if (newIdx != shortcut.startIdx && now - lastLiveDragMs >= 32L) {
                     lastLiveDragMs = now
                     shortcut.activeHandle = 1
@@ -2984,7 +2984,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.SHORTCUT_2 -> {
                 val minStart = (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex)
-                val newIdx = BakCodec.nearestIndexInRange(route.points, lat, lon, minStart, route.points.lastIndex)
+                val newIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, minStart, route.points.lastIndex)
                 if (newIdx != shortcut.endIdx && now - lastLiveDragMs >= 32L) {
                     lastLiveDragMs = now
                     shortcut.activeHandle = 2
@@ -3031,7 +3031,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 } else if (route.points.isNotEmpty()) {
                     route.points[0].latitude = lat
                     route.points[0].longitude = lon
-                    BakCodec.syncRouteEndpoints(route)
+                    RouteOps.syncRouteEndpoints(route)
                     refreshWorkspaceAndMap()
                 }
             }
@@ -3044,7 +3044,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 } else if (route.points.size >= 2) {
                     route.points[route.points.lastIndex].latitude = lat
                     route.points[route.points.lastIndex].longitude = lon
-                    BakCodec.syncRouteEndpoints(route)
+                    RouteOps.syncRouteEndpoints(route)
                     refreshWorkspaceAndMap()
                 }
             }
@@ -3066,9 +3066,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     for (i in 0 until routeWaypoints.lastIndex) {
                         val a = routeWaypoints[i]
                         val b = routeWaypoints[i + 1]
-                        val d = BakCodec.haversineMeters(a.latitude, a.longitude, lat, lon) +
-                            BakCodec.haversineMeters(lat, lon, b.latitude, b.longitude) -
-                            BakCodec.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                        val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, lat, lon) +
+                            RouteGeometry.haversineMeters(lat, lon, b.latitude, b.longitude) -
+                            RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
                         if (d < bestScore) {
                             bestScore = d
                             bestInsert = i + 1
@@ -3083,17 +3083,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     pushUndo(route)
                     route.points[marker.index].latitude = lat
                     route.points[marker.index].longitude = lon
-                    BakCodec.syncRouteEndpoints(route)
+                    RouteOps.syncRouteEndpoints(route)
                     refreshWorkspaceAndMap()
                 }
             }
             MapMarkerKind.SHORTCUT_1 -> {
-                shortcut.startIdx = BakCodec.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
+                shortcut.startIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
                 renderBottomDock()
                 syncMapOverlays()
             }
             MapMarkerKind.SHORTCUT_2 -> {
-                shortcut.endIdx = BakCodec.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
+                shortcut.endIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
                 renderBottomDock()
                 syncMapOverlays()
             }
@@ -3152,7 +3152,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 pt.longitude = nLon
                 pt.stickTime = nStick
                 pt.name = nName
-                BakCodec.syncRouteEndpoints(route)
+                RouteOps.syncRouteEndpoints(route)
                 refreshWorkspaceAndMap()
             },
             onDelete = { deleteVertexAt(route, idx) },
@@ -3168,7 +3168,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         pushUndo(route)
         route.points.removeAt(idx)
         selectedVertexIdx = -1
-        BakCodec.syncRouteEndpoints(route)
+        RouteOps.syncRouteEndpoints(route)
         refreshWorkspaceAndMap()
         showUndoToast("Nöqtə #${idx + 1} silindi", route.id)
     }
@@ -3179,7 +3179,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         pushUndo(route)
         route.points = route.points.subList(0, idx + 1).toMutableList()
         selectedVertexIdx = idx
-        BakCodec.syncRouteEndpoints(route)
+        RouteOps.syncRouteEndpoints(route)
         refreshWorkspaceAndMap()
         showUndoToast("$removed nöqtə kəsildi", route.id)
     }
@@ -3198,7 +3198,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             },
             onCreateProfile = { name ->
                 val np = ProfileWorkspace(
-                    id = BakCodec.generateId(),
+                    id = RouteOps.generateId(),
                     name = name,
                     lastBakName = BakCodec.suggestedBakFilename(name)
                 )
@@ -3218,9 +3218,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val src = state.profiles.firstOrNull { it.id == profId } ?: return@showProfileManagerDialog
                 val dupName = "${src.name} (Kopya)"
                 val copy = src.copy(
-                    id = BakCodec.generateId(),
+                    id = RouteOps.generateId(),
                     name = dupName,
-                    routes = src.routes.map { r -> BakCodec.cloneRoute(r).apply { id = BakCodec.generateId(undoSequence.incrementAndGet()) } }.toMutableList(),
+                    routes = src.routes.map { r -> RouteOps.cloneRoute(r).apply { id = RouteOps.generateId(undoSequence.incrementAndGet()) } }.toMutableList(),
                     lastBakName = BakCodec.suggestedBakFilename(dupName),
                     lastBakUri = ""
                 )
@@ -3279,7 +3279,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onStartInteractiveNewRoute() {
         val prof = activeProfile()
-        val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}")
+        val newRoute = RouteOps.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}")
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
@@ -3295,10 +3295,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val lat = mapCanvas.centerLat
         val lon = mapCanvas.centerLon
         val pts = listOf(
-            RoutePoint(lat - 0.002, lon - 0.002, id = BakCodec.generateId(1), name = "Başlanğıc"),
-            RoutePoint(lat + 0.002, lon + 0.002, id = BakCodec.generateId(2), name = "Son")
+            RoutePoint(lat - 0.002, lon - 0.002, id = RouteOps.generateId(1), name = "Başlanğıc"),
+            RoutePoint(lat + 0.002, lon + 0.002, id = RouteOps.generateId(2), name = "Son")
         )
-        val newRoute = BakCodec.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}", pts)
+        val newRoute = RouteOps.createEmptyRoute("Yeni Marşrut ${prof.routes.size + 1}", pts)
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         openMapOverlay(fitToRoute = true)
@@ -3354,8 +3354,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onDuplicateRoute(routeId: String) {
         val src = findRoute(routeId) ?: return
-        val copy = BakCodec.cloneRoute(src).apply {
-            id = BakCodec.generateId(undoSequence.incrementAndGet())
+        val copy = RouteOps.cloneRoute(src).apply {
+            id = RouteOps.generateId(undoSequence.incrementAndGet())
             name = "${src.name} (Kopya)"
         }
         activeProfile().routes.add(0, copy)
@@ -3439,36 +3439,36 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             when (act) {
                 RouteToolAction.REVERSE -> {
                     pushUndo(route)
-                    val rev = BakCodec.reverseRoute(route)
+                    val rev = RouteOps.reverseRoute(route)
                     route.points = rev.points
                     route.waypoints = rev.waypoints
-                    BakCodec.syncRouteEndpoints(route)
+                    RouteOps.syncRouteEndpoints(route)
                     showToast("Marşrut əksinə çevrildi (B -> A)")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.DENSIFY -> {
                     pushUndo(route)
-                    route.points = BakCodec.densifyPoints(route.points, 30.0).toMutableList()
-                    BakCodec.syncRouteEndpoints(route)
+                    route.points = RouteGeometry.densifyPoints(route.points, 30.0).toMutableList()
+                    RouteOps.syncRouteEndpoints(route)
                     showToast("Sıxlaşdırıldı (${route.points.size} nöqtə)")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.SIMPLIFY -> {
                     pushUndo(route)
-                    route.points = BakCodec.simplifyPoints(route.points, 20.0).toMutableList()
-                    BakCodec.syncRouteEndpoints(route)
+                    route.points = RouteGeometry.simplifyPoints(route.points, 20.0).toMutableList()
+                    RouteOps.syncRouteEndpoints(route)
                     showToast("Sadələşdirildi (${route.points.size} nöqtə)")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.JITTER -> {
                     pushUndo(route)
-                    route.points = BakCodec.applyGpsJitter(route.points, 2.5).toMutableList()
+                    route.points = RouteGeometry.applyGpsJitter(route.points, 2.5).toMutableList()
                     showToast("GPS titrəyişi tətbiq edildi")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.NORMALIZE_WAYPOINTS -> {
                     pushUndo(route)
-                    route.waypoints = BakCodec.deriveWaypointsFromRoute(route, 12).toMutableList()
+                    route.waypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
                     showToast("Dayancaq nöqtələri yeniləndi (${route.waypoints?.size ?: 0})")
                     refreshWorkspaceAndMap()
                 }
@@ -3540,19 +3540,19 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onGoogleRoutesKeyChanged(key: String) {
-        state.ui.googleRoutesKey = BakCodec.sanitizeApiKey(key)
+        state.ui.googleRoutesKey = InputParsers.sanitizeApiKey(key)
         showToast("Google Routes açarı yadda saxlanıldı")
         refreshWorkspaceAndMap()
     }
 
     override fun onGeminiKeyChanged(key: String) {
-        state.ui.geminiKey = BakCodec.sanitizeApiKey(key)
+        state.ui.geminiKey = InputParsers.sanitizeApiKey(key)
         showToast("Gemini açarı yadda saxlanıldı")
         refreshWorkspaceAndMap()
     }
 
     override fun onVerifyGeminiKey(key: String, callback: (GeminiVerifyResult) -> Unit) {
-        val clean = BakCodec.sanitizeApiKey(key)
+        val clean = InputParsers.sanitizeApiKey(key)
         thread {
             val res = GeminiClient.verifyGeminiKey(clean)
             runOnUiThread { callback(res) }
@@ -3739,9 +3739,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val name = queryDisplayName(uri)
                 val bundle = when {
                     name.endsWith(".gpx", true) || text.trimStart().startsWith("<") ->
-                        ImportedBundle("routes", name, uri.toString(), BakCodec.parseGpxText(text, name))
+                        ImportedBundle("routes", name, uri.toString(), GpxGeoJsonCodec.parseGpxText(text, name))
                     name.endsWith(".geojson", true) || text.contains("\"FeatureCollection\"") ->
-                        ImportedBundle("routes", name, uri.toString(), BakCodec.parseGeoJsonText(text, name))
+                        ImportedBundle("routes", name, uri.toString(), GpxGeoJsonCodec.parseGeoJsonText(text, name))
                     else -> BakCodec.parseBakText(text, name, uri.toString())
                 }
                 if (bundle.routes.isEmpty()) {
@@ -3775,7 +3775,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             ImportMode.NEW_PROFILE -> {
                 val baseTitle = bundle.fileName.substringBeforeLast('.').ifBlank { "İdxal Profili" }
                 val np = ProfileWorkspace(
-                    id = BakCodec.generateId(),
+                    id = RouteOps.generateId(),
                     name = baseTitle,
                     header = bundle.header,
                     settings = bundle.settings,

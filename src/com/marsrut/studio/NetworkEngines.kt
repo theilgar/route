@@ -196,7 +196,7 @@ object NetworkEngines {
                     }
                 }
                 if (pts.size < 2) continue
-                val dist = r.optDouble("distance", BakCodec.coordsDistanceMeters(pts))
+                val dist = r.optDouble("distance", RouteGeometry.coordsDistanceMeters(pts))
                 val dur = r.optDouble("duration", 0.0)
                 val label = if (i == 0) "$modeTag Əsas" else "$modeTag Alt $i"
                 out.add(RouteCandidate(label = label, sourceName = "OSRM", distanceMeters = dist, durationSec = dur, coords = pts))
@@ -250,7 +250,7 @@ object NetworkEngines {
             RouteCandidate(
                 label = "Sıralı Dayancaq",
                 sourceName = "OSRM Trip",
-                distanceMeters = trip.optDouble("distance", BakCodec.coordsDistanceMeters(pts)),
+                distanceMeters = trip.optDouble("distance", RouteGeometry.coordsDistanceMeters(pts)),
                 durationSec = trip.optDouble("duration", 0.0),
                 coords = pts,
                 waypoints = reorderedWps
@@ -351,7 +351,7 @@ object NetworkEngines {
         for (i in 0 until legs.length()) {
             val shape = legs.optJSONObject(i)?.optString("shape", "") ?: ""
             if (shape.isBlank()) continue
-            val legPts = BakCodec.decodePolyline(shape, precision = 1e6)
+            val legPts = RouteGeometry.decodePolyline(shape, precision = 1e6)
             for (pt in legPts) {
                 val last = combined.lastOrNull()
                 if (last == null || abs(last.latitude - pt.latitude) > 1e-6 || abs(last.longitude - pt.longitude) > 1e-6) {
@@ -362,7 +362,7 @@ object NetworkEngines {
         if (combined.size < 2) return null
         val summary = trip.optJSONObject("summary")
         val distKm = summary?.optDouble("length", -1.0) ?: -1.0
-        val distM = if (distKm > 0.0) distKm * 1000.0 else BakCodec.coordsDistanceMeters(combined)
+        val distM = if (distKm > 0.0) distKm * 1000.0 else RouteGeometry.coordsDistanceMeters(combined)
         val durS = summary?.optDouble("time", 0.0) ?: 0.0
         return Triple(combined, distM, durS)
     }
@@ -378,7 +378,7 @@ object NetworkEngines {
         strategy: RouteStrategy,
         wantAlternatives: Boolean = true
     ): List<RouteCandidate> {
-        val cleanKey = BakCodec.sanitizeApiKey(apiKey)
+        val cleanKey = InputParsers.sanitizeApiKey(apiKey)
         if (cleanKey.isBlank()) throw ApiServiceException("Google Routes API açarı boşdur", isAuthError = true)
         if (waypoints.size < 2 || profile == TransportProfile.STRAIGHT) return emptyList()
 
@@ -448,9 +448,9 @@ object NetworkEngines {
                 val r = routesArr.optJSONObject(i) ?: continue
                 val encoded = r.optJSONObject("polyline")?.optString("encodedPolyline", "") ?: ""
                 if (encoded.isBlank()) continue
-                val pts = BakCodec.decodePolyline(encoded, precision = 1e5)
+                val pts = RouteGeometry.decodePolyline(encoded, precision = 1e5)
                 if (pts.size < 2) continue
-                val dist = r.optDouble("distanceMeters", BakCodec.coordsDistanceMeters(pts))
+                val dist = r.optDouble("distanceMeters", RouteGeometry.coordsDistanceMeters(pts))
                 val durStr = r.optString("duration", "0s").trimEnd('s')
                 val durS = durStr.toDoubleOrNull() ?: 0.0
 
@@ -498,7 +498,7 @@ object NetworkEngines {
         if (waypoints.size < 2) return waypoints
         if (profile == TransportProfile.STRAIGHT) return waypoints
 
-        val cleanGoogle = BakCodec.sanitizeApiKey(googleKey)
+        val cleanGoogle = InputParsers.sanitizeApiKey(googleKey)
         if (routeEngine == "google" && cleanGoogle.isNotBlank()) {
             try {
                 val google = fetchGoogleRoutesCandidates(cleanGoogle, waypoints, profile, RouteStrategy.FASTEST, wantAlternatives = false)
@@ -546,7 +546,7 @@ object NetworkEngines {
         for (frac in checkFractions) {
             val idxA = ((a.coords.size - 1) * frac).roundToInt().coerceIn(0, a.coords.lastIndex)
             val pa = a.coords[idxA]
-            val nearDist = BakCodec.minDistToCoordsMeters(b.coords, pa.latitude, pa.longitude)
+            val nearDist = RouteGeometry.minDistToCoordsMeters(b.coords, pa.latitude, pa.longitude)
             if (nearDist > maxSepMeters) maxSepMeters = nearDist
         }
         return maxSepMeters < 45.0
@@ -561,11 +561,11 @@ object NetworkEngines {
     ): List<RouteCandidate> {
         if (waypoints.size < 2) return emptyList()
         if (profile == TransportProfile.STRAIGHT) {
-            val d = BakCodec.coordsDistanceMeters(waypoints)
+            val d = RouteGeometry.coordsDistanceMeters(waypoints)
             return listOf(RouteCandidate("Düz xətt", "Straight", d, d / 8.0, waypoints))
         }
 
-        val cleanGoogle = BakCodec.sanitizeApiKey(googleKey)
+        val cleanGoogle = InputParsers.sanitizeApiKey(googleKey)
         val wantGoogle = cleanGoogle.isNotBlank() && (routeEngine == "google" || routeEngine == "auto")
         val wantOsrm = routeEngine != "valhalla" && routeEngine != "google"
         val wantValhalla = routeEngine != "osrm" && routeEngine != "google"
@@ -627,7 +627,7 @@ object NetworkEngines {
         if (trimmed.isBlank()) return emptyList()
 
         val out = mutableListOf<SearchResultItem>()
-        BakCodec.parseCoordInput(trimmed)?.let { (lat, lon) ->
+        InputParsers.parseCoordInput(trimmed)?.let { (lat, lon) ->
             val label = "Koordinat: %.5f, %.5f".format(lat, lon)
             out.add(SearchResultItem(title = label, shortName = "Koordinat", latitude = lat, longitude = lon))
         }
@@ -656,7 +656,7 @@ object NetworkEngines {
     fun geocodeAiWaypoint(query: String, nearLat: Double? = null, nearLon: Double? = null): RouteWaypoint? {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return null
-        BakCodec.parseCoordInput(trimmed)?.let { (lat, lon) ->
+        InputParsers.parseCoordInput(trimmed)?.let { (lat, lon) ->
             return RouteWaypoint(lat, lon, trimmed)
         }
         val enc = urlEncode(trimmed)
@@ -781,7 +781,7 @@ object GeminiClient {
     }
 
     fun discoverGeminiModels(apiKey: String): List<String> {
-        val cleanKey = BakCodec.sanitizeApiKey(apiKey)
+        val cleanKey = InputParsers.sanitizeApiKey(apiKey)
         if (cleanKey.isBlank()) throw ApiServiceException("Gemini API açarı boşdur", isAuthError = true)
 
         val encKey = URLEncoder.encode(cleanKey, StandardCharsets.UTF_8.name())
@@ -824,7 +824,7 @@ object GeminiClient {
     }
 
     fun verifyGeminiKey(apiKey: String): GeminiVerifyResult {
-        val cleanKey = BakCodec.sanitizeApiKey(apiKey)
+        val cleanKey = InputParsers.sanitizeApiKey(apiKey)
         if (cleanKey.isBlank()) {
             return GeminiVerifyResult(ok = false, messageAz = "Gemini API açarı daxil edilməyib.")
         }
@@ -884,7 +884,7 @@ object GeminiClient {
         baseLat: Double,
         baseLon: Double
     ): AiPlanResult {
-        val cleanKey = BakCodec.sanitizeApiKey(apiKey)
+        val cleanKey = InputParsers.sanitizeApiKey(apiKey)
         if (cleanKey.isBlank()) throw ApiServiceException("Gemini API açarı boşdur.", isAuthError = true)
         if (userPrompt.isBlank()) throw ApiServiceException("Sorğu mətni boş ola bilməz.")
 
@@ -1006,13 +1006,13 @@ object GeminiClient {
                 RoutePoint(
                     latitude = c.latitude,
                     longitude = c.longitude,
-                    id = BakCodec.generateId(idx),
+                    id = RouteOps.generateId(idx),
                     name = if (idx == 0) resolvedWps.first().name else if (idx == snappedCoords.lastIndex) resolvedWps.last().name else ""
                 )
             }
-            val model = BakCodec.createEmptyRoute(rName, routePoints, idOffset = i * 10)
+            val model = RouteOps.createEmptyRoute(rName, routePoints, idOffset = i * 10)
             model.waypoints = resolvedWps.toMutableList()
-            BakCodec.syncRouteEndpoints(model)
+            RouteOps.syncRouteEndpoints(model)
             builtRoutes.add(model)
         }
 
