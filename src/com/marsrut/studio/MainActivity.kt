@@ -78,7 +78,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     // Background requests, one channel per kind: a newer request drops the older one's result.
     private val searchTask = LatestTask { !isDestroyed }
-    private val optPreviewTask = LatestTask { !isDestroyed }
     private val navPlanTask = LatestTask { !isDestroyed }
     private val moveAToBTask = LatestTask { !isDestroyed }
     private val routeRebuildTask = LatestTask { !isDestroyed }
@@ -211,6 +210,21 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var dock: DockMode = DockMode.RouteCard
     private val editorMode: EditMode? get() = (dock as? DockMode.Editor)?.mode
     private val dockKit by lazy { DockKit(this) { palette } }
+    private val dockHost = object : DockHost {
+        override val activity: Activity get() = this@MainActivity
+        override val kit: DockKit get() = dockKit
+        override var dock: DockMode
+            get() = this@MainActivity.dock
+            set(value) { this@MainActivity.dock = value }
+        override val state: AppState get() = this@MainActivity.state
+        override val undo: UndoHistory get() = this@MainActivity.undo
+        override fun selectedRoute(): RouteModel? = this@MainActivity.selectedRoute()
+        override fun renderDock() = renderBottomDock()
+        override fun syncOverlays() = syncMapOverlays()
+        override fun refreshWorkspaceAndMap() = this@MainActivity.refreshWorkspaceAndMap()
+        override fun showToast(msg: String, isError: Boolean) = this@MainActivity.showToast(msg, isError)
+    }
+    private val optimal = OptimalPreviewController(dockHost)
     private var routeTransport = TransportProfile.CAR
     private var routeWaypoints = mutableListOf<RouteWaypoint>()
     private var selectedVertexIdx = -1
@@ -224,10 +238,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         set(value) {
             if (!value && dock is DockMode.Editor) dock = DockMode.RouteCard
         }
-    /** The optimal preview's data. Assigning it leaves the preview if the dock shows it, so assign before setting [dock]. */
-    private var optPreview = OptPreviewState()
+    /** The optimal preview's data, which [optimal] owns. Assigning it leaves the preview if the dock shows it. */
+    private var optPreview: OptPreviewState
+        get() = optimal.preview
         set(value) {
-            field = value
+            optimal.preview = value
             if (dock == DockMode.OptimalPreview) dock = DockMode.RouteCard
         }
     private var navPlan = NavPlanState()
@@ -326,7 +341,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
             dock == DockMode.NavPlanner -> exitNavPlannerMode()
             dock is DockMode.Editor -> exitEditorMode()
-            dock == DockMode.OptimalPreview -> cancelOptimalPreview()
+            dock == DockMode.OptimalPreview -> optimal.cancel()
             mapOpen -> closeMapOverlay()
             workspaceScreens.exitLocationBatchModeIfActive(state) -> {}
             workspaceScreens.exitBatchModeIfActive(state) -> {}
@@ -575,7 +590,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun closeMapOverlay() {
         if (::mapCanvas.isInitialized) mapCanvas.removeCallbacks(viewportSyncRunnable)
         hideKeyboard()
-        optPreview = OptPreviewState()
         dock = DockMode.RouteCard
         navPlan.pickTarget = MapPickTarget.NONE
         navPlan.pendingAddPoint = null
@@ -837,7 +851,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when {
             mode == DockMode.NavPlanner -> buildNavPlannerDockContent(card, palette)
             mode is DockMode.Editor && route != null -> buildEditorDockContent(card, palette, route, mode.mode)
-            mode == DockMode.OptimalPreview && route != null -> buildOptimalPreviewContent(card, palette, route)
+            mode == DockMode.OptimalPreview && route != null -> optimal.buildDock(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
             else -> {
                 card.addView(UiKit.makeText(this, "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun", TextSize.SMALL, palette.textMuted).apply {
@@ -993,7 +1007,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         row2.addView(UiKit.makeChipButton(this, palette, "Daha çox", AppIcon.MORE, palette.cardElevated, palette.text, palette.border, 12f, 12f, 8f, 13f) {
             val actions = mutableListOf(
                 UiKit.SheetAction(AppIcon.BRANCH, "A → B Get", "İki ünvan arasında marşrut planla") { onOpenNavPlanner() },
-                UiKit.SheetAction(AppIcon.BOLT, "Optimal", "Daha qısa yol variantlarına bax", palette.info) { startOptimalPreview(route) }
+                UiKit.SheetAction(AppIcon.BOLT, "Optimal", "Daha qısa yol variantlarına bax", palette.info) { optimal.start(route) }
             )
             if (!isActive) {
                 actions.add(UiKit.SheetAction(AppIcon.CHECK, "Seçilmiş Et", "Başlanğıc seçimi kimi işarələ (işə salmır)") { onSetActiveRoute(route.id) })
@@ -1072,140 +1086,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     // ---------------------------------------------------------------------
-    // Whole-Route Optimal Preview Panel
-    // ---------------------------------------------------------------------
-
-    private fun startOptimalPreview(route: RouteModel) {
-        val wps = RouteGeometry.deriveWaypointsFromRoute(route, maxHandles = 10)
-        if (wps.size < 2) {
-            showToast("Optimal hesablama üçün ən az 2 nöqtə lazımdır", isError = true)
-            return
-        }
-        optPreview = OptPreviewState(
-            routeId = route.id,
-            strategy = RouteStrategy.FASTEST,
-            waypoints = wps
-        )
-        dock = DockMode.OptimalPreview
-        routeTransport = TransportProfile.CAR
-        renderBottomDock()
-        fetchOptimalPreviewCandidates()
-    }
-
-    private fun fetchOptimalPreviewCandidates() {
-        val route = selectedRoute() ?: return
-        val wps = optPreview.waypoints
-        val strat = optPreview.strategy
-        val prof = routeTransport
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        optPreview.loading = true
-        renderBottomDock()
-
-        optPreviewTask.launch({
-            NetworkEngines.computeOptimalCandidates(
-                waypoints = wps,
-                profile = prof,
-                strategy = strat,
-                googleKey = googleKey,
-                routeEngine = engine
-            )
-        }, recover = { emptyList() }) { cands ->
-            if (dock != DockMode.OptimalPreview || optPreview.routeId != route.id) return@launch
-            optPreview.loading = false
-            optPreview.candidates = cands
-            optPreview.selectedIdx = 0
-            renderBottomDock()
-            syncMapOverlays()
-        }
-    }
-
-    private fun buildOptimalPreviewContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        val hdr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        hdr.addView(UiKit.makeText(this, "Optimal Marşrut Seçimi", TextSize.TITLE, palette.text, bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        hdr.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 10f, 6f, 12f) {
-            cancelOptimalPreview()
-        })
-        box.addView(hdr)
-
-        // Strategy row
-        val stratScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val stratRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
-        val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
-        for (st in RouteStrategy.values()) {
-            val sel = optPreview.strategy == st
-            stratRow.addView(UiKit.makeChipButton(
-                this, palette, st.labelAz, null,
-                if (sel) palette.accent else palette.cardElevated, if (sel) UiKit.WHITE else palette.text, if (sel) 0 else palette.border,
-                10f, 11f, 6f, 12f
-            ) {
-                optPreview.strategy = st
-                fetchOptimalPreviewCandidates()
-            }, gap)
-        }
-        stratScroll.addView(stratRow)
-        box.addView(stratScroll)
-
-        // Candidate cards
-        val origDist = RouteGeometry.routeDistanceMeters(route)
-        if (optPreview.loading) {
-            box.addView(UiKit.makeText(this, "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır...", TextSize.SMALL, palette.info).apply {
-                setPadding(0, dp(10f), 0, dp(8f))
-            })
-        } else if (optPreview.candidates.isEmpty()) {
-            box.addView(UiKit.makeText(this, "Alternativ tapılmadı. İnternet bağlantısını və ya strategiyanı yoxlayın.", TextSize.SMALL, palette.danger).apply {
-                setPadding(0, dp(10f), 0, dp(8f))
-            })
-        } else {
-            val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-            val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10f), 0, 0) }
-            optPreview.candidates.forEachIndexed { idx, cand ->
-                val sel = idx == optPreview.selectedIdx
-                val diff = cand.distanceMeters - origDist
-                val diffStr = if (diff <= -5) " (-${RouteFormat.formatDistance(-diff)})" else if (diff >= 5) " (+${RouteFormat.formatDistance(diff)})" else ""
-                cRow.addView(UiKit.makeChipButton(
-                    this, palette, "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)}$diffStr", null,
-                    if (sel) palette.info else palette.cardElevated,
-                    if (sel) UiKit.WHITE else palette.text,
-                    if (sel) 0 else palette.border, 10f, 11f, 7f, 12f
-                ) {
-                    optPreview.selectedIdx = idx
-                    renderBottomDock()
-                    syncMapOverlays()
-                }, gap)
-            }
-            cScroll.addView(cRow)
-            box.addView(cScroll)
-
-            val btnApply = UiKit.makeChipButton(
-                this, palette, "Seçilən Yolu Tətbiq Et", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 12f, 14f, 10f, 13.5f
-            ) {
-                val chosen = optPreview.candidates.getOrNull(optPreview.selectedIdx) ?: return@makeChipButton
-                undo.push(route)
-                route.points = chosen.coords.mapIndexed { i, c ->
-                    RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(i), name = c.name)
-                }.toMutableList()
-                route.waypoints = (chosen.waypoints ?: optPreview.waypoints).toMutableList()
-                RouteOps.syncRouteEndpoints(route)
-                optPreview = OptPreviewState()
-                dock = DockMode.RouteCard
-                showToast("Optimal marşrut tətbiq edildi")
-                refreshWorkspaceAndMap()
-            }
-            box.addView(btnApply, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) })
-        }
-    }
-
-    private fun cancelOptimalPreview() {
-        optPreview = OptPreviewState()
-        dock = DockMode.RouteCard
-        renderBottomDock()
-        syncMapOverlays()
-    }
-
-    // ---------------------------------------------------------------------
     // Fixed A -> Destination B Navigation Planner ("A → B Ünvana Get")
     // ---------------------------------------------------------------------
 
@@ -1228,7 +1108,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onOpenNavPlanner() {
-        optPreview = OptPreviewState()
         searchPin = null
         if (!mapOpen) mapOpenedDirectlyForNav = true
         dock = DockMode.NavPlanner
@@ -1252,7 +1131,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) {
-        optPreview = OptPreviewState()
         searchPin = null
         dock = DockMode.NavPlanner
         navPlan.holdAtA = true
@@ -1263,7 +1141,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) {
-        optPreview = OptPreviewState()
         searchPin = null
         dock = DockMode.NavPlanner
         navPlan.holdAtA = prefsStore.isNavHoldAtA()
@@ -1550,7 +1427,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 completeSimplePickA(lat, lon, label, startNow)
             },
             onPickFromMap = { prefillLabel, startNow ->
-                optPreview = OptPreviewState()
                 searchPin = null
                 mapOpenedDirectlyForNav = !mapOpen
                 dock = DockMode.NavPlanner
@@ -1594,7 +1470,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 executeMoveSimpleAToB(aLat, aLon, cleanA, bLat, bLon, bLabel, profile)
             },
             onPickBFromMap = { profile ->
-                optPreview = OptPreviewState()
                 searchPin = null
                 mapOpenedDirectlyForNav = !mapOpen
                 dock = DockMode.NavPlanner
@@ -1646,7 +1521,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
-        optPreview = OptPreviewState()
         searchPin = null
         mapOpenedDirectlyForNav = !mapOpen
         dock = DockMode.NavPlanner
@@ -2057,7 +1931,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun enterEditorMode(mode: EditMode) {
         val route = selectedRoute() ?: return
-        optPreview = OptPreviewState()
         dock = DockMode.Editor(mode)
         selectedVertexIdx = -1
 
@@ -2516,7 +2389,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun syncMapOverlays() {
         val route = selectedRoute()
         val o = MapOverlayBuilder.build(
-            route, dock, navPlan, routeWaypoints, selectedVertexIdx, shortcut, optPreview,
+            route, dock, navPlan, routeWaypoints, selectedVertexIdx, shortcut, optimal.preview,
             myLocation, teleportPin, searchPin, mapCanvas.zoom
         ) { points, waypoints -> mapCanvas.computeVisibleReshapeHandles(points, waypoints, maxHandles = 5) }
         mapCanvas.setLiveCursorTarget(
@@ -2896,11 +2769,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 syncMapOverlays()
             }
         } else if (dock == DockMode.OptimalPreview) {
-            if (candidateIndex in optPreview.candidates.indices) {
-                optPreview.selectedIdx = candidateIndex
-                renderBottomDock()
-                syncMapOverlays()
-            }
+            optimal.selectCandidate(candidateIndex)
         } else if (dock == DockMode.NavPlanner) {
             if (candidateIndex in navPlan.candidates.indices) {
                 navPlan.selectedIdx = candidateIndex
@@ -3030,7 +2899,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (route != null) {
             onOpenMapForRoute(route.id)
         } else {
-            optPreview = OptPreviewState()
             dock = DockMode.RouteCard
             navPlan.pickTarget = MapPickTarget.NONE
             openMapOverlay(fitToRoute = false)
@@ -3039,7 +2907,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onOpenMapForRoute(routeId: String) {
         activeProfile().selectedRouteId = routeId
-        optPreview = OptPreviewState()
         dock = DockMode.RouteCard
         navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
@@ -3047,7 +2914,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onOpenMapForShortcut(routeId: String) {
         activeProfile().selectedRouteId = routeId
-        optPreview = OptPreviewState()
         leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
