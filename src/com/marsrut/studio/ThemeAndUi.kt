@@ -496,6 +496,11 @@ class VectorIconDrawable(
         canvas.restore()
     }
 
+    override fun setTint(tintColor: Int) {
+        this.tintColor = tintColor
+        invalidateSelf()
+    }
+
     override fun setAlpha(alpha: Int) {
         strokePaint.alpha = alpha
         fillPaint.alpha = alpha
@@ -971,6 +976,120 @@ object UiKit {
                 postDelayed({ onChanged(next) }, 180L)
             }
         }
+    }
+
+    /** One entry of [showActionSheet]. */
+    data class SheetAction(
+        val icon: AppIcon,
+        val title: String,
+        val subtitle: String = "",
+        val tint: Int? = null,
+        val onClick: () -> Unit
+    )
+
+    /** Bottom sheet listing secondary actions as icon rows; tapping a row dismisses and runs it. */
+    fun showActionSheet(ctx: Context, palette: ThemePalette, title: String, subtitle: String?, actions: List<SheetAction>) {
+        lateinit var dlg: Dialog
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(makeModalHeader(ctx, palette, title, subtitle), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10f) })
+        val list = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBox(ctx, palette.card, RADIUS_MD + 4f, palette.border, 1f)
+            setPadding(dp(ctx, 4f), dp(ctx, 6f), dp(ctx, 4f), dp(ctx, 6f))
+        }
+        actions.forEachIndexed { i, a ->
+            if (i > 0) list.addView(makeDivider(ctx, palette, 2f))
+            list.addView(makeSettingsRow(ctx, palette, a.icon, a.title, a.subtitle, "", a.tint ?: palette.accent, true) {
+                dlg.dismiss()
+                a.onClick()
+            })
+        }
+        box.addView(list)
+        dlg = createBottomSheet(ctx, palette, box)
+        dlg.show()
+    }
+
+    /**
+     * Connected pill of equal-width segments with a sliding gradient indicator.
+     * [onSelect] fires after the slide so a following UI rebuild does not cut the animation.
+     */
+    fun makeSegmentedControl(
+        ctx: Context,
+        palette: ThemePalette,
+        items: List<Pair<AppIcon, String>>,
+        selectedIdx: Int,
+        onSelect: (Int) -> Unit
+    ): FrameLayout {
+        val pad = dp(ctx, 3f)
+        val labels = ArrayList<TextView>()
+        val icons = ArrayList<VectorIconDrawable>()
+        var current = selectedIdx.coerceIn(0, items.size - 1)
+        val indicator = View(ctx).apply {
+            background = gradientBox(ctx, palette.accent, RADIUS_PILL)
+            applyShadow(this, palette.accent, 2f)
+        }
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val root = object : FrameLayout(ctx) {
+            override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+                super.onSizeChanged(w, h, ow, oh)
+                val segW = (w - pad * 2) / items.size
+                // Resize the indicator outside the current layout pass.
+                post {
+                    indicator.layoutParams = LayoutParams(segW, h - pad * 2).apply { leftMargin = pad; topMargin = pad }
+                    indicator.translationX = (segW * current).toFloat()
+                }
+            }
+        }
+        root.background = roundBox(ctx, palette.cardElevated, RADIUS_PILL, palette.border, 1f)
+        root.minimumHeight = dp(ctx, HEIGHT_LG)
+        root.addView(indicator, FrameLayout.LayoutParams(0, 0))
+        root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            setMargins(pad, pad, pad, pad)
+        })
+
+        fun paint(sel: Int) {
+            labels.forEachIndexed { i, tv ->
+                val c = if (i == sel) WHITE else palette.textMuted
+                tv.setTextColor(c)
+                tv.typeface = Typeface.create("sans-serif-medium", if (i == sel) Typeface.BOLD else Typeface.NORMAL)
+                icons[i].setTint(c)
+            }
+        }
+
+        items.forEachIndexed { i, (ic, label) ->
+            val iconSz = dp(ctx, 16f)
+            val d = VectorIconDrawable(ic, palette.textMuted, 2.1f).apply { setBounds(0, 0, iconSz, iconSz) }
+            icons.add(d)
+            val tv = TextView(ctx).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                setCompoundDrawablesRelative(d, null, null, null)
+                compoundDrawablePadding = dp(ctx, 6f)
+                setPadding(dp(ctx, 8f), 0, dp(ctx, 8f), 0)
+                isClickable = true
+                isFocusable = true
+                background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, WHITE, RADIUS_PILL))
+                setOnClickListener {
+                    if (i == current) return@setOnClickListener
+                    current = i
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    paint(i)
+                    val segW = (root.width - pad * 2) / items.size
+                    indicator.animate().translationX((segW * i).toFloat()).setDuration(180L)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                    root.postDelayed({ onSelect(i) }, 190L)
+                }
+            }
+            labels.add(tv)
+            row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }
+        paint(current)
+        return root
     }
 
     /** Creates an edge-to-edge bottom sheet Dialog styled cleanly with the current theme. */

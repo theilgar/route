@@ -931,31 +931,26 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }, r1LastLp)
         box.addView(row1)
 
-        // Row 2: Route Editor & Analysis Tools
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        // Row 2: primary "edit" action + overflow sheet for the secondary route tools
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
-        row2.addView(UiKit.makeChipButton(this, palette, "A → B Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent, 10f, 10f, 6.5f, 12f) {
-            onOpenNavPlanner()
-        }, lp)
-        row2.addView(UiKit.makeChipButton(this, palette, "Redaktə", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6.5f, 12f) {
+        row2.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 12f, 12f, 8f, 13f) {
             enterEditorMode(EditMode.ROUTE)
-        }, lp)
-        row2.addView(UiKit.makeChipButton(this, palette, "Optimal", AppIcon.BOLT, palette.infoSoft, palette.info, palette.info, 10f, 10f, 6.5f, 12f) {
-            startOptimalPreview(route)
-        }, lp)
-        if (!isActive) {
-            row2.addView(UiKit.makeChipButton(this, palette, "Standart et", AppIcon.CHECK, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
-                onSetActiveRoute(route.id)
-            }, lp)
-        }
-        row2.addView(UiKit.makeChipButton(this, palette, "Alətlər", AppIcon.TOOLS, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6.5f, 12f) {
-            openToolsForRoute(route)
-        })
-        scroll.addView(row2)
-        box.addView(scroll)
+        }, LinearLayout.LayoutParams(0, UiKit.dp(this, UiKit.HEIGHT_LG), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) })
+        row2.addView(UiKit.makeChipButton(this, palette, "Daha çox", AppIcon.MORE, palette.cardElevated, palette.text, palette.border, 12f, 12f, 8f, 13f) {
+            val actions = mutableListOf(
+                UiKit.SheetAction(AppIcon.BRANCH, "A → B Get", "İki ünvan arasında marşrut planla") { onOpenNavPlanner() },
+                UiKit.SheetAction(AppIcon.BOLT, "Optimal", "Daha qısa yol variantlarına bax", palette.info) { startOptimalPreview(route) }
+            )
+            if (!isActive) {
+                actions.add(UiKit.SheetAction(AppIcon.CHECK, "Standart et", "Bu marşrutu seçilmiş et") { onSetActiveRoute(route.id) })
+            }
+            actions.add(UiKit.SheetAction(AppIcon.TOOLS, "Alətlər", "Əks çevir, sıxlaşdır, sadələşdir, adını dəyiş", palette.textMuted) { openToolsForRoute(route) })
+            UiKit.showActionSheet(this, palette, route.name, "Marşrut əməliyyatları", actions)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this, UiKit.HEIGHT_LG)))
+        box.addView(row2)
     }
 
     private fun buildLiveSimBanner(palette: ThemePalette): LinearLayout {
@@ -2223,36 +2218,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val undoCnt = undoStacks[route.id]?.size ?: 0
         val canStepUndo = undoCnt > 0 || (editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty())
 
-        // Top Bar: Mode Pills + Undo + Done
+        // Header: title + Undo + Done
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val modeScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
-        }
-        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val modeGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
-
-        val modes = listOf(
-            Triple(EditMode.ROUTE, AppIcon.ROUTES, "Yol Çək"),
-            Triple(EditMode.VERTEX, AppIcon.POINTS, "Nöqtələr"),
-            Triple(EditMode.SHORTCUT, AppIcon.BRANCH, "Qısalt / Alt")
-        )
-        for ((m, ic, lbl) in modes) {
-            val sel = editMode == m
-            modeRow.addView(UiKit.makeChipButton(
-                this, palette, lbl, ic,
-                if (sel) palette.accent else palette.cardElevated,
-                if (sel) 0xFFFFFFFF.toInt() else palette.text,
-                if (sel) 0 else palette.border, 10f, 10f, 6f, 12f
-            ) {
-                enterEditorMode(m)
-            }, modeGap)
-        }
-        modeScroll.addView(modeRow)
-        topRow.addView(modeScroll)
+        topRow.addView(TextView(this).apply {
+            text = "Redaktor"
+            setTextColor(palette.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         topRow.addView(UiKit.makeChipButton(
             this, palette, if (undoCnt > 0) "Geri al ($undoCnt)" else "Geri al", AppIcon.UNDO,
@@ -2269,6 +2245,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             exitEditorMode()
         })
         box.addView(topRow)
+
+        val modes = listOf(EditMode.ROUTE, EditMode.VERTEX, EditMode.SHORTCUT)
+        box.addView(UiKit.makeSegmentedControl(
+            this, palette,
+            listOf(AppIcon.ROUTES to "Yol Çək", AppIcon.POINTS to "Nöqtələr", AppIcon.BRANCH to "Qısalt"),
+            modes.indexOf(editMode).coerceAtLeast(0)
+        ) { i ->
+            enterEditorMode(modes[i])
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, UiKit.HEIGHT_LG)).apply {
+            topMargin = UiKit.dp(this@MainActivity, 10f)
+        })
 
         box.addView(UiKit.makeDivider(this, palette, 8f))
 
