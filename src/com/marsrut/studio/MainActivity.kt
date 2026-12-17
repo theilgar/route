@@ -3581,14 +3581,42 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onDeleteRoute(routeId: String) {
-        val prof = activeProfile()
+        // Immediate delete (swipe or card menu); the toast's "Geri al" restores it.
         val route = findRoute(routeId) ?: return
-        UiKit.showConfirmDialog(this, ThemePalette.of(state.ui.theme), "Marşrutu sil?", "\"${route.name}\" silinəcək.", "Sil", true) {
-            prof.routes.removeAll { it.id == routeId }
-            undoStacks.remove(routeId)
-            if (prof.selectedRouteId == routeId) prof.selectedRouteId = prof.routes.firstOrNull()?.id
-            if (prof.activeRouteId == routeId) prof.activeRouteId = prof.routes.firstOrNull()?.id
-            refreshWorkspaceAndMap()
+        removeRoutesWithUndo(listOf(routeId), "\"${route.name}\" silindi")
+    }
+
+    /**
+     * Removes [ids] from the active profile and offers a "Geri al" toast that puts the routes back
+     * at their original positions, together with their edit history and selection state.
+     */
+    private fun removeRoutesWithUndo(ids: List<String>, message: String) {
+        val prof = activeProfile()
+        val removed = prof.routes.withIndex().filter { ids.contains(it.value.id) }.map { it.index to it.value }
+        if (removed.isEmpty()) return
+        val savedStacks = ids.associateWith { undoStacks[it] }
+        val prevSelected = prof.selectedRouteId
+        val prevActive = prof.activeRouteId
+
+        prof.routes.removeAll { ids.contains(it.id) }
+        ids.forEach { undoStacks.remove(it) }
+        if (!prof.routes.any { it.id == prof.selectedRouteId }) prof.selectedRouteId = prof.routes.firstOrNull()?.id
+        if (!prof.routes.any { it.id == prof.activeRouteId }) prof.activeRouteId = prof.routes.firstOrNull()?.id
+        refreshWorkspaceAndMap()
+
+        runOnUiThread {
+            toastOverlay.show(message, ThemePalette.of(state.ui.theme), actionLabel = "Geri al") {
+                if (activeProfile() !== prof) return@show
+                // Ascending original indices, so each insert lands where it was.
+                for ((i, r) in removed) {
+                    if (prof.routes.none { it.id == r.id }) prof.routes.add(i.coerceAtMost(prof.routes.size), r)
+                }
+                savedStacks.forEach { (id, stack) -> if (stack != null) undoStacks[id] = stack }
+                prof.selectedRouteId = prevSelected
+                prof.activeRouteId = prevActive
+                refreshWorkspaceAndMap()
+                showToast(if (removed.size == 1) "Marşrut bərpa olundu" else "${removed.size} marşrut bərpa olundu")
+            }
         }
     }
 
@@ -3611,12 +3639,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onDeleteBatch(selectedIds: List<String>) {
         if (selectedIds.isEmpty()) return
         UiKit.showConfirmDialog(this, ThemePalette.of(state.ui.theme), "Seçilmişləri sil?", "${selectedIds.size} marşrut silinəcək.", "Sil", true) {
-            val prof = activeProfile()
-            prof.routes.removeAll { selectedIds.contains(it.id) }
-            selectedIds.forEach { undoStacks.remove(it) }
-            if (!prof.routes.any { it.id == prof.selectedRouteId }) prof.selectedRouteId = prof.routes.firstOrNull()?.id
-            if (!prof.routes.any { it.id == prof.activeRouteId }) prof.activeRouteId = prof.routes.firstOrNull()?.id
-            refreshWorkspaceAndMap()
+            removeRoutesWithUndo(selectedIds, "${selectedIds.size} marşrut silindi")
         }
     }
 

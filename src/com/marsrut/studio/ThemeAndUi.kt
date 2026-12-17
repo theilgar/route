@@ -978,6 +978,109 @@ object UiKit {
         }
     }
 
+    /**
+     * Wraps [card] so dragging it left reveals a red "Sil" backdrop; releasing past 35% of the width
+     * slides it out and calls [onDelete]. Taps and long-presses keep working, and the card keeps its
+     * press-spring feedback (this listener replaces [attachPressSpring] on the card).
+     */
+    fun wrapSwipeToDelete(ctx: Context, palette: ThemePalette, card: View, onDelete: () -> Unit): FrameLayout {
+        val holder = FrameLayout(ctx)
+        val backdrop = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            background = gradientBox(ctx, palette.danger, RADIUS_MD + 2f)
+            setPadding(0, 0, dp(ctx, 22f), 0)
+            alpha = 0f
+            addView(ImageView(ctx).apply {
+                setImageDrawable(VectorIconDrawable(AppIcon.TRASH, WHITE, 2.2f))
+            }, LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)).apply { marginEnd = dp(ctx, 7f) })
+            addView(TextView(ctx).apply {
+                text = "Sil"
+                setTextColor(WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            })
+        }
+        holder.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        holder.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var dragging = false
+        var armed = false
+        card.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    dragging = false
+                    armed = false
+                    v.animate().cancel()
+                    v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(90L).setInterpolator(DecelerateInterpolator()).start()
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!dragging && dx < -slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                        dragging = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        v.animate().cancel()
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                    }
+                    if (dragging) {
+                        val w = v.width.coerceAtLeast(1)
+                        v.translationX = minOf(0f, dx)
+                        backdrop.alpha = (kotlin.math.abs(v.translationX) / (w * 0.3f)).coerceIn(0f, 1f)
+                        val nowArmed = kotlin.math.abs(v.translationX) > w * 0.35f
+                        if (nowArmed != armed) {
+                            armed = nowArmed
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        }
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        val w = v.width.toFloat()
+                        if (ev.actionMasked == MotionEvent.ACTION_UP && armed) {
+                            v.animate().translationX(-w).alpha(0f).setDuration(160L)
+                                .setInterpolator(DecelerateInterpolator()).withEndAction { onDelete() }.start()
+                        } else {
+                            v.animate().translationX(0f).setDuration(220L).setInterpolator(OvershootInterpolator(1.2f)).start()
+                            backdrop.animate().alpha(0f).setDuration(200L).start()
+                        }
+                        true
+                    } else {
+                        v.animate().cancel()
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(170L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+        return holder
+    }
+
+    /** Fades and lifts [views] in one after another (first 8 staggered, the rest together). */
+    fun staggerIn(views: List<View>) {
+        views.forEachIndexed { i, v ->
+            v.alpha = 0f
+            v.translationY = dpF(v.context, 12f)
+            v.animate().alpha(1f).translationY(0f)
+                .setStartDelay(minOf(i, 8) * 35L)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+    }
+
     /** Compact metric tile: tinted icon, bold value, muted caption. */
     fun makeStatTile(ctx: Context, palette: ThemePalette, icon: AppIcon, value: String, caption: String, tint: Int = palette.accent): LinearLayout {
         return LinearLayout(ctx).apply {

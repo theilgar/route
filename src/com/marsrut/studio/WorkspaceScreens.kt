@@ -92,6 +92,14 @@ class WorkspaceScreens(
     private val selectedLocKeys = mutableSetOf<String>()
     private var locSearchQuery = ""
     private var routeSearchQuery = ""
+    // Last item sets that were animated in; cards only stagger in when the set changes,
+    // not on every re-render (batch toggles, telemetry ticks, typing).
+    private var lastAnimatedRouteIds: List<String>? = null
+    private var lastAnimatedLocKeys: List<String>? = null
+
+    /** True on first render or when [now] contains an item [before] did not (removals alone don't animate). */
+    private fun hasNewItems(now: List<String>, before: List<String>?): Boolean =
+        before == null || now.any { it !in before }
     private var locCardsContainer: LinearLayout? = null
     private var discoveredGeminiModels: List<String> = emptyList()
     private var lastUndoCounts: Map<String, Int> = emptyMap()
@@ -1577,6 +1585,7 @@ class WorkspaceScreens(
             return
         }
 
+        val added = ArrayList<View>()
         for (item in filtered) {
             val k = locKey(item.lat, item.lon)
             val isCurrentFixed = simStatus.active &&
@@ -1615,7 +1624,11 @@ class WorkspaceScreens(
             host.addView(rowCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = UiKit.dp(ctx, 8f)
             })
+            added.add(rowCard)
         }
+        val keys = filtered.map { locKey(it.lat, it.lon) }
+        if (q.isEmpty() && hasNewItems(keys, lastAnimatedLocKeys)) UiKit.staggerIn(added)
+        if (q.isEmpty()) lastAnimatedLocKeys = keys
     }
 
     // ---------------------------------------------------------------------
@@ -1757,6 +1770,7 @@ class WorkspaceScreens(
             return
         }
 
+        val added = ArrayList<View>()
         for (route in filtered) {
             val isActive = route.id == prof.activeRouteId
             val isSimPlayingThis = lastSimStatus.active && lastSimStatus.routePlaying && lastSimStatus.activeRouteId == route.id
@@ -1790,10 +1804,16 @@ class WorkspaceScreens(
                     render(state, lastUndoCounts)
                 }
             )
-            host.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            // Swipe left to delete; disabled in batch mode, where taps toggle selection.
+            val row: View = if (batchMode) card else UiKit.wrapSwipeToDelete(ctx, palette, card) { cb.onDeleteRoute(route.id) }
+            host.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = UiKit.dp(ctx, 8f)
             })
+            added.add(row)
         }
+        val ids = filtered.map { it.id }
+        if (q.isEmpty() && hasNewItems(ids, lastAnimatedRouteIds)) UiKit.staggerIn(added)
+        if (q.isEmpty()) lastAnimatedRouteIds = ids
     }
 
     // ---------------------------------------------------------------------
