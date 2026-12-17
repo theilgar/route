@@ -1029,6 +1029,7 @@ object BakCodec {
             cardCollapsed = u.optBoolean("cardCollapsed", false),
             followSystem = u.optBoolean("followSystem", false),
             dynamicColor = u.optBoolean("dynamicColor", false),
+            amoled = u.optBoolean("amoled", false),
             tipsSeen = u.optString("tipsSeen", "").split(',').filter { it.isNotBlank() }.toMutableSet(),
             routeSort = u.optString("routeSort", "manual").let { if (it in listOf("manual", "name", "distance", "points")) it else "manual" },
             geminiKey = sanitizeApiKey(u.optString("geminiKey", "")),
@@ -1081,6 +1082,7 @@ object BakCodec {
                 put("cardCollapsed", state.ui.cardCollapsed)
                 put("followSystem", state.ui.followSystem)
                 put("dynamicColor", state.ui.dynamicColor)
+                put("amoled", state.ui.amoled)
                 put("routeSort", state.ui.routeSort)
                 put("tipsSeen", state.ui.tipsSeen.joinToString(","))
                 put("geminiKey", state.ui.geminiKey)

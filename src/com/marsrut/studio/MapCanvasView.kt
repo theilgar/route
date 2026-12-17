@@ -355,6 +355,10 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     // Public API for Map Controller / Activity
     // ---------------------------------------------------------------------
 
+    /** AMOLED: show pure black (instead of navy) behind tiles that are still loading. */
+    var pureBlackBackground = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+
     fun setTileLayer(layer: TileLayerId, isDarkUi: Boolean) {
         tileLayer = layer
         darkBackground = isDarkUi || layer == TileLayerId.CARTO_DARK || layer == TileLayerId.GOOGLE_SAT || layer == TileLayerId.ESRI_SAT
@@ -842,7 +846,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         tileRefreshScheduled.set(false)
         if (width <= 0 || height <= 0) return
 
-        bgPaint.color = if (darkBackground) 0xFF0B1220.toInt() else 0xFFE8EEF5.toInt()
+        bgPaint.color = when {
+            darkBackground && pureBlackBackground -> 0xFF000000.toInt()
+            darkBackground -> 0xFF0B1220.toInt()
+            else -> 0xFFE8EEF5.toInt()
+        }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
         drawTiles(canvas)

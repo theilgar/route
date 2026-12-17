@@ -97,6 +97,8 @@ data class UiConfig(
     var followSystem: Boolean = false,
     /** Android 12+: take the accent color from the wallpaper (Material You). */
     var dynamicColor: Boolean = false,
+    /** Dark theme only: pure black background with neutral near-black cards (AMOLED). */
+    var amoled: Boolean = false,
     /** Display order of the route list: manual | name | distance | points. */
     var routeSort: String = "manual",
     /** Ids of one-time hints the user has dismissed. */

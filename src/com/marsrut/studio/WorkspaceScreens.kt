@@ -43,6 +43,7 @@ interface WorkspaceCallbacks {
     fun onToggleTheme(themeName: String)
     fun onSetFollowSystemTheme(enabled: Boolean)
     fun onSetDynamicColor(enabled: Boolean)
+    fun onSetAmoled(enabled: Boolean)
     fun onSetRouteSort(mode: String)
     fun onDismissTip(id: String)
     fun onSetTextScale(scale: Float)
@@ -410,7 +411,7 @@ class WorkspaceScreens(
             append(currentTab).append('|').append(topInsetPx).append('|').append(bottomInsetPx).append('|')
             append(state.ui.theme).append('|').append(prof.id).append('|')
             // UI prefs that change list/settings rendering without changing the theme name.
-            append(state.ui.followSystem).append('|').append(state.ui.dynamicColor).append('|')
+            append(state.ui.followSystem).append('|').append(state.ui.dynamicColor).append('|').append(state.ui.amoled).append('|')
             append(state.ui.tipsSeen.size).append('|')
             append(ThemePalette.of(state.ui.theme).accent).append('|').append(state.ui.routeSort).append('|')
             append(prof.routes.sumOf { it.color * 31 + it.id.hashCode() }).append('|').append(prof.routes.size >= 3).append('|')
@@ -2262,6 +2263,16 @@ class WorkspaceScreens(
                             if (sel) palette.accent else palette.textMuted) { if (!sel) cb.onSetTextScale(v) }
                     }, icon = AppIcon.EDIT)
             })
+            // Shown whenever the dark theme can be active (chosen, or coming from the system).
+            if (isDark || state.ui.followSystem) {
+                grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+                grp.addView(UiKit.makeToggleRow(
+                    ctx, palette, AppIcon.MOON,
+                    "Saf qara (AMOLED)",
+                    "Qaranlıq mövzuda fon tam qara olur, enerjiyə qənaət edir",
+                    checked = state.ui.amoled
+                ) { on -> cb.onSetAmoled(on) })
+            }
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 grp.addView(UiKit.makeDivider(ctx, palette, 2f))
                 grp.addView(UiKit.makeToggleRow(

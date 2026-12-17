@@ -52,9 +52,11 @@ data class ThemePalette(
         /** Wallpaper accents (Material You) for light/dark; 0 = use the built-in emerald. */
         var dynamicAccentLight: Int = 0
         var dynamicAccentDark: Int = 0
+        /** Pure-black variant of the dark palette (set from UiConfig.amoled). */
+        var amoled: Boolean = false
 
         fun of(themeName: String): ThemePalette {
-            val base = baseOf(themeName)
+            val base = baseOf(themeName).let { if (it.isDark && amoled) it.toAmoled() else it }
             val dyn = if (base.isDark) dynamicAccentDark else dynamicAccentLight
             if (dyn == 0) return base
             // Soft tint = accent blended ~20% over the card surface.
@@ -69,6 +71,21 @@ data class ThemePalette(
                 accentSoft = mix(dyn, base.card, if (base.isDark) 0.22f else 0.16f)
             )
         }
+
+        /**
+         * AMOLED: background and panels pure black (pixels off), cards neutral near-black so they
+         * still separate from the background; no blue tint. Accent and status colors unchanged.
+         */
+        private fun ThemePalette.toAmoled(): ThemePalette = copy(
+            bg = 0xFF000000.toInt(),
+            surface = 0xFF000000.toInt(),
+            card = 0xFF0B0B0F.toInt(),
+            cardElevated = 0xFF15151B.toInt(),
+            border = 0xFF26262E.toInt(),
+            text = 0xFFF4F4F5.toInt(),
+            textMuted = 0xFFA1A1AA.toInt(),
+            overlayScrim = 0xCC000000.toInt()
+        )
 
         private fun baseOf(themeName: String): ThemePalette {
             return if (themeName == "light") {
@@ -1857,7 +1874,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         // Theme-aware inverse surface so the banner stays clearly visible in BOTH light and dark mode.
         val fill = when {
             isError -> palette.danger
-            palette.isDark -> 0xFF1F2A44.toInt()
+            palette.isDark -> UiKit.shade(palette.cardElevated, 0.05f)
             else -> 0xFF1E293B.toInt()
         }
         val stroke = if (isError) palette.danger else 0x33FFFFFF

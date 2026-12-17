@@ -554,6 +554,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun syncMapLayer() {
         val layerId = TileLayerId.resolve(state.ui.provider, state.ui.layer)
         mapCanvas.setTileLayer(layerId, state.ui.theme == "dark")
+        mapCanvas.pureBlackBackground = state.ui.theme == "dark" && state.ui.amoled
     }
 
     private fun openMapOverlay(fitToRoute: Boolean = true) {
@@ -3816,6 +3817,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
             state.ui.theme = if (night) "dark" else "light"
         }
+        ThemePalette.amoled = state.ui.amoled
         if (state.ui.dynamicColor && android.os.Build.VERSION.SDK_INT >= 31) {
             ThemePalette.dynamicAccentLight = getColor(android.R.color.system_accent1_600)
             ThemePalette.dynamicAccentDark = getColor(android.R.color.system_accent1_300)
@@ -3872,6 +3874,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onSetRouteSort(mode: String) {
         state.ui.routeSort = mode
+        refreshWorkspaceAndMap()
+    }
+
+    override fun onSetAmoled(enabled: Boolean) {
+        state.ui.amoled = enabled
+        applyThemePrefs()
+        applySystemBars()
+        syncMapLayer()
         refreshWorkspaceAndMap()
     }
 
