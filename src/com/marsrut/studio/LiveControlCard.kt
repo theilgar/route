@@ -134,37 +134,42 @@ internal class LiveControlCard(
 
         appendLiveProgressTrack(card, palette, simStatus)
 
-        // Quick Utility Pill Row: 1-tap Loop Toggle | Speed Profile & Settings Sheet
-        val quickPillsRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(4f))
-        }
-        val loopOff = prof.settings.mockRepeatCount == 1
-        val loopPillText = when {
-            loopOff -> "Təkrar: Sönülü"
-            prof.settings.mockRepeatCount < 0 -> "Təkrar: Sonsuz"
-            else -> "Təkrar: ${prof.settings.mockRepeatCount}x"
-        }
-        quickPillsRow.addView(
-            UiKit.makeChipButton(
-                ctx, palette, loopPillText, AppIcon.REVERSE,
-                if (loopOff) palette.surface else palette.accentSoft,
-                if (loopOff) palette.textMuted else palette.accent,
-                if (loopOff) palette.border else palette.accent,
-                99f, 10f, 4.5f, 11.2f
-            ) { cb.onToggleRepeatLoop() },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
-        )
-        val spdChip = UiKit.makeChipButton(
-            ctx, palette, formatSpeedBadgeText(prof.settings), AppIcon.CAR,
-            palette.surface, palette.accent, palette.border, 99f, 10f, 4.5f, 11.2f
-        ) { cb.onOpenSpeedRepeatConfig() }
-        liveSpeedChipTv = (spdChip.getChildAt(1) as? TextView)
-        quickPillsRow.addView(spdChip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(quickPillsRow)
+        // A fixed (static) location has no route, so speed, wave, repeat and progress
+        // controls are meaningless there: the speed sheet lives on the routes tab.
+        val showMotionControls = if (isKonumSection) simStatus.routePlaying else true
+        if (showMotionControls) {
+            // Quick Utility Pill Row: 1-tap Loop Toggle | Speed Profile & Settings Sheet
+            val quickPillsRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(4f))
+            }
+            val loopOff = prof.settings.mockRepeatCount == 1
+            val loopPillText = when {
+                loopOff -> "Təkrar: Sönülü"
+                prof.settings.mockRepeatCount < 0 -> "Təkrar: Sonsuz"
+                else -> "Təkrar: ${prof.settings.mockRepeatCount}x"
+            }
+            quickPillsRow.addView(
+                UiKit.makeChipButton(
+                    ctx, palette, loopPillText, AppIcon.REVERSE,
+                    if (loopOff) palette.surface else palette.accentSoft,
+                    if (loopOff) palette.textMuted else palette.accent,
+                    if (loopOff) palette.border else palette.accent,
+                    99f, 10f, 4.5f, 11.2f
+                ) { cb.onToggleRepeatLoop() },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+            )
+            val spdChip = UiKit.makeChipButton(
+                ctx, palette, formatSpeedBadgeText(prof.settings), AppIcon.CAR,
+                palette.surface, palette.accent, palette.border, 99f, 10f, 4.5f, 11.2f
+            ) { cb.onOpenSpeedRepeatConfig() }
+            liveSpeedChipTv = (spdChip.getChildAt(1) as? TextView)
+            quickPillsRow.addView(spdChip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(quickPillsRow)
 
-        appendInlineSpeedSlider(card, palette, prof)
+            appendInlineSpeedSlider(card, palette, prof)
+        }
 
         val btnRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL

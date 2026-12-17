@@ -37,8 +37,16 @@ internal class SettingsExtras(
         val dirLabel = if (prefs.getRockerDirMode() == 0) "Cihaza görə" else "Şimala görə"
         val fixedLabel = if (prefs.isRockerFixed()) "Kilidli" else "Sərbəst"
         val gpsLabel = if (prefs.isMockGpsSignal()) "Açıq" else "Sönülü"
+        val ivMs = prefs.getUpdateIntervalMs()
 
         body.addView(kit.makeGroupBox(palette, "FakeLocation Üslubunda Əlavə Nəzarət") { grp ->
+            grp.addView(UiKit.makeSettingsRow(
+                ctx, palette, AppIcon.GPS,
+                "GPS Yenilənmə Tezliyi",
+                "Fake Location kimi: hər $ivMs ms-də bir konum yenilənməsi (100 – 5000 ms)",
+                "${ivMs}ms", palette.accent
+            ) { showUpdateFrequencySheet(palette, prefs, onChanged) })
+            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.GPS,
                 "Joystick, İstiqamət & GPS Siqnalı",
@@ -62,6 +70,68 @@ internal class SettingsExtras(
                 "", palette.info
             ) { confirmClearTileCache(palette) })
         })
+    }
+
+    /** Fake Location's "Location Update Frequency (ms/once)" as a native sheet. */
+    private fun showUpdateFrequencySheet(palette: ThemePalette, prefs: PrefsStore, onChanged: () -> Unit) {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.makeModalHeader(
+            ctx, palette,
+            "GPS Yenilənmə Tezliyi",
+            "Konumun neçə millisaniyədən bir sistemə bildiriləcəyi (ms/once)"
+        ))
+
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "İnterval (ms)"))
+        val et = UiKit.makeEditText(
+            ctx, palette, "250",
+            prefs.getUpdateIntervalMs().toString(),
+            true, InputType.TYPE_CLASS_NUMBER
+        )
+        box.addView(et)
+
+        val presets = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8f), 0, dp(4f))
+        }
+        listOf(100L, 250L, 500L, 1000L, 2000L).forEachIndexed { idx, ms ->
+            presets.addView(
+                UiKit.makeChipButton(ctx, palette, "${ms}ms", null, palette.cardElevated, palette.text, palette.border, 10f, 8f, 5f, 11f) {
+                    et.setText(ms.toString())
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dp(4f)
+                }
+            )
+        }
+        box.addView(presets)
+        box.addView(UiKit.makeText(
+            ctx,
+            "Kiçik interval daha axıcı hərəkət, böyük interval daha az batareya sərfi deməkdir. Dəyişiklik növbəti yenilənmədən etibarən qüvvəyə minir.",
+            TextSize.CAPTION, palette.textMuted
+        ).apply { setPadding(0, dp(2f), 0, dp(6f)) })
+
+        lateinit var dlg: android.app.Dialog
+        val btnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12f), 0, 0)
+        }
+        btnRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Ləğv et", null, palette.cardElevated, palette.textMuted) { dlg.dismiss() },
+            LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) }
+        )
+        btnRow.addView(
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
+                val v = (et.text.toString().toLongOrNull() ?: prefs.getUpdateIntervalMs()).coerceIn(100L, 5000L)
+                prefs.setUpdateIntervalMs(v)
+                dlg.dismiss()
+                Toast.makeText(ctx, "GPS yenilənmə tezliyi: ${v}ms", Toast.LENGTH_SHORT).show()
+                onChanged()
+            },
+            LinearLayout.LayoutParams(0, dp(44f), 1.3f)
+        )
+        box.addView(btnRow)
+        dlg = UiKit.createBottomSheet(ctx, palette, box)
+        dlg.show()
     }
 
     private fun showJoystickSettings(palette: ThemePalette, prefs: PrefsStore, onChanged: () -> Unit) {

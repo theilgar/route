@@ -271,6 +271,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prefsStore = PrefsStore(this)
         SimForegroundService.ensureNotificationChannels(this)
         simState = prefsStore.loadState()
+        // The scope picker is gone: every app gets the simulated location (global mode).
+        // Clear a stale per-app list a previous build may have persisted.
+        simState.globalMode = true
+        simState.targetPackages.clear()
         if (!simState.mockSimEnabled && prefsStore.isMockSimEnabled()) {
             simState.mockSimEnabled = true
         }
@@ -1202,14 +1206,62 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         showToast("B nöqtəsi silindi")
     }
 
+    /**
+     * A selected fixed location stays ONE entry in the saved list. When its address (coordinates)
+     * changes, move that entry instead of letting a teleport promote a second "Konum".
+     * Returns the label to use, or null when no saved location existed at the old coordinates.
+     */
+    private fun reconcileFixedAFavorite(
+        oldLat: Double,
+        oldLon: Double,
+        newLat: Double,
+        newLon: Double,
+        proposedLabel: String
+    ): String? {
+        val old = prefsStore.loadFavorites().firstOrNull {
+            kotlin.math.abs(it.lat - oldLat) < 0.00002 && kotlin.math.abs(it.lon - oldLon) < 0.00002
+        }
+        if (kotlin.math.abs(oldLat - newLat) < 0.00002 && kotlin.math.abs(oldLon - newLon) < 0.00002) {
+            // Same address: a typed name renames the existing entry in place, a generated
+            // label (map pick / coordinate fallback) keeps its name.
+            val generated = proposedLabel.startsWith("Sabit A: ") ||
+                proposedLabel.matches(Regex("^-?\\d+\\.\\d+, -?\\d+\\.\\d+$"))
+            if (!generated && old != null && old.name != proposedLabel) {
+                prefsStore.renameFavorite(old.lat, old.lon, proposedLabel)
+                reloadSavedLocationsCache()
+            }
+            return proposedLabel
+        }
+        val moved = old ?: return null
+        // Coordinate-only picks (map tap / marker drag) get a generated "Sabit A: ..." label;
+        // keep the location's own name when moving it.
+        val label = if (proposedLabel.startsWith("Sabit A: ") && moved.name.isNotBlank()) moved.name else proposedLabel
+        prefsStore.deleteFavorite(moved.lat, moved.lon)
+        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(newLat, newLon, simState.alt, 0, label, ""))
+        reloadSavedLocationsCache()
+        return label
+    }
+
+    private fun selectedFixedACoords(): Pair<Double, Double> =
+        if (prefsStore.hasNavPointA()) prefsStore.getNavPointALat() to prefsStore.getNavPointALon()
+        else Double.NaN to Double.NaN
+
+    private fun refreshWorkspaceAfterLocationEdit() {
+        refreshSimStatusSnapshot()
+        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+    }
+
     private fun setNavPointA(lat: Double, lon: Double, label: String, forceAnchor: Boolean = navPlan.holdAtA) {
         val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        val wp = RouteWaypoint(lat, lon, cleanLbl)
+        val (oldLat, oldLon) = selectedFixedACoords()
+        val finalLbl = reconcileFixedAFavorite(oldLat, oldLon, lat, lon, cleanLbl) ?: cleanLbl
+        val wp = RouteWaypoint(lat, lon, finalLbl)
         navPlan.pointA = wp
-        prefsStore.setNavPointA(lat, lon, cleanLbl)
+        prefsStore.setNavPointA(lat, lon, finalLbl)
         navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
         if (forceAnchor) {
-            startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+            // The favorite was already moved above; promoting again would add a new Konum.
+            startPointSimulation(lat, lon, finalLbl, alsoJoystick = false, promoteFavorite = false)
         }
         if (navPlan.pointB != null) {
             fetchNavPlanCandidates()
@@ -1355,10 +1407,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         startNowOverride: Boolean = navPlan.holdAtA
     ) {
         val cleanLbl = label.trim().ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
-        prefsStore.setNavPointA(lat, lon, cleanLbl)
-        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, cleanLbl, ""))
-        reloadSavedLocationsCache()
+        val (oldLat, oldLon) = selectedFixedACoords()
+        // Editing the address of the selected fixed location moves its existing saved entry;
+        // only a brand-new point (nothing selected at the old coordinates) is added.
+        val finalLbl = reconcileFixedAFavorite(oldLat, oldLon, lat, lon, cleanLbl) ?: run {
+            prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, cleanLbl, ""))
+            reloadSavedLocationsCache()
+            cleanLbl
+        }
+        navPlan.pointA = RouteWaypoint(lat, lon, finalLbl)
+        prefsStore.setNavPointA(lat, lon, finalLbl)
         leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         navPlan.pendingAddPoint = null
@@ -1366,11 +1424,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         navPlan.pendingAddStartNow = false
         if (mapOpen) closeMapOverlay()
         if (startNowOverride) {
-            startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false)
+            startPointSimulation(lat, lon, finalLbl, alsoJoystick = false)
         } else {
             refreshSimStatusSnapshot()
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-            showToast("Sabit A əlavə edildi: $cleanLbl")
+            showToast("Sabit A yeniləndi: $finalLbl")
         }
     }
 
@@ -1501,6 +1559,42 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 showToast("Ad yeniləndi")
             }
         }
+    }
+
+    override fun onEditSavedPointA(lat: Double, lon: Double, curName: String) {
+        SimEngineDialogs.showAddPointADialog(
+            this,
+            palette,
+            lat,
+            lon,
+            onSavePointA = { nLat, nLon, nLabel, startNow ->
+                val entered = nLabel.trim()
+                // The dialog fills "lat, lon" when no name is typed; keep the old name then.
+                val generated = entered.matches(Regex("^-?\\d+\\.\\d+, -?\\d+\\.\\d+$"))
+                val label = if (entered.isBlank() || generated) curName else entered
+                val finalLbl = reconcileFixedAFavorite(lat, lon, nLat, nLon, label) ?: label
+                navPlan.pointA = RouteWaypoint(nLat, nLon, finalLbl)
+                prefsStore.setNavPointA(nLat, nLon, finalLbl)
+                refreshWorkspaceAfterLocationEdit()
+                if (startNow) {
+                    onStartPointA(nLat, nLon, finalLbl)
+                } else {
+                    showToast("Konum yeniləndi: $finalLbl")
+                }
+            },
+            onPickFromMap = { prefillLabel, startNow ->
+                val label = prefillLabel.trim().ifBlank { curName }
+                // Make this saved location the selected fixed A, so a map pick moves it
+                // in place instead of creating another Konum.
+                navPlan.pointA = RouteWaypoint(lat, lon, label)
+                prefsStore.setNavPointA(lat, lon, label)
+                navPlan.holdAtA = startNow
+                navPlan.pickTarget = MapPickTarget.PICK_A
+                dock = DockMode.NavPlanner
+                openMapOverlay(fitToRoute = false)
+                mapOverlay.post { mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.2)) }
+            }
+        )
     }
 
     override fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>) {

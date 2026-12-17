@@ -77,11 +77,15 @@ internal class LocationsTab(
             val singleItem = if (selection.keys.size == 1) chosenItems.firstOrNull() else null
             val singleActions = if (singleItem != null) {
                 listOf(
-                    BatchQuickAction("Adını Dəyiş", AppIcon.EDIT, palette.surface, palette.text, palette.border) {
+                    BatchQuickAction("Adı", AppIcon.EDIT, palette.surface, palette.text, palette.border) {
                         selection.exit()
                         cb.onRenameSavedPointA(singleItem.lat, singleItem.lon, singleItem.name)
                     },
-                    BatchQuickAction("B-yə Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent) {
+                    BatchQuickAction("Ünvanı", AppIcon.PIN, palette.surface, palette.text, palette.border) {
+                        selection.exit()
+                        cb.onEditSavedPointA(singleItem.lat, singleItem.lon, singleItem.name)
+                    },
+                    BatchQuickAction("B-yə", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent) {
                         selection.exit()
                         cb.onOpenGoToBFromPointA(singleItem.lat, singleItem.lon, singleItem.name)
                     },

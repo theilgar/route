@@ -739,12 +739,6 @@ class WorkspaceScreens(
             "root" -> "Root Rejimi"
             else -> "Avtomatik"
         }
-        val scopeTrailing = if (simStatus.globalMode) "Qlobal" else "${simStatus.targetCount} tətbiq"
-        val scopeSub = if (simStatus.globalMode) {
-            "Bütün tətbiqlər saxta konum alır (com.marsrut.studio xaric)"
-        } else {
-            "Yalnız seçilmiş ${simStatus.targetCount} tətbiqə tətbiq olunur"
-        }
 
         settingsBody.addView(makeGroupBox(palette, "Konum Mühərriki (Root / LSPosed)") { grp ->
             grp.addView(UiKit.makeSettingsRow(
@@ -796,13 +790,6 @@ class WorkspaceScreens(
                     simStatus.runMode
                 ) { cb.onSelectEngineRunMode(it) }
             })
-            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
-            grp.addView(UiKit.makeSettingsRow(
-                ctx, palette, AppIcon.LIST_CHECK,
-                "Hədəf Tətbiqlər (Scope)",
-                scopeSub,
-                scopeTrailing, palette.accent
-            ) { cb.onOpenTargetAppsPicker() })
             grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.GPS,
