@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -130,6 +131,60 @@ object DialogViews {
         dlg.show()
     }
 
+    /** Preview of the file's routes: totals line plus up to 4 rows with a shape thumbnail. */
+    private fun buildImportPreview(ctx: Context, palette: ThemePalette, bundle: ImportedBundle): LinearLayout {
+        val dens = ctx.resources.displayMetrics.density
+        val totalM = bundle.routes.sumOf { BakCodec.routeDistanceMeters(it) }
+        val totalPts = bundle.routes.sumOf { it.points.size }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 2f, palette.border, 1f)
+            setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f))
+            addView(TextView(ctx).apply {
+                text = "Cəmi ${BakCodec.formatDistance(totalM)} · $totalPts nöqtə"
+                setTextColor(palette.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, 0, 0, UiKit.dp(ctx, 6f))
+            })
+            for (r in bundle.routes.take(4)) {
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, UiKit.dp(ctx, 5f), 0, UiKit.dp(ctx, 5f))
+                    val thumb = RouteThumbDrawable(r.points, UiKit.shade(palette.accent, 0.25f), palette.accent, palette.danger, dens)
+                    addView(FrameLayout(ctx).apply {
+                        background = UiKit.roundBox(ctx, UiKit.withAlpha(palette.accent, 0x1F), 11f, UiKit.withAlpha(palette.accent, 0x2E), 1f)
+                        if (thumb.isDrawable) addView(ImageView(ctx).apply { setImageDrawable(thumb) },
+                            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    }, LinearLayout.LayoutParams(UiKit.dp(ctx, 40f), UiKit.dp(ctx, 40f)).apply { marginEnd = UiKit.dp(ctx, 11f) })
+                    addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(ctx).apply {
+                            text = r.name
+                            setTextColor(palette.text)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            typeface = UiKit.font(Typeface.BOLD)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        })
+                        addView(TextView(ctx).apply {
+                            text = "${BakCodec.formatDistance(BakCodec.routeDistanceMeters(r))} · ${r.points.size} nöqtə"
+                            setTextColor(palette.textMuted)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        })
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                })
+            }
+            if (bundle.routes.size > 4) addView(TextView(ctx).apply {
+                text = "+${bundle.routes.size - 4} marşrut daha"
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = UiKit.font(Typeface.BOLD)
+                setPadding(0, UiKit.dp(ctx, 4f), 0, 0)
+            })
+        }
+    }
+
     fun showImportChoiceDialog(
         ctx: Context,
         palette: ThemePalette,
@@ -145,6 +200,8 @@ object DialogViews {
                 "${bundle.routes.size} marşrut tapıldı. Necə əlavə olunsun?"
             )
         )
+        box.addView(buildImportPreview(ctx, palette, bundle), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 12f) })
         lateinit var dlg: Dialog
 
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

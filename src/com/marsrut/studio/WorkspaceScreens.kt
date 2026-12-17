@@ -43,6 +43,7 @@ interface WorkspaceCallbacks {
     fun onToggleTheme(themeName: String)
     fun onSetFollowSystemTheme(enabled: Boolean)
     fun onSetDynamicColor(enabled: Boolean)
+    fun onSetRouteSort(mode: String)
     fun onSelectMapProvider(provider: String)
     fun onSelectMapLayer(layerMode: String)
 
@@ -99,6 +100,13 @@ class WorkspaceScreens(
     // not on every re-render (batch toggles, telemetry ticks, typing).
     private var lastAnimatedRouteIds: List<String>? = null
     private var lastAnimatedLocKeys: List<String>? = null
+
+    private val ROUTE_SORTS = listOf(
+        Triple("manual", "Əlavə sırası", "Marşrutların yaradıldığı və ya idxal olunduğu sıra"),
+        Triple("name", "Ad (A–Z)", "Əlifba sırası ilə"),
+        Triple("distance", "Məsafə", "Ən uzundan ən qısaya"),
+        Triple("points", "Nöqtə sayı", "Ən çox nöqtəlidən aza")
+    )
 
     /** True on first render or when [now] contains an item [before] did not (removals alone don't animate). */
     private fun hasNewItems(now: List<String>, before: List<String>?): Boolean =
@@ -394,6 +402,10 @@ class WorkspaceScreens(
         val structKey = buildString {
             append(currentTab).append('|').append(topInsetPx).append('|').append(bottomInsetPx).append('|')
             append(state.ui.theme).append('|').append(prof.id).append('|')
+            // UI prefs that change list/settings rendering without changing the theme name.
+            append(state.ui.followSystem).append('|').append(state.ui.dynamicColor).append('|')
+            append(ThemePalette.of(state.ui.theme).accent).append('|').append(state.ui.routeSort).append('|')
+            append(prof.routes.sumOf { it.color * 31 + it.id.hashCode() }).append('|').append(prof.routes.size >= 3).append('|')
             append(prof.name).append('|').append(prof.routes.size).append('|')
             append(prof.activeRouteId).append('|').append(prof.lastBakUri).append('|')
             append(prof.settings.speedProfile).append('|').append(prof.settings.cornerSlowdown).append('|')
@@ -1774,16 +1786,32 @@ class WorkspaceScreens(
             )
         }
 
-        if (prof.routes.size >= 5) {
-            routesBody.addView(
-                buildInlineSearchInput(palette, "Marşrut axtar...", routeSearchQuery) { q ->
-                    routeSearchQuery = q
-                    rebuildRouteCardsContainer(state, palette, prof, lastUndoCounts)
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiKit.dp(ctx, 10f)
-                }
-            )
+        if (prof.routes.size >= 3) {
+            // Search (5+ routes) and a sort chip share one row.
+            val tools = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            if (prof.routes.size >= 5) {
+                tools.addView(
+                    buildInlineSearchInput(palette, "Marşrut axtar...", routeSearchQuery) { q ->
+                        routeSearchQuery = q
+                        rebuildRouteCardsContainer(state, palette, prof, lastUndoCounts)
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+                )
+            } else {
+                routeSearchQuery = ""
+                tools.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            val sortName = ROUTE_SORTS.firstOrNull { it.first == state.ui.routeSort }?.second ?: "Əlavə sırası"
+            tools.addView(UiKit.makeChipButton(ctx, palette, sortName, AppIcon.LIST_CHECK, palette.card, palette.text, palette.border, 99f, 12f, 8f, 13f) {
+                UiKit.showActionSheet(ctx, palette, "Sıralama", "Marşrutlar siyahısının düzülüşü",
+                    ROUTE_SORTS.map { (mode, label, sub) ->
+                        UiKit.SheetAction(if (mode == state.ui.routeSort) AppIcon.CHECK else AppIcon.LIST_CHECK, label, sub,
+                            if (mode == state.ui.routeSort) palette.accent else palette.textMuted) { cb.onSetRouteSort(mode) }
+                    })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, UiKit.HEIGHT_LG)))
+            routesBody.addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(ctx, 10f)
+            })
         } else {
             routeSearchQuery = ""
         }
@@ -1808,7 +1836,15 @@ class WorkspaceScreens(
         lastCardDurationSpeed = prof.settings.workingSpeed
 
         val q = routeSearchQuery.trim().lowercase()
-        val filtered = if (q.isEmpty()) prof.routes else prof.routes.filter { it.name.lowercase().contains(q) }
+        val matched = if (q.isEmpty()) prof.routes else prof.routes.filter { it.name.lowercase().contains(q) }
+        // Display order only; the stored route order is never changed.
+        val collator = java.text.Collator.getInstance(java.util.Locale("az"))
+        val filtered = when (state.ui.routeSort) {
+            "name" -> matched.sortedWith { a, b -> collator.compare(a.name, b.name) }
+            "distance" -> matched.sortedByDescending { BakCodec.routeDistanceMeters(it) }
+            "points" -> matched.sortedByDescending { it.points.size }
+            else -> matched
+        }
 
         if (filtered.isEmpty()) {
             val emptyBox = if (q.isNotEmpty()) {

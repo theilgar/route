@@ -96,7 +96,9 @@ data class UiConfig(
     /** Follow the system dark/light setting; [theme] then holds the resolved value. */
     var followSystem: Boolean = false,
     /** Android 12+: take the accent color from the wallpaper (Material You). */
-    var dynamicColor: Boolean = false
+    var dynamicColor: Boolean = false,
+    /** Display order of the route list: manual | name | distance | points. */
+    var routeSort: String = "manual"
 )
 
 /** Top-level persisted application workspace (version 2 multi-profile schema). */

@@ -3818,6 +3818,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (state.ui.theme != before) onToggleTheme(state.ui.theme) else refreshWorkspaceAndMap()
     }
 
+    override fun onSetRouteSort(mode: String) {
+        state.ui.routeSort = mode
+        refreshWorkspaceAndMap()
+    }
+
     override fun onSetDynamicColor(enabled: Boolean) {
         state.ui.dynamicColor = enabled
         applyThemePrefs()
