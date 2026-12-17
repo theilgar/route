@@ -92,10 +92,9 @@ class WorkspaceScreens(
     private val cb: WorkspaceCallbacks
 ) {
     private var currentTab = 0 // 0 = Konum, 1 = Marşrutlar, 2 = Fayl (.bak), 3 = Ayarlar
-    private var batchMode = false
-    private val selectedBatchIds = mutableSetOf<String>()
-    private var locBatchMode = false
-    private val selectedLocKeys = mutableSetOf<String>()
+    /** Multi-select state of the Marşrut and Konum lists (keys: route ids / [locKey] strings). */
+    private val routeSel = ListSelection()
+    private val locSel = ListSelection()
     private var locSearchQuery = ""
     private var routeSearchQuery = ""
     // Last item sets that were animated in; cards only stagger in when the set changes,
@@ -121,6 +120,30 @@ class WorkspaceScreens(
     /** True on first render or when [now] contains an item [before] did not (removals alone don't animate). */
     private fun hasNewItems(now: List<String>, before: List<String>?): Boolean =
         before == null || now.any { it !in before }
+
+    /**
+     * Multi-select state of one list: a long press starts it, taps toggle items, the top-bar
+     * button or Back leaves it. The Konum and Marşrut lists each own one.
+     */
+    private class ListSelection {
+        var active = false
+            private set
+        val keys = mutableSetOf<String>()
+
+        fun exit() { active = false; keys.clear() }
+        /** Top-bar selection button. */
+        fun toggleMode() { active = !active; if (!active) keys.clear() }
+        fun toggle(key: String) { if (!keys.remove(key)) keys.add(key) }
+        /** Long press: enter select mode (starting empty) with [key] selected. */
+        fun startWith(key: String) {
+            if (!active) { active = true; keys.clear() }
+            keys.add(key)
+        }
+        /** "Hamısı" selects every item; "Heç biri" (everything already selected) clears. */
+        fun toggleAll(all: Collection<String>) { if (keys.containsAll(all)) keys.clear() else keys.addAll(all) }
+        /** Forgets items that are gone; leaves select mode when the list is empty. */
+        fun retain(existing: Set<String>) { keys.retainAll(existing); if (existing.isEmpty()) exit() }
+    }
     private var locCardsContainer: LinearLayout? = null
     private var discoveredGeminiModels: List<String> = emptyList()
     private var lastUndoCounts: Map<String, Int> = emptyMap()
@@ -299,19 +322,14 @@ class WorkspaceScreens(
 
     private fun locKey(lat: Double, lon: Double): String = "%.5f,%.5f".format(java.util.Locale.US, lat, lon)
 
-    fun exitLocationBatchModeIfActive(state: AppState): Boolean {
-        if (!locBatchMode) return false
-        locBatchMode = false
-        selectedLocKeys.clear()
-        lastRenderStructureKey = ""
-        render(state, lastUndoCounts, lastSimStatus)
-        return true
-    }
+    fun exitLocationBatchModeIfActive(state: AppState): Boolean = exitSelection(locSel, state)
 
-    fun exitBatchModeIfActive(state: AppState): Boolean {
-        if (!batchMode) return false
-        batchMode = false
-        selectedBatchIds.clear()
+    fun exitBatchModeIfActive(state: AppState): Boolean = exitSelection(routeSel, state)
+
+    /** Leaves select mode and re-renders; false when it was not on. */
+    private fun exitSelection(sel: ListSelection, state: AppState): Boolean {
+        if (!sel.active) return false
+        sel.exit()
         lastRenderStructureKey = ""
         render(state, lastUndoCounts, lastSimStatus)
         return true
@@ -426,9 +444,9 @@ class WorkspaceScreens(
             append(prof.settings.mockRepeatCount).append('|')
             append(prof.routes.sumOf { it.name.hashCode() + it.points.size }).append('|')
             append(undoCounts.entries.sumOf { it.key.hashCode() * 31 + it.value }).append('|')
-            append(batchMode).append('|').append(selectedBatchIds.size).append('|')
-            append(locBatchMode).append('|').append(selectedLocKeys.size).append('|')
-            append(selectedLocKeys.sumOf { it.hashCode() }).append('|')
+            append(routeSel.active).append('|').append(routeSel.keys.size).append('|')
+            append(locSel.active).append('|').append(locSel.keys.size).append('|')
+            append(locSel.keys.sumOf { it.hashCode() }).append('|')
             append(prof.routes.size >= 5).append('|').append(favLocations.size >= 5).append('|')
             append(favLocations.size).append('|')
             append(favLocations.sumOf { it.name.hashCode() * 31 + (it.lat * 1e5).toInt() + (it.lon * 1e5).toInt() }).append('|')
@@ -660,24 +678,18 @@ class WorkspaceScreens(
                 addTopBarMapAndBatchControls(
                     palette = palette,
                     state = state,
-                    isSelectionMode = locBatchMode,
+                    isSelectionMode = locSel.active,
                     onOpenMap = { cb.onPickSavedPointAOnMap(curLat, curLon, curLabel) },
-                    onToggleSelection = {
-                        locBatchMode = !locBatchMode
-                        if (!locBatchMode) selectedLocKeys.clear()
-                    }
+                    onToggleSelection = { locSel.toggleMode() }
                 )
             }
             1 -> {
                 addTopBarMapAndBatchControls(
                     palette = palette,
                     state = state,
-                    isSelectionMode = batchMode,
+                    isSelectionMode = routeSel.active,
                     onOpenMap = { cb.onOpenRoutesMap() },
-                    onToggleSelection = {
-                        batchMode = !batchMode
-                        if (!batchMode) selectedBatchIds.clear()
-                    }
+                    onToggleSelection = { routeSel.toggleMode() }
                 )
             }
             2 -> {
@@ -1281,6 +1293,40 @@ class WorkspaceScreens(
         }
     }
 
+    /** Clears a list tab (Konum / Marşrut); the bottom padding keeps the last card clear of the FAB. */
+    private fun resetTabBody(body: LinearLayout) {
+        body.removeAllViews()
+        body.setPadding(dp(16f), dp(14f), dp(16f), dp(96f) + bottomInsetPx)
+    }
+
+    /** Empty list: "nothing matches" while searching, otherwise the first-use card with its button. */
+    private fun buildListEmptyCard(
+        palette: ThemePalette,
+        icon: AppIcon,
+        searching: Boolean,
+        noMatch: Pair<String, String>,
+        empty: Pair<String, String>,
+        ctaLabel: String,
+        onCta: () -> Unit
+    ): LinearLayout =
+        if (searching) buildUnifiedEmptyCard(palette, icon, noMatch.first, noMatch.second)
+        else buildUnifiedEmptyCard(palette, icon, empty.first, empty.second, ctaLabel, onCta)
+
+    /**
+     * Adds list cards 8dp apart. They stagger in only when the unfiltered list gained items since
+     * [lastKeys] (not while searching); returns the keys to compare against next time.
+     */
+    private fun addListCards(host: LinearLayout, cards: List<View>, keys: List<String>, searching: Boolean, lastKeys: List<String>?): List<String>? {
+        for (card in cards) {
+            host.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            })
+        }
+        if (searching) return lastKeys
+        if (hasNewItems(keys, lastKeys)) UiKit.staggerIn(cards)
+        return keys
+    }
+
     private fun buildSelectableListCard(
         palette: ThemePalette,
         title: String,
@@ -1426,13 +1472,7 @@ class WorkspaceScreens(
         simStatus: SimUiStatus,
         favLocations: List<SavedLocationItem>
     ) {
-        locBody.removeAllViews()
-        locBody.setPadding(
-            dp(16f),
-            dp(14f),
-            dp(16f),
-            dp(96f) + bottomInsetPx
-        )
+        resetTabBody(locBody)
 
         val curLat = if (simStatus.hasFixedA) simStatus.fixedALat else simStatus.lat
         val curLon = if (simStatus.hasFixedA) simStatus.fixedALon else simStatus.lon
@@ -1469,30 +1509,23 @@ class WorkspaceScreens(
         }
 
         val favKeys = favLocations.map { locKey(it.lat, it.lon) }.toSet()
-        selectedLocKeys.retainAll(favKeys)
-        if (favLocations.isEmpty()) {
-            locBatchMode = false
-            selectedLocKeys.clear()
-        }
+        locSel.retain(favKeys)
 
-        if (locBatchMode) {
-            val chosenItems = favLocations.filter { selectedLocKeys.contains(locKey(it.lat, it.lon)) }
-            val singleItem = if (selectedLocKeys.size == 1) chosenItems.firstOrNull() else null
+        if (locSel.active) {
+            val chosenItems = favLocations.filter { locSel.keys.contains(locKey(it.lat, it.lon)) }
+            val singleItem = if (locSel.keys.size == 1) chosenItems.firstOrNull() else null
             val singleActions = if (singleItem != null) {
                 listOf(
                     BatchQuickAction("Adını Dəyiş", AppIcon.EDIT, palette.surface, palette.text, palette.border) {
-                        locBatchMode = false
-                        selectedLocKeys.clear()
+                        locSel.exit()
                         cb.onRenameSavedPointA(singleItem.lat, singleItem.lon, singleItem.name)
                     },
                     BatchQuickAction("B-yə Get", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent) {
-                        locBatchMode = false
-                        selectedLocKeys.clear()
+                        locSel.exit()
                         cb.onOpenGoToBFromPointA(singleItem.lat, singleItem.lon, singleItem.name)
                     },
                     BatchQuickAction("Xəritə", AppIcon.GPS, palette.infoSoft, palette.info, palette.info) {
-                        locBatchMode = false
-                        selectedLocKeys.clear()
+                        locSel.exit()
                         cb.onPickSavedPointAOnMap(singleItem.lat, singleItem.lon, singleItem.name)
                     }
                 )
@@ -1501,11 +1534,10 @@ class WorkspaceScreens(
             locBody.addView(
                 buildBatchSelectionBar(
                     palette = palette,
-                    selectedCount = selectedLocKeys.size,
-                    totalCount = favLocations.size,
+                    selectedCount = locSel.keys.size,
+                    totalCount = favKeys.size,
                     onToggleAll = {
-                        if (selectedLocKeys.size == favLocations.size) selectedLocKeys.clear()
-                        else selectedLocKeys.addAll(favKeys)
+                        locSel.toggleAll(favKeys)
                         render(state, lastUndoCounts)
                     },
                     onDeleteSelected = { cb.onDeleteSavedPointsBatch(chosenItems) },
@@ -1552,21 +1584,11 @@ class WorkspaceScreens(
         }
 
         if (filtered.isEmpty()) {
-            val emptyBox = if (q.isNotEmpty()) {
-                buildUnifiedEmptyCard(
-                    palette, AppIcon.GPS,
-                    "Axtarışa uyğun konum tapılmadı",
-                    "Başqa ad və ya koordinat yoxlayın."
-                )
-            } else {
-                buildUnifiedEmptyCard(
-                    palette, AppIcon.GPS,
-                    "Hələ saxlanmış sabit A nöqtəsi yoxdur",
+            host.addView(buildListEmptyCard(palette, AppIcon.GPS, searching = q.isNotEmpty(),
+                noMatch = "Axtarışa uyğun konum tapılmadı" to "Başqa ad və ya koordinat yoxlayın.",
+                empty = "Hələ saxlanmış sabit A nöqtəsi yoxdur" to
                     "Sabit durmaq istədiyiniz ünvanı əlavə edin, sonra Başlat və ya B ünvanına keçid edin.",
-                    "Sabit A Əlavə Et"
-                ) { cb.onOpenAddPointA() }
-            }
-            host.addView(emptyBox)
+                ctaLabel = "Sabit A Əlavə Et") { cb.onOpenAddPointA() })
             return
         }
 
@@ -1580,7 +1602,7 @@ class WorkspaceScreens(
             val isPrefSelected = simStatus.hasFixedA &&
                 kotlin.math.abs(simStatus.fixedALat - item.lat) < 0.0002 &&
                 kotlin.math.abs(simStatus.fixedALon - item.lon) < 0.0002
-            val isBatchChecked = locBatchMode && selectedLocKeys.contains(k)
+            val isBatchChecked = locSel.active && locSel.keys.contains(k)
 
             val rowCard = buildSelectableListCard(
                 palette = palette,
@@ -1589,31 +1611,21 @@ class WorkspaceScreens(
                 icon = AppIcon.GPS,
                 isRunning = isCurrentFixed,
                 isSelected = isPrefSelected,
-                isBatchMode = locBatchMode,
+                isBatchMode = locSel.active,
                 isBatchChecked = isBatchChecked,
                 onToggleBatch = {
-                    if (selectedLocKeys.contains(k)) selectedLocKeys.remove(k)
-                    else selectedLocKeys.add(k)
+                    locSel.toggle(k)
                     render(state, lastUndoCounts)
                 },
                 onShortTap = { cb.onSelectSavedPointA(item.lat, item.lon, item.name) },
                 onLongSelect = {
-                    if (!locBatchMode) {
-                        locBatchMode = true
-                        selectedLocKeys.clear()
-                    }
-                    if (!selectedLocKeys.contains(k)) selectedLocKeys.add(k)
+                    locSel.startWith(k)
                     render(state, lastUndoCounts)
                 }
             )
-            host.addView(rowCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            })
             added.add(rowCard)
         }
-        val keys = filtered.map { locKey(it.lat, it.lon) }
-        if (q.isEmpty() && hasNewItems(keys, lastAnimatedLocKeys)) UiKit.staggerIn(added)
-        if (q.isEmpty()) lastAnimatedLocKeys = keys
+        lastAnimatedLocKeys = addListCards(host, added, filtered.map { locKey(it.lat, it.lon) }, q.isNotEmpty(), lastAnimatedLocKeys)
     }
 
     // ---------------------------------------------------------------------
@@ -1621,20 +1633,10 @@ class WorkspaceScreens(
     // ---------------------------------------------------------------------
 
     private fun renderRoutesTab(state: AppState, palette: ThemePalette, undoCounts: Map<String, Int>, simStatus: SimUiStatus) {
-        routesBody.removeAllViews()
-        routesBody.setPadding(
-            dp(16f),
-            dp(14f),
-            dp(16f),
-            dp(96f) + bottomInsetPx
-        )
+        resetTabBody(routesBody)
 
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
-        selectedBatchIds.retainAll(prof.routes.map { it.id }.toSet())
-        if (prof.routes.isEmpty()) {
-            batchMode = false
-            selectedBatchIds.clear()
-        }
+        routeSel.retain(prof.routes.map { it.id }.toSet())
 
         val curLat = if (simStatus.active) simStatus.lat else simStatus.fixedALat
         val curLon = if (simStatus.active) simStatus.lon else simStatus.fixedALon
@@ -1642,8 +1644,8 @@ class WorkspaceScreens(
         val heroCard = buildUnifiedLiveCard(palette, prof, simStatus, curLat, curLon, curLabel, isKonumSection = false)
         routesBody.addView(heroCard)
 
-        if (batchMode) {
-            val singleRoute = if (selectedBatchIds.size == 1) prof.routes.firstOrNull { it.id == selectedBatchIds.first() } else null
+        if (routeSel.active) {
+            val singleRoute = if (routeSel.keys.size == 1) prof.routes.firstOrNull { it.id == routeSel.keys.first() } else null
             val singleActions = if (singleRoute != null) {
                 val rId = singleRoute.id
                 val rActive = rId == prof.activeRouteId
@@ -1651,18 +1653,15 @@ class WorkspaceScreens(
                 val rPlaying = lastSimStatus.active && lastSimStatus.routePlaying && lastSimStatus.activeRouteId == rId
                 listOf(
                     BatchQuickAction("Xəritə", AppIcon.GPS, palette.infoSoft, palette.info, palette.info) {
-                        batchMode = false
-                        selectedBatchIds.clear()
+                        routeSel.exit()
                         cb.onOpenMapForRoute(rId)
                     },
                     BatchQuickAction("Adını Dəyiş", AppIcon.EDIT, palette.surface, palette.text, palette.border) {
-                        batchMode = false
-                        selectedBatchIds.clear()
+                        routeSel.exit()
                         cb.onRenameRoute(rId)
                     },
                     BatchQuickAction("Daha çox", AppIcon.MORE, palette.accentSoft, palette.accent, palette.accent) {
-                        batchMode = false
-                        selectedBatchIds.clear()
+                        routeSel.exit()
                         render(state, lastUndoCounts)
                         DialogViews.showRouteCardOverflowSheet(ctx, palette, singleRoute, rActive, rUndo, rPlaying) { action ->
                             when (action) {
@@ -1685,14 +1684,13 @@ class WorkspaceScreens(
             routesBody.addView(
                 buildBatchSelectionBar(
                     palette = palette,
-                    selectedCount = selectedBatchIds.size,
+                    selectedCount = routeSel.keys.size,
                     totalCount = prof.routes.size,
                     onToggleAll = {
-                        if (selectedBatchIds.size == prof.routes.size) selectedBatchIds.clear()
-                        else selectedBatchIds.addAll(prof.routes.map { it.id })
+                        routeSel.toggleAll(prof.routes.map { it.id })
                         render(state, lastUndoCounts)
                     },
-                    onDeleteSelected = { cb.onDeleteBatch(selectedBatchIds.toList()) },
+                    onDeleteSelected = { cb.onDeleteBatch(routeSel.keys.toList()) },
                     singleActions = singleActions
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1763,26 +1761,15 @@ class WorkspaceScreens(
         }
 
         if (filtered.isEmpty()) {
-            val emptyBox = if (q.isNotEmpty()) {
-                buildUnifiedEmptyCard(
-                    palette, AppIcon.ROUTES,
-                    "Axtarışa uyğun marşrut tapılmadı",
-                    "Başqa marşrut adı yoxlayın."
-                )
-            } else {
-                buildUnifiedEmptyCard(
-                    palette, AppIcon.ROUTES,
-                    "Marşrut siyahısı boşdur",
-                    "Yeni yol çəkin, AI ilə yaradın və ya .bak faylı açın.",
-                    "Yeni Marşrut Yarat"
-                ) { openRouteCreateHub(palette, prof) }
-            }
-            host.addView(emptyBox)
+            host.addView(buildListEmptyCard(palette, AppIcon.ROUTES, searching = q.isNotEmpty(),
+                noMatch = "Axtarışa uyğun marşrut tapılmadı" to "Başqa marşrut adı yoxlayın.",
+                empty = "Marşrut siyahısı boşdur" to "Yeni yol çəkin, AI ilə yaradın və ya .bak faylı açın.",
+                ctaLabel = "Yeni Marşrut Yarat") { openRouteCreateHub(palette, prof) })
             return
         }
 
         // One-time hints, shown above the list until dismissed.
-        if (q.isEmpty() && !batchMode) {
+        if (q.isEmpty() && !routeSel.active) {
             val tip = when {
                 "swipe_delete" !in state.ui.tipsSeen -> Triple("swipe_delete", "Sürüşdürüb silin",
                     "Marşrut kartını sola çəkin. Səhvən silsəniz, \"Geri al\" ilə qaytarın.")
@@ -1814,36 +1801,26 @@ class WorkspaceScreens(
                 icon = AppIcon.ROUTES,
                 isRunning = isSimPlayingThis,
                 isSelected = isActive,
-                isBatchMode = batchMode,
-                isBatchChecked = batchMode && selectedBatchIds.contains(route.id),
+                isBatchMode = routeSel.active,
+                isBatchChecked = routeSel.active && routeSel.keys.contains(route.id),
                 extraBadgeText = if (!isSimPlayingThis && !isActive && undoCount > 0) "Geri ($undoCount)" else null,
                 thumbPoints = route.points,
                 tagColor = route.color,
                 onToggleBatch = {
-                    if (selectedBatchIds.contains(route.id)) selectedBatchIds.remove(route.id)
-                    else selectedBatchIds.add(route.id)
+                    routeSel.toggle(route.id)
                     render(state, lastUndoCounts)
                 },
                 onShortTap = { cb.onSetActiveRoute(route.id) },
                 onLongSelect = {
-                    if (!batchMode) {
-                        batchMode = true
-                        selectedBatchIds.clear()
-                    }
-                    if (!selectedBatchIds.contains(route.id)) selectedBatchIds.add(route.id)
+                    routeSel.startWith(route.id)
                     render(state, lastUndoCounts)
                 }
             )
             // Swipe left to delete; disabled in batch mode, where taps toggle selection.
-            val row: View = if (batchMode) card else UiKit.wrapSwipeToDelete(ctx, palette, card) { cb.onDeleteRoute(route.id) }
-            host.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            })
+            val row: View = if (routeSel.active) card else UiKit.wrapSwipeToDelete(ctx, palette, card) { cb.onDeleteRoute(route.id) }
             added.add(row)
         }
-        val ids = filtered.map { it.id }
-        if (q.isEmpty() && hasNewItems(ids, lastAnimatedRouteIds)) UiKit.staggerIn(added)
-        if (q.isEmpty()) lastAnimatedRouteIds = ids
+        lastAnimatedRouteIds = addListCards(host, added, filtered.map { it.id }, q.isNotEmpty(), lastAnimatedRouteIds)
     }
 
     // ---------------------------------------------------------------------
