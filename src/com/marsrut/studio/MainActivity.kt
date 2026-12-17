@@ -225,6 +225,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         state = loadWorkspaceFromDisk()
+        applyThemePrefs()
         prefsStore = PrefsStore(this)
         SimForegroundService.ensureNotificationChannels(this)
         simState = prefsStore.loadState()
@@ -3782,6 +3783,46 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onSelectGeminiModel(model: String) {
         state.ui.geminiModel = model
+        refreshWorkspaceAndMap()
+    }
+
+    /** Applies followSystem/dynamicColor prefs to the resolved theme and palette accents. */
+    private fun applyThemePrefs() {
+        if (state.ui.followSystem) {
+            val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            state.ui.theme = if (night) "dark" else "light"
+        }
+        if (state.ui.dynamicColor && android.os.Build.VERSION.SDK_INT >= 31) {
+            ThemePalette.dynamicAccentLight = getColor(android.R.color.system_accent1_600)
+            ThemePalette.dynamicAccentDark = getColor(android.R.color.system_accent1_300)
+        } else {
+            ThemePalette.dynamicAccentLight = 0
+            ThemePalette.dynamicAccentDark = 0
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::rootFrame.isInitialized) return
+        val before = state.ui.theme
+        applyThemePrefs()
+        // Night mode flipped while following the system, or wallpaper colors changed.
+        if (state.ui.theme != before) onToggleTheme(state.ui.theme) else refreshWorkspaceAndMap()
+    }
+
+    override fun onSetFollowSystemTheme(enabled: Boolean) {
+        state.ui.followSystem = enabled
+        val before = state.ui.theme
+        applyThemePrefs()
+        if (state.ui.theme != before) onToggleTheme(state.ui.theme) else refreshWorkspaceAndMap()
+    }
+
+    override fun onSetDynamicColor(enabled: Boolean) {
+        state.ui.dynamicColor = enabled
+        applyThemePrefs()
+        applySystemBars()
+        syncMapLayer()
         refreshWorkspaceAndMap()
     }
 

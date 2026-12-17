@@ -1070,6 +1070,8 @@ object BakCodec {
             layer = layer,
             layerVersion = lv,
             cardCollapsed = u.optBoolean("cardCollapsed", false),
+            followSystem = u.optBoolean("followSystem", false),
+            dynamicColor = u.optBoolean("dynamicColor", false),
             geminiKey = sanitizeApiKey(u.optString("geminiKey", "")),
             geminiModel = gm,
             routeEngine = eng,
@@ -1118,6 +1120,8 @@ object BakCodec {
                 put("layer", state.ui.layer)
                 put("layerVersion", state.ui.layerVersion)
                 put("cardCollapsed", state.ui.cardCollapsed)
+                put("followSystem", state.ui.followSystem)
+                put("dynamicColor", state.ui.dynamicColor)
                 put("geminiKey", state.ui.geminiKey)
                 put("geminiModel", state.ui.geminiModel)
                 put("routeEngine", state.ui.routeEngine)

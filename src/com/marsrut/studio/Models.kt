@@ -92,7 +92,11 @@ data class UiConfig(
     var geminiKey: String = "",
     var geminiModel: String = "auto",
     var routeEngine: String = "auto",
-    var googleRoutesKey: String = ""
+    var googleRoutesKey: String = "",
+    /** Follow the system dark/light setting; [theme] then holds the resolved value. */
+    var followSystem: Boolean = false,
+    /** Android 12+: take the accent color from the wallpaper (Material You). */
+    var dynamicColor: Boolean = false
 )
 
 /** Top-level persisted application workspace (version 2 multi-profile schema). */

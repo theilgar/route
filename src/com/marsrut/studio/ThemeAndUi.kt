@@ -49,7 +49,28 @@ data class ThemePalette(
     val overlayScrim: Int
 ) {
     companion object {
+        /** Wallpaper accents (Material You) for light/dark; 0 = use the built-in emerald. */
+        var dynamicAccentLight: Int = 0
+        var dynamicAccentDark: Int = 0
+
         fun of(themeName: String): ThemePalette {
+            val base = baseOf(themeName)
+            val dyn = if (base.isDark) dynamicAccentDark else dynamicAccentLight
+            if (dyn == 0) return base
+            // Soft tint = accent blended ~20% over the card surface.
+            fun mix(a: Int, b: Int, t: Float) = Color.rgb(
+                (Color.red(a) * t + Color.red(b) * (1 - t)).toInt(),
+                (Color.green(a) * t + Color.green(b) * (1 - t)).toInt(),
+                (Color.blue(a) * t + Color.blue(b) * (1 - t)).toInt()
+            )
+            return base.copy(
+                accent = dyn,
+                accentDark = UiKit.shade(dyn, -0.2f),
+                accentSoft = mix(dyn, base.card, if (base.isDark) 0.22f else 0.16f)
+            )
+        }
+
+        private fun baseOf(themeName: String): ThemePalette {
             return if (themeName == "light") {
                 ThemePalette(
                     isDark = false,

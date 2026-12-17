@@ -41,6 +41,8 @@ interface WorkspaceCallbacks {
     fun onVerifyGeminiKey(key: String, callback: (GeminiVerifyResult) -> Unit)
     fun onSelectGeminiModel(model: String)
     fun onToggleTheme(themeName: String)
+    fun onSetFollowSystemTheme(enabled: Boolean)
+    fun onSetDynamicColor(enabled: Boolean)
     fun onSelectMapProvider(provider: String)
     fun onSelectMapLayer(layerMode: String)
 
@@ -2162,13 +2164,31 @@ class WorkspaceScreens(
         settingsBody.addView(makeGroupBox(palette, "Görünüş və Xəritə") { grp ->
             val isDark = state.ui.theme == "dark"
             grp.addView(UiKit.makeToggleRow(
-                ctx, palette, if (isDark) AppIcon.MOON else AppIcon.SUN,
-                "Qaranlıq Mövzu",
-                "Qaranlıq rejimdə xəritə qatı avtomatik uyğunlaşır",
-                checked = isDark
-            ) { on ->
-                cb.onToggleTheme(if (on) "dark" else "light")
-            })
+                ctx, palette, AppIcon.SPARKLES,
+                "Sistem mövzusuna uyğun",
+                "Telefonun qaranlıq/açıq rejimini izləyir",
+                checked = state.ui.followSystem
+            ) { on -> cb.onSetFollowSystemTheme(on) })
+            if (!state.ui.followSystem) {
+                grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+                grp.addView(UiKit.makeToggleRow(
+                    ctx, palette, if (isDark) AppIcon.MOON else AppIcon.SUN,
+                    "Qaranlıq Mövzu",
+                    "Qaranlıq rejimdə xəritə qatı avtomatik uyğunlaşır",
+                    checked = isDark
+                ) { on ->
+                    cb.onToggleTheme(if (on) "dark" else "light")
+                })
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+                grp.addView(UiKit.makeToggleRow(
+                    ctx, palette, AppIcon.SUN,
+                    "Divar kağızı rəngləri",
+                    "Material You: aksent rəngi divar kağızından götürülür",
+                    checked = state.ui.dynamicColor
+                ) { on -> cb.onSetDynamicColor(on) })
+            }
             grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.LAYERS,
