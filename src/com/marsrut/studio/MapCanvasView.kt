@@ -257,14 +257,14 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private val markerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val markerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0xFFFFFFFF.toInt()
+        color = UiKit.WHITE
     }
     private val markerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x55000000
     }
     private val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
+        color = UiKit.WHITE
         textAlign = Paint.Align.CENTER
         typeface = UiKit.font(Typeface.BOLD)
     }
@@ -1175,11 +1175,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                         markerStrokePaint.strokeWidth = 2.8f * density
                         canvas.drawCircle(px, py, r, markerFillPaint)
                         canvas.drawCircle(px, py, r, markerStrokePaint)
-                        markerFillPaint.color = 0xFFFFFFFF.toInt()
+                        markerFillPaint.color = UiKit.WHITE
                         canvas.drawCircle(px, py, 3f * density, markerFillPaint)
                     } else {
                         val r = 5.6f * density
-                        markerFillPaint.color = 0xFFFFFFFF.toInt()
+                        markerFillPaint.color = UiKit.WHITE
                         canvas.drawCircle(px, py, r, markerFillPaint)
                         val prev = markerStrokePaint.color
                         markerStrokePaint.color = 0xFF047857.toInt()
@@ -1191,7 +1191,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                 MapMarkerKind.RESHAPE_PLUS -> {
                     val r = (if (isActivelyDragged) 13.5f else 11f) * density
                     canvas.drawCircle(px, py + 1.5f * density, r, markerShadowPaint)
-                    markerFillPaint.color = 0xFFFFFFFF.toInt()
+                    markerFillPaint.color = UiKit.WHITE
                     markerStrokePaint.strokeWidth = 2f * density
                     val savedColor = markerStrokePaint.color
                     markerStrokePaint.color = 0xFF6366F1.toInt()
@@ -1219,7 +1219,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     markerStrokePaint.strokeWidth = 2.8f * density
                     canvas.drawCircle(px, py, 11.5f * density, markerFillPaint)
                     canvas.drawCircle(px, py, 11.5f * density, markerStrokePaint)
-                    markerFillPaint.color = 0xFFFFFFFF.toInt()
+                    markerFillPaint.color = UiKit.WHITE
                     canvas.drawCircle(px, py, 4.4f * density, markerFillPaint)
                 }
                 MapMarkerKind.TELEPORT_PIN -> {
@@ -1290,7 +1290,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             markerStrokePaint.strokeWidth = 2.6f * density
             canvas.drawCircle(px, py, 10.5f * density, markerFillPaint)
             canvas.drawCircle(px, py, 10.5f * density, markerStrokePaint)
-            markerFillPaint.color = 0xFFFFFFFF.toInt()
+            markerFillPaint.color = UiKit.WHITE
             canvas.drawCircle(px, py, 4.0f * density, markerFillPaint)
         }
 

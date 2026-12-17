@@ -216,7 +216,7 @@ object DialogViews {
                 }
                 addView(infoCol)
                 if (isActive) {
-                    addView(UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.accent, 0xFFFFFFFF.toInt()))
+                    addView(UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.accent, UiKit.WHITE))
                 }
             }
             card.addView(topRow)
@@ -228,7 +228,7 @@ object DialogViews {
             val btnSwitch = UiKit.makeChipButton(
                 ctx, palette, if (isActive) "Seçilib" else "Keç", AppIcon.CHECK,
                 fillColor = if (isActive) palette.accent else palette.surface,
-                textColor = if (isActive) 0xFFFFFFFF.toInt() else palette.text,
+                textColor = if (isActive) UiKit.WHITE else palette.text,
                 padHDp = 10f, padVDp = 6f, textSp = 12f
             ) { dlg.dismiss(); onSelectProfile(prof.id) }
 
@@ -275,7 +275,7 @@ object DialogViews {
 
         val btnNew = UiKit.makeChipButton(
             ctx, palette, "Yeni Profil Yarat", AppIcon.PLUS,
-            fillColor = palette.accent, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0,
+            fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0,
             padVDp = 11f
         ) {
             dlg.dismiss()
@@ -354,7 +354,7 @@ object DialogViews {
         box.addView(etStick, fieldLp)
 
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnSave = UiKit.makeChipButton(ctx, palette, "Yadda saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+        val btnSave = UiKit.makeChipButton(ctx, palette, "Yadda saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
             val nLat = etLat.text.toString().trim().toDoubleOrNull() ?: point.latitude
             val nLon = etLon.text.toString().trim().toDoubleOrNull() ?: point.longitude
             val nStick = etStick.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -435,7 +435,7 @@ object DialogViews {
                 countBtns.forEach { (k, view) ->
                     val sel = k == routeCount
                     view.background = UiKit.rippleBox(ctx, if (sel) palette.accent else palette.cardElevated, palette.ripple, 10f, if (sel) 0 else palette.border)
-                    (view.getChildAt(0) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+                    (view.getChildAt(0) as? TextView)?.setTextColor(if (sel) UiKit.WHITE else palette.text)
                 }
             }
             countBtns[n] = b
@@ -443,7 +443,7 @@ object DialogViews {
         }
         countBtns[routeCount]?.let { v ->
             v.background = UiKit.rippleBox(ctx, palette.accent, palette.ripple, 10f, 0)
-            (v.getChildAt(0) as? TextView)?.setTextColor(0xFFFFFFFF.toInt())
+            (v.getChildAt(0) as? TextView)?.setTextColor(UiKit.WHITE)
         }
         box.addView(countRow)
 
@@ -465,7 +465,7 @@ object DialogViews {
 
         val btnGen = UiKit.makeChipButton(
             ctx, palette, "AI ilə Marşrutları Yarat", AppIcon.SPARKLES,
-            fillColor = palette.accent, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0, padVDp = 12f
+            fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0, padVDp = 12f
         ) {
             val enteredKey = if (keyContainer.visibility == View.VISIBLE) etKey.text.toString() else activeKey
             val cleanKey = BakCodec.sanitizeApiKey(enteredKey)
@@ -684,7 +684,7 @@ object DialogViews {
         }, lp)
 
         if (withVerifyButton && onVerify != null) {
-            row.addView(UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SPARKLES, palette.info, 0xFFFFFFFF.toInt(), 0) {
+            row.addView(UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SPARKLES, palette.info, UiKit.WHITE, 0) {
                 val raw = et.text.toString()
                 tvStatus.text = "Açar yoxlanılır..."
                 tvStatus.setTextColor(palette.info)
@@ -697,7 +697,7 @@ object DialogViews {
             }, lp)
         }
 
-        row.addView(UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+        row.addView(UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
             val clean = BakCodec.sanitizeApiKey(et.text.toString())
             dlg.dismiss()
             onSave(clean)

@@ -324,8 +324,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
+    /** Palette of the current theme (ThemePalette.of caches it). */
+    private val palette: ThemePalette get() = ThemePalette.of(state.ui.theme)
+    private fun dp(v: Float): Int = UiKit.dp(this, v)
+    private fun dpF(v: Float): Float = UiKit.dpF(this, v)
+
     private fun applySystemBars() {
-        val palette = ThemePalette.of(state.ui.theme)
         window.statusBarColor = palette.bg
         window.navigationBarColor = palette.surface
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -409,14 +413,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun showToast(msg: String, isError: Boolean = false) {
         runOnUiThread {
-            toastOverlay.show(msg, ThemePalette.of(state.ui.theme), isError)
+            toastOverlay.show(msg, palette, isError)
         }
     }
 
     /** Toast with a "Geri al" action that reverts the last undo snapshot of [routeId]. */
     private fun showUndoToast(msg: String, routeId: String) {
         runOnUiThread {
-            toastOverlay.show(msg, ThemePalette.of(state.ui.theme), actionLabel = "Geri al") {
+            toastOverlay.show(msg, palette, actionLabel = "Geri al") {
                 performStepUndo(routeId)
             }
         }
@@ -441,9 +445,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         toastOverlay = ToastOverlay(this)
         rootFrame.addView(toastOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = UiKit.dp(this@MainActivity, 14f)
-            marginStart = UiKit.dp(this@MainActivity, 16f)
-            marginEnd = UiKit.dp(this@MainActivity, 16f)
+            topMargin = dp(14f)
+            marginStart = dp(16f)
+            marginEnd = dp(16f)
         })
 
         rootFrame.setOnApplyWindowInsetsListener { _, insets ->
@@ -454,9 +458,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             workspaceScreens.applySystemInsets(topInsetPx, bottomInsetPx)
             if (::mapTopContainer.isInitialized) {
                 mapTopContainer.setPadding(
-                    UiKit.dp(this@MainActivity, 14f),
-                    topInsetPx + UiKit.dp(this@MainActivity, 10f),
-                    UiKit.dp(this@MainActivity, 14f),
+                    dp(14f),
+                    topInsetPx + dp(10f),
+                    dp(14f),
                     0
                 )
             }
@@ -473,7 +477,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun updateToastPosition() {
         val lp = toastOverlay.layoutParams as? FrameLayout.LayoutParams ?: return
-        val targetTop = if (mapOpen) topInsetPx + UiKit.dp(this, 68f) else topInsetPx + UiKit.dp(this, 10f)
+        val targetTop = if (mapOpen) topInsetPx + dp(68f) else topInsetPx + dp(10f)
         if (lp.topMargin != targetTop) {
             lp.topMargin = targetTop
             toastOverlay.layoutParams = lp
@@ -488,7 +492,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         // Top Bar Container (Unified Floating Search Capsule + Search Dropdown)
         mapTopContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(UiKit.dp(this@MainActivity, 14f), topInsetPx + UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 14f), 0)
+            setPadding(dp(14f), topInsetPx + dp(10f), dp(14f), 0)
         }
         topSearchBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -499,7 +503,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 8f))
+            setPadding(dp(6f), dp(8f), dp(6f), dp(8f))
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                     executePlaceSearch(text.toString())
@@ -510,11 +514,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         searchDropdown = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            elevation = UiKit.dpF(this@MainActivity, 8f)
+            elevation = dpF(8f)
         }
         mapTopContainer.addView(topSearchBar)
         mapTopContainer.addView(searchDropdown, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 6f)
+            topMargin = dp(6f)
         })
         mapOverlay.addView(mapTopContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
@@ -522,13 +526,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         rightFabStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 12f))
+            setPadding(0, 0, dp(14f), dp(12f))
         }
         mapOverlay.addView(rightFabStack, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
 
         // Bottom Dock (Route Card OR Optimal Preview OR Compact 3-Mode Editor Dock)
         bottomDockContainer = FrameLayout(this).apply {
-            elevation = UiKit.dpF(this@MainActivity, 12f)
+            elevation = dpF(12f)
             setPadding(0, 0, 0, bottomInsetPx)
             addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
                 val dockH = (bottom - top).coerceAtLeast(0)
@@ -568,7 +572,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         mapOverlay.visibility = View.VISIBLE
         mapOverlay.alpha = 0f
-        mapOverlay.translationY = UiKit.dpF(this, 24f)
+        mapOverlay.translationY = dpF(24f)
         mapOverlay.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
 
         if (fitToRoute) {
@@ -590,7 +594,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         searchDropdown.visibility = View.GONE
         mapOpen = false
         updateToastPosition()
-        mapOverlay.animate().alpha(0f).translationY(UiKit.dpF(this, 20f)).setDuration(180).withEndAction {
+        mapOverlay.animate().alpha(0f).translationY(dpF(20f)).setDuration(180).withEndAction {
             mapOverlay.visibility = View.GONE
         }.start()
         refreshSimStatusSnapshot()
@@ -619,13 +623,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             myLocation != null -> listOf(RouteWaypoint(myLocation!!.latitude, myLocation!!.longitude))
             else -> listOf(RouteWaypoint(40.4093, 49.8671))
         }
-        val topPad = topInsetPx + UiKit.dp(this, 76f)
-        val bottomPad = maxOf(UiKit.dp(this, 180f), bottomDockContainer.height + UiKit.dp(this, 24f))
+        val topPad = topInsetPx + dp(76f)
+        val bottomPad = maxOf(dp(180f), bottomDockContainer.height + dp(24f))
         mapCanvas.fitBounds(pts, topPad, bottomPad, animate)
     }
 
     private fun renderMapTopAndFabs() {
-        val palette = ThemePalette.of(state.ui.theme)
         topSearchBar.removeAllViews()
 
         // Unified floating Google Maps style pill: [ <-  Search...  | Search | Layers ]
@@ -633,57 +636,56 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.roundBox(this@MainActivity, palette.surface, 999f, palette.border, 0.8f)
-            elevation = UiKit.dpF(this@MainActivity, 8f)
-            setPadding(UiKit.dp(this@MainActivity, 5f), UiKit.dp(this@MainActivity, 3f), UiKit.dp(this@MainActivity, 5f), UiKit.dp(this@MainActivity, 3f))
+            elevation = dpF(8f)
+            setPadding(dp(5f), dp(3f), dp(5f), dp(3f))
         }
 
         pill.addView(
             UiKit.makeCircleIconButton(this, palette, AppIcon.BACK, 38f, Color.TRANSPARENT, palette.text, 0) {
                 onBackPressed()
             },
-            LinearLayout.LayoutParams(UiKit.dp(this, 38f), UiKit.dp(this, 38f))
+            LinearLayout.LayoutParams(dp(38f), dp(38f))
         )
 
         etSearch.setTextColor(palette.text)
         etSearch.setHintTextColor(palette.textMuted)
         etSearch.setBackgroundColor(Color.TRANSPARENT)
         if (etSearch.parent != null) (etSearch.parent as ViewGroup).removeView(etSearch)
-        pill.addView(etSearch, LinearLayout.LayoutParams(0, UiKit.dp(this, 40f), 1f))
+        pill.addView(etSearch, LinearLayout.LayoutParams(0, dp(40f), 1f))
 
         pill.addView(
             UiKit.makeCircleIconButton(this, palette, AppIcon.SEARCH, 38f, palette.accentSoft, palette.accent, 0) {
                 executePlaceSearch(etSearch.text.toString())
             },
-            LinearLayout.LayoutParams(UiKit.dp(this, 38f), UiKit.dp(this, 38f)).apply { marginEnd = UiKit.dp(this@MainActivity, 4f) }
+            LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(4f) }
         )
 
         pill.addView(View(this).apply {
             setBackgroundColor(palette.border)
-        }, LinearLayout.LayoutParams(maxOf(1, UiKit.dp(this, 1f)), UiKit.dp(this, 20f)).apply { marginEnd = UiKit.dp(this@MainActivity, 2f) })
+        }, LinearLayout.LayoutParams(maxOf(1, dp(1f)), dp(20f)).apply { marginEnd = dp(2f) })
 
         pill.addView(
             UiKit.makeCircleIconButton(this, palette, AppIcon.LAYERS, 38f, Color.TRANSPARENT, palette.text, 0) {
                 showMapLayerPickerSheet()
             },
-            LinearLayout.LayoutParams(UiKit.dp(this, 38f), UiKit.dp(this, 38f))
+            LinearLayout.LayoutParams(dp(38f), dp(38f))
         )
 
-        topSearchBar.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 48f)))
+        topSearchBar.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)))
 
         // Sleek 2-button Right FAB stack (Fit + GPS only; pinch / double-tap / double-tap-slide handles zoom)
         rightFabStack.removeAllViews()
-        val gap = LinearLayout.LayoutParams(UiKit.dp(this, 44f), UiKit.dp(this, 44f)).apply { bottomMargin = UiKit.dp(this@MainActivity, 8f) }
-        val last = LinearLayout.LayoutParams(UiKit.dp(this, 44f), UiKit.dp(this, 44f))
+        val gap = LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(8f) }
+        val last = LinearLayout.LayoutParams(dp(44f), dp(44f))
         rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.FIT, 44f, palette.surface, palette.accent, palette.border) {
             fitCameraToSelectedRoute(animate = true)
-        }.apply { elevation = UiKit.dpF(this@MainActivity, 6f) }, gap)
+        }.apply { elevation = dpF(6f) }, gap)
         rightFabStack.addView(UiKit.makeCircleIconButton(this, palette, AppIcon.GPS, 44f, palette.surface, palette.info, palette.border) {
             requestCurrentLocationAndCenter()
-        }.apply { elevation = UiKit.dpF(this@MainActivity, 6f) }, last)
+        }.apply { elevation = dpF(6f) }, last)
     }
 
     private fun showMapLayerPickerSheet() {
-        val palette = ThemePalette.of(state.ui.theme)
         val choices = listOf(
             Triple("google|street", "Google Maps Küçə", "Küçələr, binalar və yer adları"),
             Triple("google|sat", "Google Peyk Hibrid", "Peyk görüntüsü üzərində yollar"),
@@ -712,10 +714,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         thread {
             val items = NetworkEngines.searchPlaces(trimmed, limit = 6)
             runOnUiThread {
-                val palette = ThemePalette.of(state.ui.theme)
                 searchDropdown.removeAllViews()
                 searchDropdown.background = UiKit.roundBox(this, palette.surface, 14f, palette.border, 1f)
-                searchDropdown.setPadding(UiKit.dp(this, 6f), UiKit.dp(this, 6f), UiKit.dp(this, 6f), UiKit.dp(this, 6f))
+                searchDropdown.setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
                 if (items.isEmpty()) {
                     searchDropdown.visibility = View.GONE
                     showToast("Heç nə tapılmadı", isError = true)
@@ -750,7 +751,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                         }
                     }
                     searchDropdown.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = UiKit.dp(this@MainActivity, 2f)
+                        bottomMargin = dp(2f)
                     })
                 }
                 searchDropdown.visibility = View.VISIBLE
@@ -764,8 +765,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.rippleBox(this@MainActivity, palette.surface, palette.ripple, UiKit.RADIUS_SM, 0, 0f)
-            setPadding(UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 8f))
-            minimumHeight = UiKit.dp(this@MainActivity, 48f)
+            setPadding(dp(8f), dp(8f), dp(10f), dp(8f))
+            minimumHeight = dp(48f)
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
@@ -773,8 +774,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 background = UiKit.roundBox(this@MainActivity, palette.accentSoft, UiKit.RADIUS_SM)
                 addView(ImageView(this@MainActivity).apply {
                     setImageDrawable(VectorIconDrawable(AppIcon.PIN, palette.accent, 2.0f))
-                }, FrameLayout.LayoutParams(UiKit.dp(this@MainActivity, 18f), UiKit.dp(this@MainActivity, 18f), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 34f), UiKit.dp(this@MainActivity, 34f)).apply { marginEnd = UiKit.dp(this@MainActivity, 10f) })
+                }, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) })
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(this@MainActivity).apply {
@@ -791,7 +792,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, UiKit.dp(this@MainActivity, 2f), 0, 0)
+                    setPadding(0, dp(2f), 0, 0)
                 })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -817,15 +818,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun renderBottomDock() {
-        val palette = ThemePalette.of(state.ui.theme)
         bottomDockContainer.removeAllViews()
         val route = selectedRoute()
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(this@MainActivity, palette.surface, 22f, palette.border, 0.8f)
-            elevation = UiKit.dpF(this@MainActivity, 10f)
-            setPadding(UiKit.dp(this@MainActivity, 14f), 0, UiKit.dp(this@MainActivity, 14f), UiKit.dp(this@MainActivity, 12f))
+            elevation = dpF(10f)
+            setPadding(dp(14f), 0, dp(14f), dp(12f))
         }
         // Grab strip (same handle as bottom sheets). On the route card: drag down to collapse,
         // drag up to expand, tap to toggle.
@@ -833,7 +833,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val grab = FrameLayout(this).apply {
             addView(View(this@MainActivity).apply {
                 background = UiKit.roundBox(this@MainActivity, UiKit.withAlpha(palette.textMuted, 0x66), UiKit.RADIUS_PILL)
-            }, FrameLayout.LayoutParams(UiKit.dp(this@MainActivity, 36f), UiKit.dp(this@MainActivity, 4f), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(dp(36f), dp(4f), Gravity.CENTER))
             if (collapsible) {
                 contentDescription = if (cardCollapsed) "Kartı açmaq üçün yuxarı çəkin" else "Kartı yığmaq üçün aşağı çəkin"
                 var downY = 0f
@@ -842,15 +842,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                         MotionEvent.ACTION_DOWN -> { downY = ev.rawY; card.animate().cancel() }
                         MotionEvent.ACTION_MOVE -> {
                             val dy = ev.rawY - downY
-                            card.translationY = (dy * 0.4f).coerceIn(-UiKit.dpF(this@MainActivity, 20f), UiKit.dpF(this@MainActivity, 36f))
+                            card.translationY = (dy * 0.4f).coerceIn(-dpF(20f), dpF(36f))
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             val dy = ev.rawY - downY
-                            val th = UiKit.dpF(this@MainActivity, 28f)
+                            val th = dpF(28f)
                             val want = when {
                                 dy > th -> true
                                 dy < -th -> false
-                                ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(dy) < UiKit.dpF(this@MainActivity, 6f) -> !cardCollapsed
+                                ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(dy) < dpF(6f) -> !cardCollapsed
                                 else -> cardCollapsed
                             }
                             card.animate().translationY(0f).setDuration(160L).start()
@@ -866,7 +866,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
         }
-        card.addView(grab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 20f)))
+        card.addView(grab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20f)))
 
         when {
             navPlan.active -> buildNavPlannerDockContent(card, palette)
@@ -878,14 +878,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     text = "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun"
                     setTextColor(palette.textMuted)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    setPadding(0, 0, 0, UiKit.dp(this@MainActivity, 10f))
+                    setPadding(0, 0, 0, dp(10f))
                 })
                 val emptyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 emptyRow.addView(
-                    UiKit.makeChipButton(this, palette, "Sabit A → B Ünvana Get", AppIcon.BRANCH, palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8.5f, 13f) {
+                    UiKit.makeChipButton(this, palette, "Sabit A → B Ünvana Get", AppIcon.BRANCH, palette.accent, UiKit.WHITE, 0, 11f, 12f, 8.5f, 13f) {
                         onOpenNavPlanner()
                     },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8f) }
                 )
                 emptyRow.addView(
                     UiKit.makeChipButton(this, palette, "Teleport", AppIcon.SHIELD, palette.cardElevated, palette.text, palette.border, 11f, 10f, 8.5f, 12.5f) {
@@ -897,7 +897,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
         }
 
-        val m = UiKit.dp(this, 10f)
+        val m = dp(10f)
         bottomDockContainer.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = m
             marginEnd = m
@@ -925,9 +925,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (route.color != 0) route.color else palette.accent)
-                setStroke(UiKit.dp(this@MainActivity, 2f), UiKit.withAlpha(if (route.color != 0) route.color else palette.accent, 0x55))
+                setStroke(dp(2f), UiKit.withAlpha(if (route.color != 0) route.color else palette.accent, 0x55))
             }
-        }, LinearLayout.LayoutParams(UiKit.dp(this, 12f), UiKit.dp(this, 12f)).apply { marginEnd = UiKit.dp(this@MainActivity, 10f) })
+        }, LinearLayout.LayoutParams(dp(12f), dp(12f)).apply { marginEnd = dp(10f) })
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -950,20 +950,20 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         head.addView(titleCol)
         if (isActive) {
             head.addView(UiKit.makeBadge(this, "SEÇİLMİŞ", palette.cardElevated, palette.accent, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 8f)
+                marginEnd = dp(8f)
             })
         }
         val chev = ImageView(this).apply {
             setImageDrawable(VectorIconDrawable(if (cardCollapsed) AppIcon.CHEVRON_UP else AppIcon.CHEVRON_DOWN, palette.textMuted, 2.2f))
         }
-        head.addView(chev, LinearLayout.LayoutParams(UiKit.dp(this, 22f), UiKit.dp(this, 22f)))
+        head.addView(chev, LinearLayout.LayoutParams(dp(22f), dp(22f)))
         box.addView(head)
 
         if (cardCollapsed) return
 
         // Route metrics as three equal tiles
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val gap = UiKit.dp(this, 8f)
+        val gap = dp(8f)
         stats.addView(UiKit.makeStatTile(this, palette, AppIcon.ROUTES, BakCodec.formatDistance(distM), "Məsafə"),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
         stats.addView(UiKit.makeStatTile(this, palette, AppIcon.PLAY, "~${BakCodec.formatDuration(durS)}", "Təxmini müddət", palette.info),
@@ -971,13 +971,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         stats.addView(UiKit.makeStatTile(this, palette, AppIcon.POINTS, "${route.points.size}", "Nöqtə", palette.purple),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 12f)
+            topMargin = dp(12f)
         })
 
         // Live Simulation Engine Banner when active or Joystick visible
         if (simStatus.active || simStatus.joystickVisible) {
             box.addView(buildLiveSimBanner(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(this@MainActivity, 10f)
+                topMargin = dp(10f)
             })
         }
 
@@ -987,9 +987,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 7f))
+            setPadding(0, dp(10f), 0, dp(7f))
         }
-        val r1Lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+        val r1Lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
         val r1LastLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 
         row1.addView(UiKit.makeChipButton(
@@ -997,7 +997,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             if (isSimPlayingThis) "Dayandır" else "Başlat",
             if (isSimPlayingThis) AppIcon.STOP else AppIcon.PLAY,
             if (isSimPlayingThis) palette.danger else palette.accent,
-            0xFFFFFFFF.toInt(), 0, 11f, 8f, 8f, 12f
+            UiKit.WHITE, 0, 11f, 8f, 8f, 12f
         ) {
             if (isSimPlayingThis) onStopSimulation() else startRouteSimulation(route)
         }, r1Lp)
@@ -1023,7 +1023,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         row1.addView(UiKit.makeChipButton(
             this, palette, "Joystick", AppIcon.GPS,
             if (simStatus.joystickVisible) palette.accent else palette.cardElevated,
-            if (simStatus.joystickVisible) 0xFFFFFFFF.toInt() else palette.text,
+            if (simStatus.joystickVisible) UiKit.WHITE else palette.text,
             if (simStatus.joystickVisible) 0 else palette.border, 11f, 8f, 8f, 12f
         ) {
             onToggleJoystick()
@@ -1035,9 +1035,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        row2.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 12f, 12f, 8f, 13f) {
+        row2.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, UiKit.WHITE, 0, 12f, 12f, 8f, 13f) {
             enterEditorMode(EditMode.ROUTE)
-        }, LinearLayout.LayoutParams(0, UiKit.dp(this, UiKit.HEIGHT_LG), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) })
+        }, LinearLayout.LayoutParams(0, dp(UiKit.HEIGHT_LG), 1f).apply { marginEnd = dp(8f) })
         row2.addView(UiKit.makeChipButton(this, palette, "Daha çox", AppIcon.MORE, palette.cardElevated, palette.text, palette.border, 12f, 12f, 8f, 13f) {
             val actions = mutableListOf(
                 UiKit.SheetAction(AppIcon.BRANCH, "A → B Get", "İki ünvan arasında marşrut planla") { onOpenNavPlanner() },
@@ -1050,7 +1050,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             actions.add(UiKit.SheetAction(AppIcon.TOOLS, "Alətlər", "Əks çevir, sıxlaşdır, sadələşdir, adını dəyiş", palette.textMuted) { openToolsForRoute(route) })
             UiKit.showActionSheet(this, palette, route.name, "Marşrut əməliyyatları", actions,
                 icon = AppIcon.ROUTES)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this, UiKit.HEIGHT_LG)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(UiKit.HEIGHT_LG)))
         box.addView(row2)
     }
 
@@ -1074,7 +1074,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.roundBox(this@MainActivity, palette.accentSoft, 13f, palette.accent, 1f)
-            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 7f))
+            setPadding(dp(10f), dp(7f), dp(8f), dp(7f))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -1117,12 +1117,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     ) {
                         sendSimServiceAction(SimForegroundService.ACTION_PAUSE_RESUME)
                     },
-                    LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 32f), UiKit.dp(this@MainActivity, 32f)).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+                    LinearLayout.LayoutParams(dp(32f), dp(32f)).apply { marginEnd = dp(6f) }
                 )
             }
             if (simStatus.active) {
                 addView(
-                    UiKit.makeChipButton(this@MainActivity, palette, "Dayandır", AppIcon.STOP, palette.danger, 0xFFFFFFFF.toInt(), 0, 9f, 9f, 5f, 11.5f) {
+                    UiKit.makeChipButton(this@MainActivity, palette, "Dayandır", AppIcon.STOP, palette.danger, UiKit.WHITE, 0, 9f, 9f, 5f, 11.5f) {
                         onStopSimulation()
                     }
                 )
@@ -1195,13 +1195,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         // Strategy row
         val stratScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val stratRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
-        val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+        val stratRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
+        val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
         for (st in RouteStrategy.values()) {
             val sel = optPreview.strategy == st
             stratRow.addView(UiKit.makeChipButton(
                 this, palette, st.labelAz, null,
-                if (sel) palette.accent else palette.cardElevated, if (sel) 0xFFFFFFFF.toInt() else palette.text, if (sel) 0 else palette.border,
+                if (sel) palette.accent else palette.cardElevated, if (sel) UiKit.WHITE else palette.text, if (sel) 0 else palette.border,
                 10f, 11f, 6f, 12f
             ) {
                 optPreview.strategy = st
@@ -1218,18 +1218,18 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 text = "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır..."
                 setTextColor(palette.info)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 8f))
+                setPadding(0, dp(10f), 0, dp(8f))
             })
         } else if (optPreview.candidates.isEmpty()) {
             box.addView(TextView(this).apply {
                 text = "Alternativ tapılmadı. İnternet bağlantısını və ya strategiyanı yoxlayın."
                 setTextColor(palette.danger)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, UiKit.dp(this@MainActivity, 8f))
+                setPadding(0, dp(10f), 0, dp(8f))
             })
         } else {
             val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-            val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, 0) }
+            val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10f), 0, 0) }
             optPreview.candidates.forEachIndexed { idx, cand ->
                 val sel = idx == optPreview.selectedIdx
                 val diff = cand.distanceMeters - origDist
@@ -1237,7 +1237,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 cRow.addView(UiKit.makeChipButton(
                     this, palette, "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)}$diffStr", null,
                     if (sel) palette.info else palette.cardElevated,
-                    if (sel) 0xFFFFFFFF.toInt() else palette.text,
+                    if (sel) UiKit.WHITE else palette.text,
                     if (sel) 0 else palette.border, 10f, 11f, 7f, 12f
                 ) {
                     optPreview.selectedIdx = idx
@@ -1249,7 +1249,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             box.addView(cScroll)
 
             val btnApply = UiKit.makeChipButton(
-                this, palette, "Seçilən Yolu Tətbiq Et", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 12f, 14f, 10f, 13.5f
+                this, palette, "Seçilən Yolu Tətbiq Et", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 12f, 14f, 10f, 13.5f
             ) {
                 val chosen = optPreview.candidates.getOrNull(optPreview.selectedIdx) ?: return@makeChipButton
                 pushUndo(route)
@@ -1262,7 +1262,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 showToast("Optimal marşrut tətbiq edildi")
                 refreshWorkspaceAndMap()
             }
-            box.addView(btnApply, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(this@MainActivity, 10f) })
+            box.addView(btnApply, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) })
         }
     }
 
@@ -1604,7 +1604,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val initLon = if (simStatus.active) simStatus.lon else simStatus.fixedALon
         SimEngineDialogs.showAddPointADialog(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             initLat,
             initLon,
             onSavePointA = { lat, lon, label, startNow ->
@@ -1650,7 +1650,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prefsStore.setNavPointA(aLat, aLon, cleanA)
         SimEngineDialogs.showGoToDestinationBDialog(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             prefsStore,
             aLat, aLon, cleanA,
             onStartMoveToB = { bLat, bLon, bLabel, profile ->
@@ -1674,7 +1674,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onRenameSavedPointA(lat: Double, lon: Double, curName: String) {
-        UiKit.showPromptDialog(this, ThemePalette.of(state.ui.theme), "Nöqtənin Adı", "Yeni ad", curName) { name ->
+        UiKit.showPromptDialog(this, palette, "Nöqtənin Adı", "Yeni ad", curName) { name ->
             if (name.isNotBlank()) {
                 prefsStore.renameFavorite(lat, lon, name)
                 if (prefsStore.hasNavPointA() &&
@@ -1694,7 +1694,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>) {
         if (items.isEmpty()) return
         UiKit.showConfirmDialog(
-            this, ThemePalette.of(state.ui.theme),
+            this, palette,
             "Seçilmiş konumları sil?",
             "${items.size} saxlanmış konum siyahıdan silinəcək.",
             "Sil",
@@ -1761,7 +1761,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 8f)
+                marginEnd = dp(8f)
             }
             addView(TextView(this@MainActivity).apply {
                 text = "Yeni Sabit A Nöqtəsi"
@@ -1788,7 +1788,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.roundBox(this@MainActivity, if (picked != null) palette.accentSoft else palette.cardElevated, 11f, if (picked != null) palette.accent else palette.border, 0.9f)
-            setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 7f))
+            setPadding(dp(10f), dp(7f), dp(8f), dp(7f))
         }
         statusRow.addView(TextView(this).apply {
             text = if (picked != null) {
@@ -1802,7 +1802,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 6f)
+                marginEnd = dp(6f)
             }
         })
         statusRow.addView(UiKit.makeChipButton(this, palette, "Mərkəzi seç", AppIcon.GPS, palette.surface, palette.accent, palette.accent, 9f, 8f, 4f, 11f) {
@@ -1811,12 +1811,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             syncMapOverlays()
         })
         box.addView(statusRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 8f)
+            topMargin = dp(8f)
         })
 
         val etName = UiKit.makeEditText(this, palette, "Məkan adı (məs: Ev, İş, Metro)", navPlan.pendingAddLabel).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 8f), UiKit.dp(this@MainActivity, 12f), UiKit.dp(this@MainActivity, 8f))
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -1826,7 +1826,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             })
         }
         box.addView(etName, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 7f)
+            topMargin = dp(7f)
         })
 
         val actionRow = LinearLayout(this).apply {
@@ -1845,14 +1845,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             navPlan.pendingAddStartNow = !navPlan.pendingAddStartNow
             renderBottomDock()
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = UiKit.dp(this@MainActivity, 7f)
+            marginEnd = dp(7f)
         })
         actionRow.addView(UiKit.makeChipButton(
             this, palette,
             "Sabit A Saxla",
             AppIcon.CHECK,
             if (picked != null) palette.accent else palette.cardElevated,
-            if (picked != null) 0xFFFFFFFF.toInt() else palette.textMuted,
+            if (picked != null) UiKit.WHITE else palette.textMuted,
             if (picked != null) 0 else palette.border,
             10f, 10f, 7.5f, 12.2f
         ) {
@@ -1864,7 +1864,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
         box.addView(actionRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 7f)
+            topMargin = dp(7f)
         })
     }
 
@@ -1910,7 +1910,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     swapNavEndpoints()
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = UiKit.dp(this@MainActivity, 5f)
+                    marginEnd = dp(5f)
                 }
             )
         }
@@ -1918,7 +1918,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             ImageView(this).apply {
                 setImageDrawable(VectorIconDrawable(if (cardCollapsed) AppIcon.CHEVRON_UP else AppIcon.CHEVRON_DOWN, palette.textMuted, 2.2f))
             },
-            LinearLayout.LayoutParams(UiKit.dp(this, 20f), UiKit.dp(this, 20f)).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+            LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(6f) }
         )
         hdr.addView(UiKit.makeChipButton(this, palette, "Çıx", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 9f, 5f, 11.5f) {
             exitNavPlannerMode()
@@ -1929,7 +1929,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__") {
             box.addView(buildLiveSimBanner(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(this@MainActivity, 7f)
+                topMargin = dp(7f)
             })
         }
 
@@ -1942,7 +1942,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = UiKit.roundBox(this@MainActivity, if (isA) palette.accentSoft else palette.dangerSoft, 10f)
-                setPadding(UiKit.dp(this@MainActivity, 10f), UiKit.dp(this@MainActivity, 5f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 5f))
+                setPadding(dp(10f), dp(5f), dp(6f), dp(5f))
             }
             bannerRow.addView(TextView(this).apply {
                 text = "$targetName üçün xəritəyə toxun və ya axtar"
@@ -1961,7 +1961,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 })
             }
             box.addView(bannerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(this@MainActivity, 6f)
+                topMargin = dp(6f)
             })
             if (isSimpleAdd) return
         }
@@ -1971,7 +1971,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.rippleBox(this@MainActivity, palette.cardElevated, palette.ripple, 11f, if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.border, 1f)
-            setPadding(UiKit.dp(this@MainActivity, 9f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 7f))
+            setPadding(dp(9f), dp(7f), dp(6f), dp(7f))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -1995,8 +1995,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 )
             }
         }
-        aRow.addView(UiKit.makeBadge(this, "A", palette.accent, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = UiKit.dp(this@MainActivity, 8f)
+        aRow.addView(UiKit.makeBadge(this, "A", palette.accent, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8f)
         })
         aRow.addView(TextView(this).apply {
             val a = navPlan.pointA
@@ -2009,7 +2009,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 6f)
+                marginEnd = dp(6f)
             }
         })
         aRow.addView(UiKit.makeChipButton(
@@ -2029,12 +2029,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             renderBottomDock()
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = UiKit.dp(this@MainActivity, 5f)
+            marginEnd = dp(5f)
         })
         aRow.addView(UiKit.makeCircleIconButton(
             this, palette, AppIcon.GPS, 30f,
             if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.surface,
-            if (navPlan.pickTarget == MapPickTarget.PICK_A) 0xFFFFFFFF.toInt() else palette.accent,
+            if (navPlan.pickTarget == MapPickTarget.PICK_A) UiKit.WHITE else palette.accent,
             if (navPlan.pickTarget == MapPickTarget.PICK_A) 0 else palette.border
         ) {
             navPlan.pickTarget = if (navPlan.pickTarget == MapPickTarget.PICK_A) MapPickTarget.NONE else MapPickTarget.PICK_A
@@ -2042,7 +2042,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             syncMapOverlays()
         })
         box.addView(aRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 7f)
+            topMargin = dp(7f)
         })
 
         // Compact Single-Line Point B Row (tap row = search/saved dialog, X = CLEAR B, GPS icon = tap map)
@@ -2050,7 +2050,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.rippleBox(this@MainActivity, palette.cardElevated, palette.ripple, 11f, if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.border, 1f)
-            setPadding(UiKit.dp(this@MainActivity, 9f), UiKit.dp(this@MainActivity, 7f), UiKit.dp(this@MainActivity, 6f), UiKit.dp(this@MainActivity, 7f))
+            setPadding(dp(9f), dp(7f), dp(6f), dp(7f))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -2075,8 +2075,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 )
             }
         }
-        bRow.addView(UiKit.makeBadge(this, "B", palette.danger, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = UiKit.dp(this@MainActivity, 8f)
+        bRow.addView(UiKit.makeBadge(this, "B", palette.danger, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8f)
         })
         bRow.addView(TextView(this).apply {
             val b = navPlan.pointB
@@ -2089,7 +2089,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 5f)
+                marginEnd = dp(5f)
             }
         })
         if (navPlan.pointB != null) {
@@ -2098,14 +2098,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 palette.dangerSoft, palette.danger, palette.danger
             ) {
                 clearNavPointB()
-            }, LinearLayout.LayoutParams(UiKit.dp(this, 30f), UiKit.dp(this, 30f)).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 5f)
+            }, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply {
+                marginEnd = dp(5f)
             })
         }
         bRow.addView(UiKit.makeCircleIconButton(
             this, palette, AppIcon.GPS, 30f,
             if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.surface,
-            if (navPlan.pickTarget == MapPickTarget.PICK_B) 0xFFFFFFFF.toInt() else palette.danger,
+            if (navPlan.pickTarget == MapPickTarget.PICK_B) UiKit.WHITE else palette.danger,
             if (navPlan.pickTarget == MapPickTarget.PICK_B) 0 else palette.border
         ) {
             navPlan.pickTarget = if (navPlan.pickTarget == MapPickTarget.PICK_B) MapPickTarget.NONE else MapPickTarget.PICK_B
@@ -2113,14 +2113,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             syncMapOverlays()
         })
         box.addView(bRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = UiKit.dp(this@MainActivity, 5f)
+            topMargin = dp(5f)
         })
 
         // Transport + Stay-at-B row
         val tScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val tRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, UiKit.dp(this@MainActivity, 6f), 0, UiKit.dp(this@MainActivity, 4f))
+            setPadding(0, dp(6f), 0, dp(4f))
         }
         val tProfiles = listOf(
             TransportProfile.CAR to AppIcon.CAR,
@@ -2133,14 +2133,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             tRow.addView(UiKit.makeChipButton(
                 this, palette, p.labelAz, ico,
                 if (sel) palette.accent else palette.cardElevated,
-                if (sel) 0xFFFFFFFF.toInt() else palette.text,
+                if (sel) UiKit.WHITE else palette.text,
                 if (sel) 0 else palette.border,
                 9f, 8f, 4.5f, 11.2f
             ) {
                 navPlan.profile = p
                 if (navPlan.pointA != null && navPlan.pointB != null) fetchNavPlanCandidates() else renderBottomDock()
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = UiKit.dp(this@MainActivity, 5f)
+                marginEnd = dp(5f)
             })
         }
         tRow.addView(UiKit.makeChipButton(
@@ -2163,13 +2163,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             box.addView(
                 UiKit.makeChipButton(
                     this, palette, "Bu A Nöqtəsində Sabit Başlat", AppIcon.SHIELD,
-                    palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8f, 12.5f
+                    palette.accent, UiKit.WHITE, 0, 11f, 12f, 8f, 12.5f
                 ) {
                     val a = navPlan.pointA!!
                     startPointSimulation(a.latitude, a.longitude, a.name, alsoJoystick = false)
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiKit.dp(this@MainActivity, 4f)
+                    topMargin = dp(4f)
                 }
             )
             return
@@ -2182,13 +2182,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     text = "A → B yolu hesablanır..."
                     setTextColor(palette.info)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setPadding(0, UiKit.dp(this@MainActivity, 3f), 0, UiKit.dp(this@MainActivity, 5f))
+                    setPadding(0, dp(3f), 0, dp(5f))
                 })
             } else if (navPlan.candidates.isNotEmpty()) {
                 val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
                 val cRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, UiKit.dp(this@MainActivity, 2f), 0, UiKit.dp(this@MainActivity, 5f))
+                    setPadding(0, dp(2f), 0, dp(5f))
                 }
                 navPlan.candidates.forEachIndexed { idx, cand ->
                     val sel = idx == navPlan.selectedIdx
@@ -2206,7 +2206,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                         renderBottomDock()
                         syncMapOverlays()
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = UiKit.dp(this@MainActivity, 6f)
+                        marginEnd = dp(6f)
                     })
                 }
                 cScroll.addView(cRow)
@@ -2216,7 +2216,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             // Primary Action Row
             val actRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, UiKit.dp(this@MainActivity, 3f), 0, 0)
+                setPadding(0, dp(3f), 0, 0)
             }
             val isNavPlaying = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__"
             if (isNavPlaying) {
@@ -2226,20 +2226,20 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
                     palette.warningSoft, palette.warning, palette.warning, 11f, 10f, 8f, 12.2f
                 ) { onPauseResumeSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiKit.dp(this@MainActivity, 6f)
+                    marginEnd = dp(6f)
                 })
                 actRow.addView(UiKit.makeChipButton(
                     this, palette, "Dayandır", AppIcon.STOP,
-                    palette.danger, 0xFFFFFFFF.toInt(), 0, 11f, 10f, 8f, 12.2f
+                    palette.danger, UiKit.WHITE, 0, 11f, 10f, 8f, 12.2f
                 ) { onStopSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiKit.dp(this@MainActivity, 6f)
+                    marginEnd = dp(6f)
                 })
             } else {
                 actRow.addView(UiKit.makeChipButton(
                     this, palette, "B-yə Get · Başlat", AppIcon.PLAY,
-                    palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 12f, 8f, 12.5f
+                    palette.accent, UiKit.WHITE, 0, 11f, 12f, 8f, 12.5f
                 ) { startNavPlanPlayback() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f).apply {
-                    marginEnd = UiKit.dp(this@MainActivity, 8f)
+                    marginEnd = dp(8f)
                 })
             }
             actRow.addView(UiKit.makeChipButton(
@@ -2323,10 +2323,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             if (canStepUndo) palette.warning else palette.border, 10f, 9f, 6f, 12f
         ) {
             if (canStepUndo) performStepUndo(route.id) else showToast("Geri alınacaq addım yoxdur")
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
 
         topRow.addView(UiKit.makeChipButton(
-            this, palette, "Bitti", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 11f, 6f, 12f
+            this, palette, "Bitti", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 10f, 11f, 6f, 12f
         ) {
             exitEditorMode()
         })
@@ -2339,8 +2339,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             modes.indexOf(editMode).coerceAtLeast(0)
         ) { i ->
             enterEditorMode(modes[i])
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, UiKit.HEIGHT_LG)).apply {
-            topMargin = UiKit.dp(this@MainActivity, 10f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(UiKit.HEIGHT_LG)).apply {
+            topMargin = dp(10f)
         })
 
         box.addView(UiKit.makeDivider(this, palette, 8f))
@@ -2355,7 +2355,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun buildRouteDrawEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
         val profRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val pInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+        val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
 
         val profiles = listOf(
             TransportProfile.CAR to AppIcon.CAR,
@@ -2376,12 +2376,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             text = "Xəritəyə toxunaraq dayancaq artırın, markerləri və '+' tutacaqları sürüşdürün (${routeWaypoints.size} dayancaq)"
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, UiKit.dp(this@MainActivity, 7f), 0, UiKit.dp(this@MainActivity, 7f))
+            setPadding(0, dp(7f), 0, dp(7f))
         })
 
         val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnLp = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 38f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
-        val btnLpEnd = LinearLayout.LayoutParams(0, UiKit.dp(this, 38f), 1f)
+        val btnLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(8f) }
+        val btnLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1f)
         actRow.addView(UiKit.makeChipButton(this, palette, "Sonuncunu sil", AppIcon.UNDO, palette.dangerSoft, palette.danger, palette.danger, 10f, 10f, 6f, 12f) {
             if (routeWaypoints.isNotEmpty()) {
                 pushUndo(route)
@@ -2406,16 +2406,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, 0, 0, UiKit.dp(this@MainActivity, 8f))
+            setPadding(0, 0, 0, dp(8f))
         })
 
         if (selectedVertexIdx in 0 until total) {
             val pt = route.points[selectedVertexIdx]
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val lp = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 38f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
-            val lpEnd = LinearLayout.LayoutParams(0, UiKit.dp(this, 38f), 1f)
+            val lp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(6f) }
+            val lpEnd = LinearLayout.LayoutParams(0, dp(38f), 1f)
 
-            row.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 8f, 6f, 12f) {
+            row.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, UiKit.WHITE, 0, 10f, 8f, 6f, 12f) {
                 openSelectedVertexModal(route, selectedVertexIdx)
             }, lp)
             row.addView(UiKit.makeChipButton(this, palette, "Sil", AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger, 10f, 8f, 6f, 12f) {
@@ -2450,7 +2450,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             renderBottomDock()
             syncMapOverlays()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, UiKit.HEIGHT_MD)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(UiKit.HEIGHT_MD)))
 
         val maxIdx = route.points.lastIndex.coerceAtLeast(1)
         when (shortcut.sub) {
@@ -2460,12 +2460,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val s1Row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, UiKit.dp(this@MainActivity, 6f), 0, 0)
+                    setPadding(0, dp(6f), 0, 0)
                 }
                 s1Row.addView(UiKit.makeChipButton(
                     this, palette, "1 · #${shortcut.startIdx + 1}", null,
                     if (isH1) palette.accent else palette.accentSoft,
-                    if (isH1) 0xFFFFFFFF.toInt() else palette.accent,
+                    if (isH1) UiKit.WHITE else palette.accent,
                     0, 99f, 10f, 4f, 11.5f
                 ) { shortcut.activeHandle = 1; renderBottomDock(); syncMapOverlays() })
                 val sb1 = SeekBar(this).apply {
@@ -2491,7 +2491,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 s2Row.addView(UiKit.makeChipButton(
                     this, palette, "2 · #${shortcut.endIdx + 1}", null,
                     if (!isH1) palette.danger else palette.dangerSoft,
-                    if (!isH1) 0xFFFFFFFF.toInt() else palette.danger,
+                    if (!isH1) UiKit.WHITE else palette.danger,
                     0, 99f, 10f, 4f, 11.5f
                 ) { shortcut.activeHandle = 2; renderBottomDock(); syncMapOverlays() })
                 val sb2 = SeekBar(this).apply {
@@ -2515,7 +2515,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val spanDist = BakCodec.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
-                val goRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, UiKit.dp(this@MainActivity, 4f), 0, 0) }
+                val goRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4f), 0, 0) }
                 goRow.addView(TextView(this@MainActivity).apply {
                     text = "Aralıq: ${BakCodec.formatDistance(spanDist)} · sonra yuxarıdan üsul seçin"
                     setTextColor(palette.textMuted)
@@ -2527,8 +2527,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
             ShortcutSubMode.DRAW -> {
                 val pRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                val pIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
-                val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+                val pIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
+                val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
                 for (p in TransportProfile.values()) {
                     pIn.addView(UiKit.makeFilterChip(this, palette, p.labelAz, transportIcon(p), shortcut.profile == p) {
                         shortcut.profile = p
@@ -2542,12 +2542,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     text = if (shortcut.loading) "Yeni parça hesablanır..." else "Xəritəyə toxunaraq 1 → 2 arasına ara nöqtələr (${shortcut.viaPoints.size}) qoyun"
                     setTextColor(if (shortcut.loading) palette.info else palette.textMuted)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setPadding(0, UiKit.dp(this@MainActivity, 7f), 0, UiKit.dp(this@MainActivity, 7f))
+                    setPadding(0, dp(7f), 0, dp(7f))
                 })
 
                 val aRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                val bLp = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 38f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
-                val bLpEnd = LinearLayout.LayoutParams(0, UiKit.dp(this, 38f), 1.3f)
+                val bLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(6f) }
+                val bLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1.3f)
 
                 aRow.addView(UiKit.makeChipButton(this, palette, "Təmizlə", AppIcon.TRASH, palette.cardElevated, palette.textMuted, palette.border, 9f, 8f, 6f, 12f) {
                     if (shortcut.viaPoints.isNotEmpty()) {
@@ -2568,7 +2568,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     this, palette,
                     if (shortcut.loading) "Gözləyin..." else "Tətbiq et", AppIcon.CHECK,
                     if (shortcut.loading) palette.cardElevated else palette.accent,
-                    0xFFFFFFFF.toInt(), 0, 9f, 10f, 6f, 12.5f
+                    UiKit.WHITE, 0, 9f, 10f, 6f, 12.5f
                 ) {
                     if (!shortcut.loading) applyShortcutChanges(route)
                 }, bLpEnd)
@@ -2580,8 +2580,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
                 val sRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                val sIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
-                val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(this@MainActivity, 6f) }
+                val sIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
+                val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
                 for (st in listOf(RouteStrategy.SHORTEST, RouteStrategy.FASTEST, RouteStrategy.NO_HIGHWAYS)) {
                     sIn.addView(UiKit.makeFilterChip(this, palette, st.labelAz, null, shortcut.strategy == st) {
                         shortcut.strategy = st
@@ -2596,18 +2596,18 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                         text = "Alternativ qısa yollar axtarılır..."
                         setTextColor(palette.info)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, UiKit.dp(this@MainActivity, 8f))
+                        setPadding(0, dp(8f), 0, dp(8f))
                     })
                 } else if (shortcut.candidates.isEmpty()) {
                     box.addView(TextView(this).apply {
                         text = "Alternativ yol tapılmadı."
                         setTextColor(palette.danger)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, UiKit.dp(this@MainActivity, 8f))
+                        setPadding(0, dp(8f), 0, dp(8f))
                     })
                 } else {
                     val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                    val cIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
+                    val cIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
                     shortcut.candidates.forEachIndexed { idx, cand ->
                         val sel = idx == shortcut.selectedIdx
                         val diff = cand.distanceMeters - origSpanM
@@ -2624,9 +2624,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     box.addView(cScroll)
                 }
 
-                val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
-                val bLp = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 38f), 1f).apply { marginEnd = UiKit.dp(this@MainActivity, 8f) }
-                val bLpEnd = LinearLayout.LayoutParams(0, UiKit.dp(this, 38f), 1.4f)
+                val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
+                val bLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(8f) }
+                val bLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1.4f)
                 bRow.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.dangerSoft, palette.danger, palette.danger, 9f, 8f, 6f, 12f) {
                     shortcut.sub = ShortcutSubMode.PICK
                     shortcut.candidates = emptyList()
@@ -2636,7 +2636,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 bRow.addView(UiKit.makeChipButton(
                     this, palette, "Tətbiq et", AppIcon.CHECK,
                     if (shortcut.candidates.isNotEmpty()) palette.accent else palette.cardElevated,
-                    0xFFFFFFFF.toInt(), 0, 9f, 10f, 6f, 12.5f
+                    UiKit.WHITE, 0, 9f, 10f, 6f, 12.5f
                 ) {
                     if (shortcut.candidates.isNotEmpty()) applyShortcutChanges(route)
                     else showToast("Əvvəlcə alternativ seçin", isError = true)
@@ -3081,7 +3081,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     }
                     val a = navPlan.pointA ?: return
                     SimEngineDialogs.showNavEndpointActionDialog(
-                        this, ThemePalette.of(state.ui.theme),
+                        this, palette,
                         isEndpointB = false, label = a.name, lat = a.latitude, lon = a.longitude,
                         onRepositionOnMap = {
                             navPlan.pickTarget = MapPickTarget.PICK_A
@@ -3096,7 +3096,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 MapMarkerKind.END_B -> {
                     val b = navPlan.pointB ?: return
                     SimEngineDialogs.showNavEndpointActionDialog(
-                        this, ThemePalette.of(state.ui.theme),
+                        this, palette,
                         isEndpointB = true, label = b.name, lat = b.latitude, lon = b.longitude,
                         onRepositionOnMap = {
                             navPlan.pickTarget = MapPickTarget.PICK_B
@@ -3139,7 +3139,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     syncMapOverlays()
                 } else if (editActive && editMode == EditMode.ROUTE && marker.kind == MapMarkerKind.END_B) {
                     if (routeWaypoints.size > 2) {
-                        UiKit.showConfirmDialog(this, ThemePalette.of(state.ui.theme), "B nöqtəsini sil?", "Son dayancaq (B) marşrutdan silinsin?", "Sil", true) {
+                        UiKit.showConfirmDialog(this, palette, "B nöqtəsini sil?", "Son dayancaq (B) marşrutdan silinsin?", "Sil", true) {
                             pushUndo(route)
                             routeWaypoints.removeAt(routeWaypoints.lastIndex)
                             rebuildRouteFromWaypoints(route)
@@ -3153,7 +3153,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.WAYPOINT -> {
                 if (editActive && editMode == EditMode.ROUTE && marker.index in 1 until routeWaypoints.lastIndex) {
-                    UiKit.showConfirmDialog(this, ThemePalette.of(state.ui.theme), "Dayancağı sil?", "Dayancaq #${marker.index} silinsin?", "Sil", true) {
+                    UiKit.showConfirmDialog(this, palette, "Dayancağı sil?", "Dayancaq #${marker.index} silinsin?", "Sil", true) {
                         pushUndo(route)
                         routeWaypoints.removeAt(marker.index)
                         rebuildRouteFromWaypoints(route)
@@ -3391,7 +3391,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun openSelectedVertexModal(route: RouteModel, idx: Int) {
         val pt = route.points.getOrNull(idx) ?: return
         DialogViews.showVertexInspectorDialog(
-            this, ThemePalette.of(state.ui.theme), idx, route.points.size, pt,
+            this, palette, idx, route.points.size, pt,
             onSave = { nLat, nLon, nStick, nName ->
                 pushUndo(route)
                 pt.latitude = nLat
@@ -3436,7 +3436,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onOpenProfileManager() {
         DialogViews.showProfileManagerDialog(
-            this, ThemePalette.of(state.ui.theme), state,
+            this, palette, state,
             onSelectProfile = { profId ->
                 state.activeProfileId = profId
                 syncSettingsToEngine(pushIfActive = SimForegroundService.sLiveState.active, syncStepFromProfile = true)
@@ -3552,7 +3552,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onOpenAiPlanner() {
         DialogViews.showGeminiPlannerDialog(
-            this, ThemePalette.of(state.ui.theme), state.ui.geminiKey, state.ui.geminiModel,
+            this, palette, state.ui.geminiKey, state.ui.geminiModel,
             mapCanvas.centerLat, mapCanvas.centerLon,
             onSaveApiKey = { cleanKey ->
                 state.ui.geminiKey = cleanKey
@@ -3589,7 +3589,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onRenameRoute(routeId: String) {
         val route = findRoute(routeId) ?: return
-        UiKit.showPromptDialog(this, ThemePalette.of(state.ui.theme), "Marşrutun Adı", "Yeni ad", route.name) { name ->
+        UiKit.showPromptDialog(this, palette, "Marşrutun Adı", "Yeni ad", route.name) { name ->
             if (name.isNotBlank()) {
                 pushUndo(route)
                 route.name = name
@@ -3611,7 +3611,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onPickRouteColor(routeId: String) {
         val route = findRoute(routeId) ?: return
-        UiKit.showColorPicker(this, ThemePalette.of(state.ui.theme), "Marşrut rəngi", route.color) { c ->
+        UiKit.showColorPicker(this, palette, "Marşrut rəngi", route.color) { c ->
             route.color = c
             refreshWorkspaceAndMap()
         }
@@ -3642,7 +3642,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         refreshWorkspaceAndMap()
 
         runOnUiThread {
-            toastOverlay.show(message, ThemePalette.of(state.ui.theme), actionLabel = "Geri al") {
+            toastOverlay.show(message, palette, actionLabel = "Geri al") {
                 if (activeProfile() !== prof) return@show
                 // Ascending original indices, so each insert lands where it was.
                 for ((i, r) in removed) {
@@ -3660,7 +3660,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onDeleteAllRoutes() {
         val prof = activeProfile()
         UiKit.showConfirmDialog(
-            this, ThemePalette.of(state.ui.theme),
+            this, palette,
             "Bütün marşrutları sil?",
             "${prof.name} profilindəki ${prof.routes.size} marşrutun hamısı silinəcək.",
             "Hamısını Sil", true
@@ -3675,13 +3675,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onDeleteBatch(selectedIds: List<String>) {
         if (selectedIds.isEmpty()) return
-        UiKit.showConfirmDialog(this, ThemePalette.of(state.ui.theme), "Seçilmişləri sil?", "${selectedIds.size} marşrut silinəcək.", "Sil", true) {
+        UiKit.showConfirmDialog(this, palette, "Seçilmişləri sil?", "${selectedIds.size} marşrut silinəcək.", "Sil", true) {
             removeRoutesWithUndo(selectedIds, "${selectedIds.size} marşrut silindi")
         }
     }
 
     private fun openToolsForRoute(route: RouteModel) {
-        DialogViews.showRouteToolsDialog(this, ThemePalette.of(state.ui.theme), route) { act ->
+        DialogViews.showRouteToolsDialog(this, palette, route) { act ->
             when (act) {
                 RouteToolAction.REVERSE -> {
                     pushUndo(route)
@@ -3994,7 +3994,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     showToast("Faylda etibarlı marşrut tapılmadı", isError = true)
                     return
                 }
-                DialogViews.showImportChoiceDialog(this, ThemePalette.of(state.ui.theme), bundle, activeProfile().name) { mode ->
+                DialogViews.showImportChoiceDialog(this, palette, bundle, activeProfile().name) { mode ->
                     applyImportedBundle(bundle, mode)
                 }
             } else if (requestCode == REQ_SAVE_FILE) {
@@ -4533,7 +4533,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun openTeleportDialog(lat: Double, lon: Double, labelHint: String) {
         SimEngineDialogs.showPointTeleportSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             lat, lon, labelHint,
             onTeleportStart = { nLat, nLon, nLbl ->
                 startPointSimulation(nLat, nLon, nLbl, alsoJoystick = false)
@@ -4591,7 +4591,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun showOverlayPermissionPrompt() {
         UiKit.showConfirmDialog(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             "Üst Pəncərə İcazəsi",
             "Üzən Joystick-in digər tətbiqlərin (Bolt, Waze, Maps) üstündə görünməsi üçün 'Digər tətbiqlərin üstündə göstər' icazəsini verin.",
             "Ayarları Aç",
@@ -4655,7 +4655,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         SimForegroundService.ensureNotificationChannels(this)
         SimEngineDialogs.showCompleteSoundSheet(
             ctx = this,
-            palette = ThemePalette.of(state.ui.theme),
+            palette = palette,
             prefs = prefsStore,
             onPickSystemSound = { onPicked ->
                 pendingSoundPickCallback = onPicked
@@ -4853,7 +4853,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenTargetAppsPicker() {
         SimEngineDialogs.showAppPickerSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             simState.globalMode,
             simState.targetPackages
         ) { globalMode, selected ->
@@ -4888,7 +4888,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val prof = activeProfile()
         SimEngineDialogs.showSpeedRepeatSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             prof.settings
         ) { updated, commitToDisk ->
             prof.settings.workingSpeed = updated.workingSpeed
@@ -4919,7 +4919,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenAntiDriftConfig() {
         SimEngineDialogs.showAntiDriftSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             simState,
             prefsStore.getUpdateIntervalMs()
         ) { jitterOn, radiusM, accM, altM, ivMs ->
@@ -4939,7 +4939,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val prof = activeProfile()
         SimEngineDialogs.showStepSpoofSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             prof.settings,
             simState
         ) { enabled, strideHz, reset ->
@@ -4959,7 +4959,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenWifiCellConfig() {
         SimEngineDialogs.showWifiCellSpoofSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             simState
         ) { wifiOn, ssid, bssid, rssi, freq, cellOn, mcc, mnc, lac, ci, pci, dbm, mockSimOn ->
             simState.wifiEnabled = wifiOn
@@ -4986,7 +4986,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenExternalApiConfig() {
         SimEngineDialogs.showExternalApiSheet(
             this,
-            ThemePalette.of(state.ui.theme),
+            palette,
             prefsStore.isExternalApiEnabled()
         ) { enabled ->
             prefsStore.setExternalApiEnabled(enabled)
@@ -5000,7 +5000,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         refreshSimStatusSnapshot()
         SimEngineDialogs.showBackgroundProtectionSheet(
             ctx = this,
-            palette = ThemePalette.of(state.ui.theme),
+            palette = palette,
             status = simStatus,
             onRequestBatteryExempt = { requestBatteryOptimizationExempt() },
             onOpenAppBatterySettings = { openAppBatterySettings() },

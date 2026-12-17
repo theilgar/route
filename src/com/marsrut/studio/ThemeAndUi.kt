@@ -55,7 +55,21 @@ data class ThemePalette(
         /** Pure-black variant of the dark palette (set from UiConfig.amoled). */
         var amoled: Boolean = false
 
+        /** Last computed palette with the inputs it was built from (swapped atomically). */
+        private class Cached(val theme: String, val amoled: Boolean, val dynL: Int, val dynD: Int, val palette: ThemePalette)
+        @Volatile private var cached: Cached? = null
+
+        /** Palette for [themeName] and the current amoled / Material You settings; cached. */
         fun of(themeName: String): ThemePalette {
+            val c = cached
+            if (c != null && c.theme == themeName && c.amoled == amoled &&
+                c.dynL == dynamicAccentLight && c.dynD == dynamicAccentDark) return c.palette
+            val p = build(themeName)
+            cached = Cached(themeName, amoled, dynamicAccentLight, dynamicAccentDark, p)
+            return p
+        }
+
+        private fun build(themeName: String): ThemePalette {
             val base = baseOf(themeName).let { if (it.isDark && amoled) it.toAmoled() else it }
             val dyn = if (base.isDark) dynamicAccentDark else dynamicAccentLight
             if (dyn == 0) return base
@@ -622,7 +636,7 @@ class VectorIconDrawable(
  */
 object UiKit {
     // ---- Design tokens: every control snaps to these so screens stay visually consistent ----
-    private const val WHITE = 0xFFFFFFFF.toInt()
+    const val WHITE = 0xFFFFFFFF.toInt()
     const val RADIUS_SM = 10f
     const val RADIUS_MD = 14f
     const val RADIUS_PILL = 999f
@@ -1028,7 +1042,7 @@ object UiKit {
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, 0xFFFFFFFF.toInt(), 12f))
+            background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, UiKit.WHITE, 12f))
             setPadding(dp(ctx, 14f), dp(ctx, 11f), dp(ctx, 14f), dp(ctx, 11f))
             isClickable = true
             isFocusable = true
@@ -1696,7 +1710,7 @@ object UiKit {
         ) { dlg.dismiss() }
         val btnOk = makeChipButton(
             ctx, palette, confirmLabel, AppIcon.CHECK,
-            fillColor = palette.accent, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0
+            fillColor = palette.accent, textColor = UiKit.WHITE, strokeColor = 0
         ) {
             val v = et.text.toString().trim()
             dlg.dismiss()
@@ -1739,7 +1753,7 @@ object UiKit {
         val okFill = if (danger) palette.danger else palette.accent
         val btnOk = makeChipButton(
             ctx, palette, confirmLabel, AppIcon.CHECK,
-            fillColor = okFill, textColor = 0xFFFFFFFF.toInt(), strokeColor = 0
+            fillColor = okFill, textColor = UiKit.WHITE, strokeColor = 0
         ) {
             dlg.dismiss()
             onConfirm()
@@ -1837,7 +1851,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         label.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = UiKit.font(Typeface.NORMAL)
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(UiKit.WHITE)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -1882,13 +1896,13 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         UiKit.applyShadow(pill, if (isError) palette.danger else 0xFF000000.toInt(), 8f)
         icon.setImageDrawable(VectorIconDrawable(
             if (isError) AppIcon.CLOSE else if (actionLabel != null) AppIcon.TRASH else AppIcon.CHECK,
-            if (isError) 0xFFFFFFFF.toInt() else palette.accent, 2.4f
+            if (isError) UiKit.WHITE else palette.accent, 2.4f
         ))
         label.text = message
 
         if (actionLabel != null && onAction != null) {
             action.text = actionLabel.uppercase(java.util.Locale("az"))
-            action.setTextColor(if (isError) 0xFFFFFFFF.toInt() else UiKit.shade(palette.accent, 0.25f))
+            action.setTextColor(if (isError) UiKit.WHITE else UiKit.shade(palette.accent, 0.25f))
             action.visibility = VISIBLE
             action.setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -1979,7 +1993,7 @@ class ToggleSwitchView(ctx: Context, private val palette: ThemePalette, initial:
         val cx = startX + (endX - startX) * t
         val cy = h / 2f
         paint.style = Paint.Style.FILL
-        paint.color = blend(palette.textMuted, 0xFFFFFFFF.toInt(), t)
+        paint.color = blend(palette.textMuted, UiKit.WHITE, t)
         canvas.drawCircle(cx, cy, knobR, paint)
 
         // Check mark fades in on the knob

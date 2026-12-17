@@ -104,6 +104,9 @@ class WorkspaceScreens(
     private var lastAnimatedRouteIds: List<String>? = null
     private var lastAnimatedLocKeys: List<String>? = null
 
+    private fun dp(v: Float): Int = UiKit.dp(ctx, v)
+    private fun dpF(v: Float): Float = UiKit.dpF(ctx, v)
+
     /** Height of every control in the top bar (menu, chips, selection toggle). */
     private val TOP_CTRL = 40f
 
@@ -246,14 +249,14 @@ class WorkspaceScreens(
         visibility = View.GONE
         isClickable = true
         isFocusable = true
-        elevation = UiKit.dpF(ctx, 18f)
+        elevation = dpF(18f)
     }
 
     private lateinit var fabCreate: FrameLayout
 
     private fun drawerWidthPx(): Int {
         val screenW = ctx.resources.displayMetrics.widthPixels
-        return minOf(UiKit.dp(ctx, 296f), (screenW * 0.80f).toInt())
+        return minOf(dp(296f), (screenW * 0.80f).toInt())
     }
 
     private fun prepareDrawerForDrag() {
@@ -335,13 +338,13 @@ class WorkspaceScreens(
         fabCreate = FrameLayout(ctx).apply {
             isClickable = true
             isFocusable = true
-            elevation = UiKit.dpF(ctx, 8f)
+            elevation = dpF(8f)
         }
         UiKit.attachPressSpring(fabCreate, 0.91f)
-        val fabSz = UiKit.dp(ctx, 56f)
+        val fabSz = dp(56f)
         rootView.addView(fabCreate, FrameLayout.LayoutParams(fabSz, fabSz, Gravity.BOTTOM or Gravity.END).apply {
-            marginEnd = UiKit.dp(ctx, 18f)
-            bottomMargin = UiKit.dp(ctx, 20f)
+            marginEnd = dp(18f)
+            bottomMargin = dp(20f)
         })
 
         drawerScrim.setOnClickListener { closeDrawer() }
@@ -356,7 +359,7 @@ class WorkspaceScreens(
             bottomInsetPx = bottomPx
             lastRenderStructureKey = ""
             val lp = fabCreate.layoutParams as FrameLayout.LayoutParams
-            lp.bottomMargin = UiKit.dp(ctx, 20f) + bottomPx
+            lp.bottomMargin = dp(20f) + bottomPx
             fabCreate.layoutParams = lp
         }
     }
@@ -383,7 +386,7 @@ class WorkspaceScreens(
             val dir = if (tabIndex >= fromTab) 1f else -1f
             incoming.alpha = 0f
             incoming.translationY = 0f
-            incoming.translationX = dir * UiKit.dpF(ctx, 28f)
+            incoming.translationX = dir * dpF(28f)
             incoming.visibility = View.VISIBLE
             incoming.animate().alpha(1f).translationX(0f).setDuration(220).setInterpolator(DecelerateInterpolator(1.6f)).start()
         } else {
@@ -501,7 +504,7 @@ class WorkspaceScreens(
             if (parentW > 0) {
                 liveProgressTrackWidth = parentW
                 val lp = fill.layoutParams
-                lp.width = maxOf(UiKit.dp(ctx, 4f), (parentW * frac).toInt())
+                lp.width = maxOf(dp(4f), (parentW * frac).toInt())
                 fill.layoutParams = lp
             }
         }
@@ -558,8 +561,8 @@ class WorkspaceScreens(
         UiKit.applyShadow(fabCreate, fabFill, 6f)
         fabCreate.contentDescription = if (currentTab == 0) "Yeni konum əlavə et" else "Yeni marşrut yarat"
         fabCreate.addView(ImageView(ctx).apply {
-            setImageDrawable(VectorIconDrawable(AppIcon.PLUS, 0xFFFFFFFF.toInt(), 2.4f))
-        }, FrameLayout.LayoutParams(UiKit.dp(ctx, 26f), UiKit.dp(ctx, 26f), Gravity.CENTER))
+            setImageDrawable(VectorIconDrawable(AppIcon.PLUS, UiKit.WHITE, 2.4f))
+        }, FrameLayout.LayoutParams(dp(26f), dp(26f), Gravity.CENTER))
         if (wasHidden) {
             fabCreate.scaleX = 0.7f
             fabCreate.scaleY = 0.7f
@@ -599,31 +602,31 @@ class WorkspaceScreens(
             UiKit.makeChipButton(ctx, palette, "Xəritə", AppIcon.GPS, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                 onOpenMap()
             },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL)).apply { marginEnd = UiKit.dp(ctx, 8f) }
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(TOP_CTRL)).apply { marginEnd = dp(8f) }
         )
         unifiedTopBar.addView(
             UiKit.makeCircleIconButton(
                 ctx, palette, if (isSelectionMode) AppIcon.CLOSE else AppIcon.LIST_CHECK, TOP_CTRL,
                 if (isSelectionMode) palette.accent else palette.cardElevated,
-                if (isSelectionMode) 0xFFFFFFFF.toInt() else palette.textMuted,
+                if (isSelectionMode) UiKit.WHITE else palette.textMuted,
                 if (isSelectionMode) 0 else palette.border
             ) {
                 onToggleSelection()
                 render(state, lastUndoCounts)
             }.apply { contentDescription = if (isSelectionMode) "Seçimi bitir" else "Çoxlu seçim" },
-            LinearLayout.LayoutParams(UiKit.dp(ctx, TOP_CTRL), UiKit.dp(ctx, TOP_CTRL))
+            LinearLayout.LayoutParams(dp(TOP_CTRL), dp(TOP_CTRL))
         )
     }
 
     private fun renderUnifiedTopBar(state: AppState, prof: ProfileWorkspace, palette: ThemePalette, simStatus: SimUiStatus) {
         unifiedTopBar.removeAllViews()
         unifiedTopBar.setBackgroundColor(palette.surface)
-        unifiedTopBar.elevation = UiKit.dpF(ctx, 3f)
+        unifiedTopBar.elevation = dpF(3f)
         unifiedTopBar.setPadding(
-            UiKit.dp(ctx, 12f),
-            topInsetPx + UiKit.dp(ctx, 8f),
-            UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 9f)
+            dp(12f),
+            topInsetPx + dp(8f),
+            dp(14f),
+            dp(9f)
         )
         topBarDivider.setBackgroundColor(palette.border)
 
@@ -631,7 +634,7 @@ class WorkspaceScreens(
             UiKit.makeCircleIconButton(ctx, palette, AppIcon.MENU, TOP_CTRL, palette.cardElevated, palette.text, palette.border) {
                 openDrawer()
             },
-            LinearLayout.LayoutParams(UiKit.dp(ctx, TOP_CTRL), UiKit.dp(ctx, TOP_CTRL)).apply { marginEnd = UiKit.dp(ctx, 12f) }
+            LinearLayout.LayoutParams(dp(TOP_CTRL), dp(TOP_CTRL)).apply { marginEnd = dp(12f) }
         )
 
         val (secTitle, secSub) = when (currentTab) {
@@ -643,7 +646,7 @@ class WorkspaceScreens(
         val titleCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(ctx, 8f)
+                marginEnd = dp(8f)
             }
         }
         titleCol.addView(TextView(ctx).apply {
@@ -696,7 +699,7 @@ class WorkspaceScreens(
                     UiKit.makeChipButton(ctx, palette, "Fayl Aç", AppIcon.OPEN_FILE, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                         cb.onOpenBakFile()
                     },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL))
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(TOP_CTRL))
                 )
             }
             else -> {
@@ -704,7 +707,7 @@ class WorkspaceScreens(
                     UiKit.makeChipButton(ctx, palette, "Yoxla", AppIcon.SHIELD, palette.accentSoft, palette.accent, 0, 99f, 11f, 6.5f, 12f) {
                         cb.onRefreshEngineStatus()
                     },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, TOP_CTRL))
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(TOP_CTRL))
                 )
             }
         }
@@ -715,10 +718,10 @@ class WorkspaceScreens(
         drawerPanel.removeAllViews()
         drawerPanel.setBackgroundColor(palette.surface)
         drawerPanel.setPadding(
-            UiKit.dp(ctx, 14f),
-            topInsetPx + UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 14f),
-            bottomInsetPx + UiKit.dp(ctx, 12f)
+            dp(14f),
+            topInsetPx + dp(14f),
+            dp(14f),
+            bottomInsetPx + dp(12f)
         )
 
         val engineSummary = when {
@@ -733,16 +736,16 @@ class WorkspaceScreens(
         val headerCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, palette.cardElevated, UiKit.RADIUS_MD + 4f, palette.border, 1f)
-            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f))
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
         }
         val brandRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         brandRow.addView(FrameLayout(ctx).apply {
             background = UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 12f)
             UiKit.applyShadow(this, palette.accent, 3f)
             addView(ImageView(ctx).apply {
-                setImageDrawable(VectorIconDrawable(AppIcon.ROUTES, 0xFFFFFFFF.toInt(), 2.2f))
-            }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
-        }, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply { marginEnd = UiKit.dp(ctx, 11f) })
+                setImageDrawable(VectorIconDrawable(AppIcon.ROUTES, UiKit.WHITE, 2.2f))
+            }, FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(11f) })
         brandRow.addView(TextView(ctx).apply {
             text = "Marşrut Studiyası"
             setTextColor(palette.text)
@@ -751,14 +754,14 @@ class WorkspaceScreens(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         if (simStatus.active) {
-            brandRow.addView(UiKit.makeBadge(ctx, if (simStatus.routePaused) "FASİLƏ" else "İŞLƏYİR", palette.accent, 0xFFFFFFFF.toInt(), 99f))
+            brandRow.addView(UiKit.makeBadge(ctx, if (simStatus.routePaused) "FASİLƏ" else "İŞLƏYİR", palette.accent, UiKit.WHITE, 99f))
         }
         headerCard.addView(brandRow)
         headerCard.addView(TextView(ctx).apply {
             text = engineSummary
             setTextColor(if (simStatus.hookActive || simStatus.active) palette.accent else palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(UiKit.dp(ctx, 47f), 0, 0, UiKit.dp(ctx, 12f))
+            setPadding(dp(47f), 0, 0, dp(12f))
         })
 
         // Profile Switcher inside Drawer Header
@@ -766,7 +769,7 @@ class WorkspaceScreens(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiKit.rippleBox(ctx, palette.card, palette.ripple, UiKit.RADIUS_MD, palette.border, 1f)
-            setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f))
+            setPadding(dp(10f), dp(9f), dp(12f), dp(9f))
             isClickable = true
             isFocusable = true
             // Round avatar with the profile's initials (first letters of up to two words).
@@ -782,9 +785,9 @@ class WorkspaceScreens(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(UiKit.withAlpha(palette.accent, 0x26))
-                    setStroke(UiKit.dp(ctx, 1f), UiKit.withAlpha(palette.accent, 0x59))
+                    setStroke(dp(1f), UiKit.withAlpha(palette.accent, 0x59))
                 }
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 34f), UiKit.dp(ctx, 34f)).apply { marginEnd = UiKit.dp(ctx, 10f) })
+            }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) })
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(ctx).apply {
@@ -804,7 +807,7 @@ class WorkspaceScreens(
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_DOWN, palette.textMuted, 2.0f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f)))
+            }, LinearLayout.LayoutParams(dp(14f), dp(14f)))
             setOnClickListener {
                 closeDrawer()
                 cb.onOpenProfileManager()
@@ -812,7 +815,7 @@ class WorkspaceScreens(
         }
         headerCard.addView(profRow)
         drawerPanel.addView(headerCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = UiKit.dp(ctx, 14f)
+            bottomMargin = dp(14f)
         })
 
         // Navigation Items List
@@ -828,20 +831,20 @@ class WorkspaceScreens(
                     if (sel) UiKit.withAlpha(palette.accent, 0x1F) else Color.TRANSPARENT,
                     palette.ripple, UiKit.RADIUS_MD, 0
                 )
-                setPadding(0, UiKit.dp(ctx, 8f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 8f))
+                setPadding(0, dp(8f), dp(12f), dp(8f))
                 isClickable = true
                 isFocusable = true
                 // Accent bar marks the current tab.
                 addView(View(ctx).apply {
                     background = UiKit.roundBox(ctx, if (sel) palette.accent else Color.TRANSPARENT, UiKit.RADIUS_PILL)
-                }, LinearLayout.LayoutParams(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 24f)).apply { marginEnd = UiKit.dp(ctx, 8f) })
+                }, LinearLayout.LayoutParams(dp(4f), dp(24f)).apply { marginEnd = dp(8f) })
                 addView(FrameLayout(ctx).apply {
                     background = if (sel) UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 11f)
                         else UiKit.roundBox(ctx, palette.cardElevated, 11f, palette.border, 1f)
                     addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(icon, if (sel) 0xFFFFFFFF.toInt() else tint, 2.1f))
-                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 19f), UiKit.dp(ctx, 19f), Gravity.CENTER))
-                }, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply { marginEnd = UiKit.dp(ctx, 12f) })
+                        setImageDrawable(VectorIconDrawable(icon, if (sel) UiKit.WHITE else tint, 2.1f))
+                    }, FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(12f) })
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -866,7 +869,7 @@ class WorkspaceScreens(
             }
         }
         val itemLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = UiKit.dp(ctx, 4f)
+            bottomMargin = dp(4f)
         }
         navList.addView(makeDrawerItem(0, "Konum", "Sabit A nöqtəsi və B ünvanı", AppIcon.GPS), itemLp)
         navList.addView(makeDrawerItem(1, "Marşrutlar", "${prof.routes.size} marşrut · xəritə redaktoru", AppIcon.ROUTES), itemLp)
@@ -909,7 +912,7 @@ class WorkspaceScreens(
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, cardBg, 18f, cardStroke, if (simStatus.active || isErrorBanner) 1.2f else 0.8f)
-            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 12f))
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
         }
 
         val statusBadge = when {
@@ -953,8 +956,8 @@ class WorkspaceScreens(
             background = UiKit.roundBox(ctx, dotColor, 99f)
         }
         if (simStatus.active || simStatus.joystickVisible) UiKit.startPulseLoop(statusDot)
-        hdrRow.addView(statusDot, LinearLayout.LayoutParams(UiKit.dp(ctx, 8f), UiKit.dp(ctx, 8f)).apply {
-            marginEnd = UiKit.dp(ctx, 7f)
+        hdrRow.addView(statusDot, LinearLayout.LayoutParams(dp(8f), dp(8f)).apply {
+            marginEnd = dp(7f)
         })
         hdrRow.addView(TextView(ctx).apply {
             text = titleText
@@ -964,16 +967,16 @@ class WorkspaceScreens(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(ctx, 6f)
+                marginEnd = dp(6f)
             }
         })
         hdrRow.addView(UiKit.makeBadge(
             ctx, statusBadge,
             if (simStatus.active) palette.accent else palette.cardElevated,
-            if (simStatus.active) 0xFFFFFFFF.toInt() else palette.textMuted,
+            if (simStatus.active) UiKit.WHITE else palette.textMuted,
             99f
         ), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = UiKit.dp(ctx, 6f)
+            marginEnd = dp(6f)
         })
         if (canOpenLiveMap) {
             hdrRow.addView(TextView(ctx).apply {
@@ -981,11 +984,11 @@ class WorkspaceScreens(
                 setTextColor(palette.accent)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = UiKit.font(Typeface.BOLD)
-                setPadding(0, 0, UiKit.dp(ctx, 2f), 0)
+                setPadding(0, 0, dp(2f), 0)
             })
             hdrRow.addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_RIGHT, palette.accent, 2.2f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 13f), UiKit.dp(ctx, 13f)))
+            }, LinearLayout.LayoutParams(dp(13f), dp(13f)))
         }
         topTapZone.addView(hdrRow)
 
@@ -995,7 +998,7 @@ class WorkspaceScreens(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, UiKit.dp(ctx, 4f), 0, UiKit.dp(ctx, 6f))
+            setPadding(0, dp(4f), 0, dp(6f))
         }
         liveInfoTextView = infoTv
         topTapZone.addView(infoTv)
@@ -1007,7 +1010,7 @@ class WorkspaceScreens(
         val quickPillsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, UiKit.dp(ctx, 4f))
+            setPadding(0, 0, 0, dp(4f))
         }
         val loopOff = prof.settings.mockRepeatCount == 1
         val loopPillText = when {
@@ -1023,7 +1026,7 @@ class WorkspaceScreens(
                 if (loopOff) palette.border else palette.accent,
                 99f, 10f, 4.5f, 11.2f
             ) { cb.onToggleRepeatLoop() },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 6f) }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
         )
         val spdChip = UiKit.makeChipButton(
             ctx, palette, formatSpeedBadgeText(prof.settings), AppIcon.CAR,
@@ -1039,13 +1042,13 @@ class WorkspaceScreens(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val bLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 6f) }
+        val bLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
         val bLast = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 
         if (!simStatus.active) {
             btnRow.addView(UiKit.makeChipButton(
                 ctx, palette, "Başlat", AppIcon.PLAY,
-                palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 8f, 7.5f, 12f
+                palette.accent, UiKit.WHITE, 0, 11f, 8f, 7.5f, 12f
             ) {
                 if (isKonumSection) cb.onStartPointA(curLat, curLon, curLabel)
                 else cb.onStartDefaultSimulation()
@@ -1053,7 +1056,7 @@ class WorkspaceScreens(
             btnRow.addView(UiKit.makeChipButton(
                 ctx, palette, "Joystick", AppIcon.GPS,
                 if (simStatus.joystickVisible) palette.accent else palette.surface,
-                if (simStatus.joystickVisible) 0xFFFFFFFF.toInt() else palette.text,
+                if (simStatus.joystickVisible) UiKit.WHITE else palette.text,
                 if (simStatus.joystickVisible) 0 else palette.border,
                 11f, 8f, 7.5f, 12f
             ) { cb.onToggleJoystick() }, bLp)
@@ -1072,12 +1075,12 @@ class WorkspaceScreens(
             }
             btnRow.addView(UiKit.makeChipButton(
                 ctx, palette, "Dayandır", AppIcon.STOP,
-                palette.danger, 0xFFFFFFFF.toInt(), 0, 11f, 6f, 7.5f, 11.5f
+                palette.danger, UiKit.WHITE, 0, 11f, 6f, 7.5f, 11.5f
             ) { cb.onStopSimulation() }, bLp)
             btnRow.addView(UiKit.makeChipButton(
                 ctx, palette, "Joystick", AppIcon.GPS,
                 if (simStatus.joystickVisible) palette.accent else palette.surface,
-                if (simStatus.joystickVisible) 0xFFFFFFFF.toInt() else palette.text,
+                if (simStatus.joystickVisible) UiKit.WHITE else palette.text,
                 if (simStatus.joystickVisible) 0 else palette.border,
                 11f, 6f, 7.5f, 11.5f
             ) { cb.onToggleJoystick() }, bLp)
@@ -1098,7 +1101,7 @@ class WorkspaceScreens(
                 else cb.onOpenNavPlanner()
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(ctx, 7f)
+                topMargin = dp(7f)
             }
         )
         return card
@@ -1113,19 +1116,19 @@ class WorkspaceScreens(
             val fill = View(ctx).apply {
                 background = UiKit.roundBox(ctx, palette.accent, 99f)
             }
-            val initW = maxOf(UiKit.dp(ctx, 4f), (UiKit.dp(ctx, 280f) * frac).toInt())
+            val initW = maxOf(dp(4f), (dp(280f) * frac).toInt())
             track.addView(fill, FrameLayout.LayoutParams(initW, FrameLayout.LayoutParams.MATCH_PARENT))
             track.post {
                 if (track.width > 0) {
                     liveProgressTrackWidth = track.width
                     val lp = fill.layoutParams
-                    lp.width = maxOf(UiKit.dp(ctx, 4f), (track.width * frac).toInt())
+                    lp.width = maxOf(dp(4f), (track.width * frac).toInt())
                     fill.layoutParams = lp
                 }
             }
             liveProgressFill = fill
-            card.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 4f)).apply {
-                bottomMargin = UiKit.dp(ctx, 7f)
+            card.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4f)).apply {
+                bottomMargin = dp(7f)
             })
         }
     }
@@ -1134,7 +1137,7 @@ class WorkspaceScreens(
         val sliderRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiKit.dp(ctx, 1f), 0, UiKit.dp(ctx, 8f))
+            setPadding(0, dp(1f), 0, dp(8f))
         }
         sliderRow.addView(TextView(ctx).apply {
             text = "1"
@@ -1158,8 +1161,8 @@ class WorkspaceScreens(
         )
         liveSpeedSeekBar = spdSeek
         sliderRow.addView(spdSeek, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = UiKit.dp(ctx, 4f)
-            marginEnd = UiKit.dp(ctx, 4f)
+            marginStart = dp(4f)
+            marginEnd = dp(4f)
         })
         sliderRow.addView(TextView(ctx).apply {
             text = "160"
@@ -1193,7 +1196,7 @@ class WorkspaceScreens(
         val batchOuter = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, palette.cardElevated, 14f, palette.accent, 0.9f)
-            setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f))
+            setPadding(dp(12f), dp(9f), dp(10f), dp(9f))
         }
         val topBatchRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1213,12 +1216,12 @@ class WorkspaceScreens(
                 null, palette.surface, palette.text, 0, 9f, 9f, 5f, 12f
             ) { onToggleAll() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = UiKit.dp(ctx, 6f)
+                marginEnd = dp(6f)
             }
         )
         if (selectedCount > 0) {
             topBatchRow.addView(
-                UiKit.makeChipButton(ctx, palette, "Sil", AppIcon.TRASH, palette.danger, 0xFFFFFFFF.toInt(), 0, 9f, 9f, 5f, 11.8f) {
+                UiKit.makeChipButton(ctx, palette, "Sil", AppIcon.TRASH, palette.danger, UiKit.WHITE, 0, 9f, 9f, 5f, 11.8f) {
                     onDeleteSelected()
                 }
             )
@@ -1229,11 +1232,11 @@ class WorkspaceScreens(
             val singleRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, UiKit.dp(ctx, 8f), 0, 0)
+                setPadding(0, dp(8f), 0, 0)
             }
             singleActions.forEachIndexed { idx, act ->
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < singleActions.lastIndex) marginEnd = UiKit.dp(ctx, 6f)
+                    if (idx < singleActions.lastIndex) marginEnd = dp(6f)
                 }
                 singleRow.addView(
                     UiKit.makeChipButton(
@@ -1263,14 +1266,14 @@ class WorkspaceScreens(
                     UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_PILL, palette.accent, 1.5f))
                 addState(intArrayOf(), UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_PILL, palette.border, 1f))
             }
-            minimumHeight = UiKit.dp(ctx, UiKit.HEIGHT_LG)
-            setPadding(UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f))
-            val icSz = UiKit.dp(ctx, 18f)
+            minimumHeight = dp(UiKit.HEIGHT_LG)
+            setPadding(dp(16f), dp(9f), dp(16f), dp(9f))
+            val icSz = dp(18f)
             setCompoundDrawablesRelative(
                 VectorIconDrawable(AppIcon.SEARCH, palette.textMuted, 2.0f).apply { setBounds(0, 0, icSz, icSz) },
                 null, null, null
             )
-            compoundDrawablePadding = UiKit.dp(ctx, 10f)
+            compoundDrawablePadding = dp(10f)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -1293,7 +1296,7 @@ class WorkspaceScreens(
         val secHdr = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiKit.dp(ctx, 2f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 2f), UiKit.dp(ctx, 8f))
+            setPadding(dp(2f), dp(16f), dp(2f), dp(8f))
         }
         secHdr.addView(TextView(ctx).apply {
             text = titleText.uppercase(java.util.Locale("az"))
@@ -1323,9 +1326,9 @@ class WorkspaceScreens(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 4f).apply {
-                setStroke(UiKit.dp(ctx, 1.2f), palette.border, UiKit.dpF(ctx, 6f), UiKit.dpF(ctx, 5f))
+                setStroke(dp(1.2f), palette.border, dpF(6f), dpF(5f))
             }
-            setPadding(UiKit.dp(ctx, 22f), UiKit.dp(ctx, 30f), UiKit.dp(ctx, 22f), UiKit.dp(ctx, 28f))
+            setPadding(dp(22f), dp(30f), dp(22f), dp(28f))
             // Icon sits in a soft accent disc ringed by a faint halo.
             val halo = FrameLayout(ctx).apply {
                 background = GradientDrawable().apply {
@@ -1336,21 +1339,21 @@ class WorkspaceScreens(
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(UiKit.withAlpha(palette.accent, 0x26))
-                        setStroke(UiKit.dp(ctx, 1f), UiKit.withAlpha(palette.accent, 0x40))
+                        setStroke(dp(1f), UiKit.withAlpha(palette.accent, 0x40))
                     }
                     addView(ImageView(ctx).apply {
                         setImageDrawable(VectorIconDrawable(icon, palette.accent, 1.9f))
-                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 28f), UiKit.dp(ctx, 28f), Gravity.CENTER))
-                }, FrameLayout.LayoutParams(UiKit.dp(ctx, 60f), UiKit.dp(ctx, 60f), Gravity.CENTER))
+                    }, FrameLayout.LayoutParams(dp(28f), dp(28f), Gravity.CENTER))
+                }, FrameLayout.LayoutParams(dp(60f), dp(60f), Gravity.CENTER))
             }
-            addView(halo, LinearLayout.LayoutParams(UiKit.dp(ctx, 84f), UiKit.dp(ctx, 84f)))
+            addView(halo, LinearLayout.LayoutParams(dp(84f), dp(84f)))
             addView(TextView(ctx).apply {
                 text = title
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 typeface = UiKit.font(Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 4f))
+                setPadding(0, dp(12f), 0, dp(4f))
             })
             addView(TextView(ctx).apply {
                 text = subtitle
@@ -1358,10 +1361,10 @@ class WorkspaceScreens(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setLineSpacing(0f, 1.15f)
                 gravity = Gravity.CENTER
-                if (ctaLabel != null) setPadding(0, 0, 0, UiKit.dp(ctx, 16f))
+                if (ctaLabel != null) setPadding(0, 0, 0, dp(16f))
             })
             if (ctaLabel != null && onCta != null) {
-                addView(UiKit.makeChipButton(ctx, palette, ctaLabel, AppIcon.PLUS, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+                addView(UiKit.makeChipButton(ctx, palette, ctaLabel, AppIcon.PLUS, palette.accent, UiKit.WHITE, 0) {
                     onCta()
                 })
             }
@@ -1394,7 +1397,7 @@ class WorkspaceScreens(
             background = UiKit.rippleBox(ctx, bg, palette.ripple, UiKit.RADIUS_MD + 2f,
                 if (highlighted) UiKit.withAlpha(stroke, 0xB3) else stroke, if (highlighted) 1.4f else 1f)
             if (isRunning) UiKit.applyShadow(this, palette.accent, 3f)
-            setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f))
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
             isClickable = true
             isFocusable = true
             isLongClickable = true
@@ -1418,19 +1421,19 @@ class WorkspaceScreens(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     if (isBatchChecked) setColor(palette.accent)
-                    else setStroke(UiKit.dp(ctx, 2f), palette.textMuted)
+                    else setStroke(dp(2f), palette.textMuted)
                 }
                 if (isBatchChecked) {
                     addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(AppIcon.CHECK, 0xFFFFFFFF.toInt(), 3f))
-                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), Gravity.CENTER))
+                        setImageDrawable(VectorIconDrawable(AppIcon.CHECK, UiKit.WHITE, 3f))
+                    }, FrameLayout.LayoutParams(dp(14f), dp(14f), Gravity.CENTER))
                 }
                 isClickable = true
                 setOnClickListener { onToggleBatch() }
             }
-            card.addView(mark, LinearLayout.LayoutParams(UiKit.dp(ctx, 24f), UiKit.dp(ctx, 24f)).apply {
-                marginStart = UiKit.dp(ctx, 6f)
-                marginEnd = UiKit.dp(ctx, 14f)
+            card.addView(mark, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply {
+                marginStart = dp(6f)
+                marginEnd = dp(14f)
             })
         } else {
             val iconActive = isRunning || isSelected
@@ -1441,7 +1444,7 @@ class WorkspaceScreens(
                     else UiKit.roundBox(ctx, UiKit.withAlpha(tint, 0x1F), 13f, UiKit.withAlpha(tint, 0x2E), 1f)
                 // Routes show a miniature of their own shape; anything else (or a degenerate route) the icon.
                 val thumb = thumbPoints?.let {
-                    if (iconActive) RouteThumbDrawable(it, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFFFFF.toInt(), ctx.resources.displayMetrics.density)
+                    if (iconActive) RouteThumbDrawable(it, UiKit.WHITE, 0xCCFFFFFF.toInt(), UiKit.WHITE, ctx.resources.displayMetrics.density)
                     else RouteThumbDrawable(it, UiKit.shade(tint, 0.25f), tint, palette.danger, ctx.resources.displayMetrics.density)
                 }?.takeIf { it.isDrawable }
                 if (thumb != null) {
@@ -1449,13 +1452,13 @@ class WorkspaceScreens(
                         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 } else {
                     addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else tint, 2.0f))
-                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
+                        setImageDrawable(VectorIconDrawable(icon, if (iconActive) UiKit.WHITE else tint, 2.0f))
+                    }, FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
                 }
             }
-            val tileSz = UiKit.dp(ctx, if (thumbPoints != null) 48f else 42f)
+            val tileSz = dp(if (thumbPoints != null) 48f else 42f)
             card.addView(indicator, LinearLayout.LayoutParams(tileSz, tileSz).apply {
-                marginEnd = UiKit.dp(ctx, 12f)
+                marginEnd = dp(12f)
             })
         }
 
@@ -1475,17 +1478,17 @@ class WorkspaceScreens(
         })
         when {
             isRunning -> {
-                val b = UiKit.makeBadge(ctx, "İŞLƏYİR", palette.accent, 0xFFFFFFFF.toInt(), 99f)
+                val b = UiKit.makeBadge(ctx, "İŞLƏYİR", palette.accent, UiKit.WHITE, 99f)
                 UiKit.startPulseLoop(b)
                 titleLine.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = UiKit.dp(ctx, 6f)
+                    marginStart = dp(6f)
                 })
             }
             isSelected -> {
                 titleLine.addView(
                     UiKit.makeBadge(ctx, "SEÇİLMİŞ", palette.cardElevated, palette.accent, 99f),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = UiKit.dp(ctx, 6f)
+                        marginStart = dp(6f)
                     }
                 )
             }
@@ -1493,7 +1496,7 @@ class WorkspaceScreens(
                 titleLine.addView(
                     UiKit.makeBadge(ctx, extraBadgeText, palette.warningSoft, palette.warning, 99f),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = UiKit.dp(ctx, 6f)
+                        marginStart = dp(6f)
                     }
                 )
             }
@@ -1505,14 +1508,14 @@ class WorkspaceScreens(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
+            setPadding(0, dp(3f), 0, 0)
         })
         card.addView(col)
         if (!isBatchMode) {
             // Trailing chevron signals the card opens something on tap.
             card.addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_RIGHT, UiKit.withAlpha(palette.textMuted, 0xB3), 2.0f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f)).apply { marginStart = UiKit.dp(ctx, 8f) })
+            }, LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginStart = dp(8f) })
         }
         return card
     }
@@ -1526,10 +1529,10 @@ class WorkspaceScreens(
     ) {
         locBody.removeAllViews()
         locBody.setPadding(
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 96f) + bottomInsetPx
+            dp(16f),
+            dp(14f),
+            dp(16f),
+            dp(96f) + bottomInsetPx
         )
 
         val curLat = if (simStatus.hasFixedA) simStatus.fixedALat else simStatus.lat
@@ -1549,24 +1552,24 @@ class WorkspaceScreens(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = UiKit.rippleBox(ctx, palette.warningSoft, palette.ripple, 14f, palette.warning, 0.9f)
-                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f))
+                setPadding(dp(12f), dp(9f), dp(10f), dp(9f))
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { cb.onOpenBackgroundProtectionConfig() }
             }
             warnCard.addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.SHIELD, palette.warning, 2.0f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f)).apply { marginEnd = UiKit.dp(ctx, 9f) })
+            }, LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginEnd = dp(9f) })
             warnCard.addView(TextView(ctx).apply {
                 text = "Arxa fonda bağlanmamaq üçün batareya & icazələri aktiv edin"
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = UiKit.font(Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
             })
-            warnCard.addView(UiKit.makeBadge(ctx, "Aç", palette.warning, 0xFFFFFFFF.toInt(), 99f))
+            warnCard.addView(UiKit.makeBadge(ctx, "Aç", palette.warning, UiKit.WHITE, 99f))
             locBody.addView(warnCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(ctx, 10f)
+                topMargin = dp(10f)
             })
         }
 
@@ -1614,7 +1617,7 @@ class WorkspaceScreens(
                     singleActions = singleActions
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiKit.dp(ctx, 10f)
+                    topMargin = dp(10f)
                 }
             )
         }
@@ -1626,7 +1629,7 @@ class WorkspaceScreens(
                     rebuildLocationCardsContainer(state, palette, simStatus)
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiKit.dp(ctx, 10f)
+                    topMargin = dp(10f)
                 }
             )
         } else {
@@ -1709,7 +1712,7 @@ class WorkspaceScreens(
                 }
             )
             host.addView(rowCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiKit.dp(ctx, 8f)
+                bottomMargin = dp(8f)
             })
             added.add(rowCard)
         }
@@ -1725,10 +1728,10 @@ class WorkspaceScreens(
     private fun renderRoutesTab(state: AppState, palette: ThemePalette, undoCounts: Map<String, Int>, simStatus: SimUiStatus) {
         routesBody.removeAllViews()
         routesBody.setPadding(
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 96f) + bottomInsetPx
+            dp(16f),
+            dp(14f),
+            dp(16f),
+            dp(96f) + bottomInsetPx
         )
 
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
@@ -1798,7 +1801,7 @@ class WorkspaceScreens(
                     singleActions = singleActions
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiKit.dp(ctx, 10f)
+                    topMargin = dp(10f)
                 }
             )
         }
@@ -1812,7 +1815,7 @@ class WorkspaceScreens(
                         routeSearchQuery = q
                         rebuildRouteCardsContainer(state, palette, prof, lastUndoCounts)
                     },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
                 )
             } else {
                 routeSearchQuery = ""
@@ -1825,9 +1828,9 @@ class WorkspaceScreens(
                         UiKit.SheetAction(if (mode == state.ui.routeSort) AppIcon.CHECK else AppIcon.LIST_CHECK, label, sub,
                             if (mode == state.ui.routeSort) palette.accent else palette.textMuted) { cb.onSetRouteSort(mode) }
                     }, icon = AppIcon.LIST_CHECK)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(ctx, UiKit.HEIGHT_LG)))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(UiKit.HEIGHT_LG)))
             routesBody.addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = UiKit.dp(ctx, 10f)
+                topMargin = dp(10f)
             })
         } else {
             routeSearchQuery = ""
@@ -1894,7 +1897,7 @@ class WorkspaceScreens(
             if (tip != null) {
                 host.addView(UiKit.makeTipCard(ctx, palette, AppIcon.SPARKLES, tip.second, tip.third) { cb.onDismissTip(tip.first) },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = UiKit.dp(ctx, 10f)
+                        bottomMargin = dp(10f)
                     })
             }
         }
@@ -1938,7 +1941,7 @@ class WorkspaceScreens(
             // Swipe left to delete; disabled in batch mode, where taps toggle selection.
             val row: View = if (batchMode) card else UiKit.wrapSwipeToDelete(ctx, palette, card) { cb.onDeleteRoute(route.id) }
             host.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiKit.dp(ctx, 8f)
+                bottomMargin = dp(8f)
             })
             added.add(row)
         }
@@ -1954,10 +1957,10 @@ class WorkspaceScreens(
     private fun renderFileTab(palette: ThemePalette, prof: ProfileWorkspace) {
         fileBody.removeAllViews()
         fileBody.setPadding(
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 32f) + bottomInsetPx
+            dp(16f),
+            dp(14f),
+            dp(16f),
+            dp(32f) + bottomInsetPx
         )
 
         fileBody.addView(makeGroupBox(palette, "Cari İş Sahəsi (Profil)") { grp ->
@@ -1988,7 +1991,7 @@ class WorkspaceScreens(
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding(0, UiKit.dp(ctx, 10f), 0, 0)
+            setPadding(0, dp(10f), 0, 0)
         })
     }
 
@@ -1999,10 +2002,10 @@ class WorkspaceScreens(
     private fun renderSettingsTab(state: AppState, palette: ThemePalette, simStatus: SimUiStatus) {
         settingsBody.removeAllViews()
         settingsBody.setPadding(
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 14f),
-            UiKit.dp(ctx, 16f),
-            UiKit.dp(ctx, 32f) + bottomInsetPx
+            dp(16f),
+            dp(14f),
+            dp(16f),
+            dp(32f) + bottomInsetPx
         )
 
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
@@ -2013,7 +2016,7 @@ class WorkspaceScreens(
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding(0, UiKit.dp(ctx, 10f), 0, 0)
+            setPadding(0, dp(10f), 0, 0)
         })
     }
 
@@ -2400,7 +2403,7 @@ class WorkspaceScreens(
         val outer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiKit.dp(ctx, 14f)
+                bottomMargin = dp(14f)
             }
         }
         outer.addView(TextView(ctx).apply {
@@ -2409,12 +2412,12 @@ class WorkspaceScreens(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             letterSpacing = 0.09f
             typeface = UiKit.font(Typeface.BOLD)
-            setPadding(UiKit.dp(ctx, 8f), 0, 0, UiKit.dp(ctx, 8f))
+            setPadding(dp(8f), 0, 0, dp(8f))
         })
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 4f, palette.border, 1f)
-            setPadding(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 6f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 6f))
+            setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
         }
         fill(card)
         outer.addView(card)
