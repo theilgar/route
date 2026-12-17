@@ -75,6 +75,9 @@ interface MapCanvasListener {
     fun onViewportChanged(zoom: Double, centerLat: Double, centerLon: Double)
 }
 
+/** Live position color before the theme sets one (the dark-theme default accent). */
+private const val DEFAULT_LIVE_COLOR = 0xFF10B981.toInt()
+
 /**
  * Pure Kotlin hardware-accelerated 2D Web Mercator tile and vector polyline map component.
  * Provides jump-free manual pointer pan + VelocityTracker kinetic fling, focal pinch-to-zoom,
@@ -131,7 +134,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private val headingConeRect = RectF()
     private val headingConePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x5510B981
+        color = UiKit.withAlpha(DEFAULT_LIVE_COLOR, 0x55)
     }
 
     // Viewport tracking for LIFO cancellation
@@ -356,6 +359,16 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------------
 
     /** AMOLED: show pure black (instead of navy) behind tiles that are still loading. */
+    /** Live position color: dot, halo and heading cone (set from ThemePalette.mapAccent). */
+    private var liveColor = DEFAULT_LIVE_COLOR
+
+    fun setLiveColor(color: Int) {
+        if (color == liveColor) return
+        liveColor = color
+        headingConePaint.color = UiKit.withAlpha(color, 0x55)
+        invalidate()
+    }
+
     var pureBlackBackground = false
         set(v) { if (field != v) { field = v; invalidate() } }
 
@@ -1253,11 +1266,11 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         }
     }
 
-    /** Live position dot: soft halo, green disc with outline, white core. [scale] 1 = 20dp halo. */
+    /** Live position dot: soft halo, accent disc with outline, white core. [scale] 1 = 20dp halo. */
     private fun drawLiveDot(canvas: Canvas, px: Float, py: Float, scale: Float) {
-        markerFillPaint.color = 0x4410B981
+        markerFillPaint.color = UiKit.withAlpha(liveColor, 0x44)
         canvas.drawCircle(px, py, 20f * scale * density, markerFillPaint)
-        markerFillPaint.color = 0xFF10B981.toInt()
+        markerFillPaint.color = liveColor
         markerStrokePaint.strokeWidth = 2.6f * scale * density
         canvas.drawCircle(px, py, 10.5f * scale * density, markerFillPaint)
         canvas.drawCircle(px, py, 10.5f * scale * density, markerStrokePaint)

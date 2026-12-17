@@ -59,6 +59,12 @@ data class ThemePalette(
         private class Cached(val theme: String, val amoled: Boolean, val dynL: Int, val dynD: Int, val palette: ThemePalette)
         @Volatile private var cached: Cached? = null
 
+        /**
+         * Bright accent for live map overlays (position dot, heading cone): the dark-theme accent,
+         * so it stays vivid on map tiles in both themes; the wallpaper color when Material You is on.
+         */
+        val mapAccent: Int get() = if (dynamicAccentDark != 0) dynamicAccentDark else baseOf("dark").accent
+
         /** Palette for [themeName] and the current amoled / Material You settings; cached. */
         fun of(themeName: String): ThemePalette {
             val c = cached

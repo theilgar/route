@@ -47,8 +47,6 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Primary native Android Activity for Marşrut Studiyası v2.0.0.
@@ -559,6 +557,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val layerId = TileLayerId.resolve(state.ui.provider, state.ui.layer)
         mapCanvas.setTileLayer(layerId, state.ui.theme == "dark")
         mapCanvas.pureBlackBackground = state.ui.theme == "dark" && state.ui.amoled
+        mapCanvas.setLiveColor(ThemePalette.mapAccent)
     }
 
     private fun openMapOverlay(fitToRoute: Boolean = true) {
