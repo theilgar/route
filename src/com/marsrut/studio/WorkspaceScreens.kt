@@ -351,6 +351,7 @@ class WorkspaceScreens(
     ) {
         lastSimStatus = simStatus
         if (currentTab == tabIndex && animate) return
+        val fromTab = currentTab
         currentTab = tabIndex
         val tabs = listOf(locScroll, routesScroll, fileScroll, settingsScroll)
         val incoming = tabs.getOrNull(tabIndex) ?: locScroll
@@ -359,14 +360,18 @@ class WorkspaceScreens(
         }
 
         if (animate) {
+            // Slide in from the side of travel: tabs to the right enter from the right.
+            val dir = if (tabIndex >= fromTab) 1f else -1f
             incoming.alpha = 0f
-            incoming.translationY = UiKit.dpF(ctx, 8f)
+            incoming.translationY = 0f
+            incoming.translationX = dir * UiKit.dpF(ctx, 28f)
             incoming.visibility = View.VISIBLE
-            incoming.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+            incoming.animate().alpha(1f).translationX(0f).setDuration(220).setInterpolator(DecelerateInterpolator(1.6f)).start()
         } else {
             incoming.visibility = View.VISIBLE
             incoming.alpha = 1f
             incoming.translationY = 0f
+            incoming.translationX = 0f
         }
         render(state, undoCounts, simStatus)
     }
@@ -695,10 +700,17 @@ class WorkspaceScreens(
 
         val headerCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundBox(ctx, palette.cardElevated, 16f, palette.border, 0.8f)
-            setPadding(UiKit.dp(ctx, 13f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 13f), UiKit.dp(ctx, 12f))
+            background = UiKit.roundBox(ctx, palette.cardElevated, UiKit.RADIUS_MD + 4f, palette.border, 1f)
+            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f))
         }
         val brandRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        brandRow.addView(FrameLayout(ctx).apply {
+            background = UiKit.gradientBox(ctx, palette.accent, 12f)
+            UiKit.applyShadow(this, palette.accent, 3f)
+            addView(ImageView(ctx).apply {
+                setImageDrawable(VectorIconDrawable(AppIcon.ROUTES, 0xFFFFFFFF.toInt(), 2.2f))
+            }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply { marginEnd = UiKit.dp(ctx, 11f) })
         brandRow.addView(TextView(ctx).apply {
             text = "Marşrut Studiyası"
             setTextColor(palette.text)
@@ -714,29 +726,50 @@ class WorkspaceScreens(
             text = engineSummary
             setTextColor(if (simStatus.hookActive || simStatus.active) palette.accent else palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, UiKit.dp(ctx, 3f), 0, UiKit.dp(ctx, 10f))
+            setPadding(UiKit.dp(ctx, 47f), 0, 0, UiKit.dp(ctx, 12f))
         })
 
         // Profile Switcher inside Drawer Header
         val profRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(ctx, palette.card, palette.ripple, 11f, palette.border, 0.7f)
-            setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f))
+            background = UiKit.rippleBox(ctx, palette.card, palette.ripple, UiKit.RADIUS_MD, palette.border, 1f)
+            setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 9f))
             isClickable = true
             isFocusable = true
-            addView(ImageView(ctx).apply {
-                setImageDrawable(VectorIconDrawable(AppIcon.USER, palette.accent, 2.0f))
-            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 16f), UiKit.dp(ctx, 16f)).apply { marginEnd = UiKit.dp(ctx, 8f) })
+            // Round avatar with the profile's initials (first letters of up to two words).
+            val initials = prof.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                .take(2).joinToString("") { it.first().uppercase(java.util.Locale("az")) }.ifEmpty { "?" }
             addView(TextView(ctx).apply {
-                text = prof.name
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                text = initials
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(UiKit.withAlpha(palette.accent, 0x26))
+                    setStroke(UiKit.dp(ctx, 1f), UiKit.withAlpha(palette.accent, 0x59))
+                }
+            }, LinearLayout.LayoutParams(UiKit.dp(ctx, 34f), UiKit.dp(ctx, 34f)).apply { marginEnd = UiKit.dp(ctx, 10f) })
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = prof.name
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                addView(TextView(ctx).apply {
+                    text = "Profil · ${prof.routes.size} marşrut"
+                    setTextColor(palette.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    maxLines = 1
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.CHEVRON_DOWN, palette.textMuted, 2.0f))
             }, LinearLayout.LayoutParams(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 14f)))
@@ -760,15 +793,23 @@ class WorkspaceScreens(
                 gravity = Gravity.CENTER_VERTICAL
                 background = UiKit.rippleBox(
                     ctx,
-                    if (sel) palette.accentSoft else Color.TRANSPARENT,
-                    palette.ripple, 13f, 0
+                    if (sel) UiKit.withAlpha(palette.accent, 0x1F) else Color.TRANSPARENT,
+                    palette.ripple, UiKit.RADIUS_MD, 0
                 )
-                setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 11f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 11f))
+                setPadding(0, UiKit.dp(ctx, 8f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 8f))
                 isClickable = true
                 isFocusable = true
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
-                }, LinearLayout.LayoutParams(UiKit.dp(ctx, 21f), UiKit.dp(ctx, 21f)).apply { marginEnd = UiKit.dp(ctx, 13f) })
+                // Accent bar marks the current tab.
+                addView(View(ctx).apply {
+                    background = UiKit.roundBox(ctx, if (sel) palette.accent else Color.TRANSPARENT, UiKit.RADIUS_PILL)
+                }, LinearLayout.LayoutParams(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 24f)).apply { marginEnd = UiKit.dp(ctx, 8f) })
+                addView(FrameLayout(ctx).apply {
+                    background = if (sel) UiKit.gradientBox(ctx, palette.accent, 11f)
+                        else UiKit.roundBox(ctx, palette.cardElevated, 11f, palette.border, 1f)
+                    addView(ImageView(ctx).apply {
+                        setImageDrawable(VectorIconDrawable(icon, if (sel) 0xFFFFFFFF.toInt() else tint, 2.1f))
+                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 19f), UiKit.dp(ctx, 19f), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(UiKit.dp(ctx, 36f), UiKit.dp(ctx, 36f)).apply { marginEnd = UiKit.dp(ctx, 12f) })
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)

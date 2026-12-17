@@ -1277,13 +1277,7 @@ object UiKit {
         onConfirm: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val tvTitle = TextView(ctx).apply {
-            text = title
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        }
-        box.addView(tvTitle)
+        box.addView(makeDialogTitle(ctx, palette, AppIcon.EDIT, palette.accent, title))
 
         val et = makeEditText(ctx, palette, hintText, initialValue)
         box.addView(et, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1325,17 +1319,15 @@ object UiKit {
         onConfirm: () -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(TextView(ctx).apply {
-            text = title
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        })
+        box.addView(makeDialogTitle(ctx, palette,
+            if (danger) AppIcon.TRASH else AppIcon.CHECK,
+            if (danger) palette.danger else palette.accent, title))
         box.addView(TextView(ctx).apply {
             text = message
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, dp(ctx, 8f), 0, dp(ctx, 16f))
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(ctx, 57f), dp(ctx, 2f), 0, dp(ctx, 18f))
         })
 
         lateinit var dlg: Dialog
@@ -1355,6 +1347,27 @@ object UiKit {
 
         dlg = createBottomSheet(ctx, palette, box)
         dlg.show()
+    }
+
+    /** Dialog title row: soft tinted icon tile followed by the bold title. */
+    fun makeDialogTitle(ctx: Context, palette: ThemePalette, icon: AppIcon, tint: Int, title: String): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(FrameLayout(ctx).apply {
+                background = roundBox(ctx, withAlpha(tint, 0x26), RADIUS_MD, withAlpha(tint, 0x40), 1f)
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
+                }, FrameLayout.LayoutParams(dp(ctx, 22f), dp(ctx, 22f), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 13f) })
+            addView(TextView(ctx).apply {
+                text = title
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                letterSpacing = -0.01f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
     }
 
     /** Shared bottom-sheet modal header with title and optional muted subtitle. */
