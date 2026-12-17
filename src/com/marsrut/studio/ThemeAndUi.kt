@@ -168,7 +168,9 @@ enum class AppIcon {
     SHIELD,
     WIFI,
     BELL,
-    MENU
+    MENU,
+    SCISSORS,
+    PIN
 }
 
 /** Azerbaijani label read by TalkBack for icon-only buttons. */
@@ -216,6 +218,8 @@ fun AppIcon.spokenLabel(): String = when (this) {
     AppIcon.WIFI -> "Şəbəkə"
     AppIcon.BELL -> "Bildirişlər"
     AppIcon.MENU -> "Menyu"
+    AppIcon.SCISSORS -> "Kəs"
+    AppIcon.PIN -> "Ünvan"
 }
 
 /**
@@ -560,6 +564,24 @@ class VectorIconDrawable(
                 canvas.drawLine(4f, 12f, 20f, 12f, strokePaint)
                 canvas.drawLine(4f, 17.5f, 20f, 17.5f, strokePaint)
             }
+            AppIcon.SCISSORS -> {
+                canvas.drawCircle(6f, 6f, 3f, strokePaint)
+                canvas.drawCircle(6f, 18f, 3f, strokePaint)
+                canvas.drawLine(20f, 4f, 8.12f, 15.88f, strokePaint)
+                canvas.drawLine(14.47f, 14.48f, 20f, 20f, strokePaint)
+                canvas.drawLine(8.12f, 8.12f, 12f, 12f, strokePaint)
+            }
+            AppIcon.PIN -> {
+                val p = Path().apply {
+                    moveTo(4f, 10f)
+                    arcTo(RectF(4f, 2f, 20f, 18f), 180f, 180f, false)
+                    cubicTo(20f, 15f, 12f, 21.5f, 12f, 21.5f)
+                    cubicTo(12f, 21.5f, 4f, 15f, 4f, 10f)
+                    close()
+                }
+                canvas.drawPath(p, strokePaint)
+                canvas.drawCircle(12f, 10f, 3f, strokePaint)
+            }
         }
         canvas.restore()
     }
@@ -802,6 +824,10 @@ object UiKit {
         val isPrimary = textColor == WHITE && Color.alpha(fillColor) > 0 && fillColor != palette.card &&
             fillColor != palette.cardElevated && fillColor != palette.surface
         val isTonal = !isPrimary && strokeColor != 0 && strokeColor == textColor
+        // A "primary" style call with a neutral fill (disabled state) would put white text on a
+        // light card in the light theme; fall back to the muted text color there.
+        val fg = if (!isPrimary && textColor == WHITE && Color.alpha(fillColor) > 0 && contrast(fillColor, WHITE) < 3.0)
+            palette.textMuted else textColor
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -818,7 +844,7 @@ object UiKit {
 
             if (icon != null) {
                 val iv = ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, textColor, if (isPrimary) 2.2f else 2.0f))
+                    setImageDrawable(VectorIconDrawable(icon, fg, if (isPrimary) 2.2f else 2.0f))
                 }
                 val s = dp(ctx, if (compact) 15f else 17f)
                 val lp = LinearLayout.LayoutParams(s, s).apply {
@@ -830,7 +856,7 @@ object UiKit {
             if (label.isNotEmpty()) {
                 val tv = TextView(ctx).apply {
                     text = label
-                    setTextColor(textColor)
+                    setTextColor(fg)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
                     typeface = UiKit.font(if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
                     letterSpacing = 0.01f
@@ -1396,17 +1422,19 @@ object UiKit {
     fun makeSegmentedControl(
         ctx: Context,
         palette: ThemePalette,
-        items: List<Pair<AppIcon, String>>,
+        items: List<Pair<AppIcon?, String>>,
         selectedIdx: Int,
+        compact: Boolean = false,
         onSelect: (Int) -> Unit
     ): FrameLayout {
         val pad = dp(ctx, 3f)
         val labels = ArrayList<TextView>()
-        val icons = ArrayList<VectorIconDrawable>()
+        val icons = ArrayList<VectorIconDrawable?>()
         var current = selectedIdx.coerceIn(0, items.size - 1)
+        val selFill = readableUnderWhite(palette.accent)
         val indicator = View(ctx).apply {
-            background = gradientBox(ctx, palette.accent, RADIUS_PILL)
-            applyShadow(this, palette.accent, 2f)
+            background = gradientBox(ctx, selFill, RADIUS_PILL)
+            applyShadow(this, selFill, 2f)
         }
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val root = object : FrameLayout(ctx) {
@@ -1421,7 +1449,7 @@ object UiKit {
             }
         }
         root.background = roundBox(ctx, palette.cardElevated, RADIUS_PILL, palette.border, 1f)
-        root.minimumHeight = dp(ctx, HEIGHT_LG)
+        root.minimumHeight = dp(ctx, if (compact) HEIGHT_MD else HEIGHT_LG)
         root.addView(indicator, FrameLayout.LayoutParams(0, 0))
         root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
             setMargins(pad, pad, pad, pad)
@@ -1432,43 +1460,85 @@ object UiKit {
                 val c = if (i == sel) WHITE else palette.textMuted
                 tv.setTextColor(c)
                 tv.typeface = UiKit.font(if (i == sel) Typeface.BOLD else Typeface.NORMAL)
-                icons[i].setTint(c)
+                icons[i]?.setTint(c)
             }
         }
 
         items.forEachIndexed { i, (ic, label) ->
-            val iconSz = dp(ctx, 16f)
-            val d = VectorIconDrawable(ic, palette.textMuted, 2.1f).apply { setBounds(0, 0, iconSz, iconSz) }
-            icons.add(d)
+            // Icon and label are grouped and centered together (a compound drawable would
+            // pin the icon to the segment's left edge, away from its label).
+            val seg = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(ctx, 6f), 0, dp(ctx, 6f), 0)
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, WHITE, RADIUS_PILL))
+            }
+            if (ic != null) {
+                val d = VectorIconDrawable(ic, palette.textMuted, 2.1f)
+                icons.add(d)
+                seg.addView(ImageView(ctx).apply { setImageDrawable(d) },
+                    LinearLayout.LayoutParams(dp(ctx, if (compact) 14f else 16f), dp(ctx, if (compact) 14f else 16f)).apply {
+                        marginEnd = dp(ctx, 6f)
+                    })
+            } else {
+                icons.add(null)
+            }
             val tv = TextView(ctx).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
-                setCompoundDrawablesRelative(d, null, null, null)
-                compoundDrawablePadding = dp(ctx, 6f)
-                setPadding(dp(ctx, 8f), 0, dp(ctx, 8f), 0)
-                isClickable = true
-                isFocusable = true
-                background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, WHITE, RADIUS_PILL))
-                setOnClickListener {
-                    if (i == current) return@setOnClickListener
-                    current = i
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    paint(i)
-                    val segW = (root.width - pad * 2) / items.size
-                    indicator.animate().translationX((segW * i).toFloat()).setDuration(180L)
-                        .setInterpolator(DecelerateInterpolator()).start()
-                    root.postDelayed({ onSelect(i) }, 190L)
-                }
             }
             labels.add(tv)
-            row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            seg.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            seg.setOnClickListener {
+                if (i == current) return@setOnClickListener
+                current = i
+                seg.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                paint(i)
+                val segW = (root.width - pad * 2) / items.size
+                indicator.animate().translationX((segW * i).toFloat()).setDuration(180L)
+                    .setInterpolator(DecelerateInterpolator()).start()
+                root.postDelayed({ onSelect(i) }, 190L)
+            }
+            row.addView(seg, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         paint(current)
         return root
+    }
+
+    /**
+     * Filter chip: one look for every "pick one of these options" row (transport, strategy,
+     * alternatives). Selected = tonal accent fill with an accent outline; idle = neutral card.
+     */
+    fun makeFilterChip(
+        ctx: Context,
+        palette: ThemePalette,
+        label: String,
+        icon: AppIcon?,
+        selected: Boolean,
+        onClick: () -> Unit
+    ): LinearLayout = makeChipButton(
+        ctx, palette, label, icon ?: if (selected) AppIcon.CHECK else null,
+        if (selected) palette.accentSoft else palette.cardElevated,
+        if (selected) palette.accent else palette.text,
+        if (selected) palette.accent else palette.border,
+        RADIUS_SM, 12f, 6f, 13f, onClick
+    ).apply {
+        isSelected = selected
+        if (selected) (getChildAt(childCount - 1) as? TextView)?.typeface = UiKit.font(Typeface.BOLD)
+    }
+
+    /** Applies the app's track/thumb colors to a plain SeekBar. */
+    fun styleSeekBar(sb: SeekBar, palette: ThemePalette, color: Int = palette.accent) {
+        sb.progressTintList = ColorStateList.valueOf(color)
+        sb.thumbTintList = ColorStateList.valueOf(color)
+        sb.progressBackgroundTintList = ColorStateList.valueOf(palette.border)
+        sb.splitTrack = false
     }
 
     /** Creates an edge-to-edge bottom sheet Dialog styled cleanly with the current theme. */

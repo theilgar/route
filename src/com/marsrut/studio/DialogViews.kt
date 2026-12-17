@@ -675,6 +675,7 @@ object DialogViews {
         subtitle: String = "",
         options: List<Triple<String, String, String>>,
         selectedId: String,
+        idleIcon: AppIcon = AppIcon.ROUTES,
         onSelect: (String) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -685,7 +686,7 @@ object DialogViews {
             val sel = id == selectedId
             box.addView(UiKit.makeSettingsRow(
                 ctx, palette,
-                if (sel) AppIcon.CHECK else AppIcon.ROUTES,
+                if (sel) AppIcon.CHECK else idleIcon,
                 lbl,
                 sub,
                 if (sel) "Seçilib" else "",
