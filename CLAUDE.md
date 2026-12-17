@@ -18,7 +18,8 @@ Leave those files byte-for-byte as they are, renames included. When UI code move
 
 UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engine.
 
-- `MainActivity.kt`: the map overlay and its bottom dock modes (route card, optimal preview, A→B planner, 3-mode editor), the map's touch handling, every `WorkspaceCallbacks` handler, and the activity results. It delegates to `MapOverlayBuilder` (what the map draws for the current state), `UndoHistory`, `WorkspaceOps` (active profile and route lookups, first-launch workspace, file import), `SafFiles` (file-picker documents), `AppPermissions` and `DeviceLocation`.
+- `MainActivity.kt`: the map overlay, the bottom dock's route card and A → B planner (with the Konum tab's point handlers), every `WorkspaceCallbacks` handler, and the activity results. It delegates to `MapOverlayBuilder` (what the map draws for the current state), `UndoHistory`, `WorkspaceOps` (active profile and route lookups, first-launch workspace, file import), `SafFiles` (file-picker documents), `AppPermissions` and `DeviceLocation`.
+- The bottom dock shows one `DockMode` at a time (`MainActivity.dock`). The Optimal preview and the route editor are controllers in their own files (`OptimalPreviewController`, `RouteEditorController`); each owns its state, panel and map gestures and reaches the screen through `DockHost`. The dock's buttons and chip strips come from `DockKit`. The A → B planner stays in `MainActivity` because it drives the simulation engine directly.
 - `WorkspaceScreens.kt`: top bar, drawer, FAB, `render()`, Ayarlar tab. The other tabs are `LocationsTab`, `RoutesTab` and `FileTab`; they share builders from `WorkspaceKit` and the `LiveControlCard`.
 - Route helpers: `RouteOps`, `RouteGeometry`, `RouteFormat`, `InputParsers`. File formats: `BakCodec` (.bak), `GpxGeoJsonCodec`, `AppStateJson`. `WorkspaceStore` saves `workspace.json`.
 
@@ -27,7 +28,8 @@ UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engi
 - After changing workspace data, call `refreshWorkspaceAndMap()`. It schedules the save (`WorkspaceStore.markDirty`, 400 ms debounce), syncs the engine, and marks what is on screen for one redraw after the current event. The redraw is deferred, so code right after the call still sees the old views.
 - `WorkspaceScreens.render()` returns early while its `structKey` is unchanged, because status broadcasts call it several times a second. Anything new that a tab shows must go into `structKey`, or it appears only when something else changes.
 - While the map is open the workspace list is not redrawn; `closeMapOverlay()` redraws it.
-- Network and other slow work runs on a `LatestTask` channel, one per kind of request (fields in `MainActivity`). Launching again drops the older result. `cancel()` drops the result when the screen state moves on without a new request. Results arrive on the main thread. Read `state` and other screen fields before `launch`, never inside the work lambda.
+- To change what the dock shows, set `dock`. Entering a mode leaves the previous one; leaving a mode is `dock = DockMode.RouteCard`.
+- Network and other slow work runs on a `LatestTask` channel, one per kind of request (fields in `MainActivity` and the dock controllers). Launching again drops the older result. `cancel()` drops the result when the screen state moves on without a new request. Results arrive on the main thread. Read `state` and other screen fields before `launch`, never inside the work lambda.
 - Build views from the design system: colours from `ThemePalette.of(theme)`, text sizes from `TextSize`, buttons from `UiKit.makeChipButton`, rows from `makeSettingsRow` / `makeToggleRow`, sheets from `UiKit.Sheet` / `showActionSheet`, sizes through `UiKit.dp`. Each kind of element has one style across all screens.
 - UI text is Azerbaijani; code comments and commit messages are English.
 
