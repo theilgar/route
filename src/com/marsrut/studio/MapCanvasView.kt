@@ -254,7 +254,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = UiKit.font(Typeface.BOLD)
     }
 
     private val attributionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -82,7 +82,7 @@ object DialogViews {
                     text = title
                     setTextColor(palette.text)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = UiKit.font(Typeface.BOLD)
                 })
                 if (subtitle.isNotBlank()) {
                     addView(TextView(ctx).apply {
@@ -215,7 +215,7 @@ object DialogViews {
                         text = prof.name
                         setTextColor(palette.text)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        typeface = UiKit.font(Typeface.BOLD)
                     })
                     addView(TextView(ctx).apply {
                         text = "${prof.routes.size} marşrut · ${prof.lastBakName}"

@@ -620,7 +620,7 @@ class WorkspaceScreens(
             text = secTitle
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -715,7 +715,7 @@ class WorkspaceScreens(
             text = "Marşrut Studiyası"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         if (simStatus.active) {
@@ -744,7 +744,7 @@ class WorkspaceScreens(
                 text = initials
                 setTextColor(palette.accent)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 background = GradientDrawable().apply {
@@ -759,7 +759,7 @@ class WorkspaceScreens(
                     text = prof.name
                     setTextColor(palette.text)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = UiKit.font(Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
@@ -817,7 +817,7 @@ class WorkspaceScreens(
                         text = title
                         setTextColor(if (sel) palette.accent else palette.text)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                        typeface = Typeface.create("sans-serif-medium", if (sel) Typeface.BOLD else Typeface.NORMAL)
+                        typeface = UiKit.font(if (sel) Typeface.BOLD else Typeface.NORMAL)
                     })
                     addView(TextView(ctx).apply {
                         text = sub
@@ -928,7 +928,7 @@ class WorkspaceScreens(
             text = titleText
             setTextColor(if (isErrorBanner) palette.danger else palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -948,7 +948,7 @@ class WorkspaceScreens(
                 text = "Xəritə"
                 setTextColor(palette.accent)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 setPadding(0, 0, UiKit.dp(ctx, 2f), 0)
             })
             hdrRow.addView(ImageView(ctx).apply {
@@ -1171,7 +1171,7 @@ class WorkspaceScreens(
             text = "$selectedCount seçilib"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         topBatchRow.addView(
@@ -1268,7 +1268,7 @@ class WorkspaceScreens(
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             letterSpacing = 0.09f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         secHdr.addView(
@@ -1316,7 +1316,7 @@ class WorkspaceScreens(
                 text = title
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 4f))
             })
@@ -1422,7 +1422,7 @@ class WorkspaceScreens(
             text = title
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1515,7 +1515,7 @@ class WorkspaceScreens(
                 text = "Arxa fonda bağlanmamaq üçün batareya & icazələri aktiv edin"
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
             })
             warnCard.addView(UiKit.makeBadge(ctx, "Aç", palette.warning, 0xFFFFFFFF.toInt(), 99f))
@@ -2277,7 +2277,7 @@ class WorkspaceScreens(
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             letterSpacing = 0.09f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             setPadding(UiKit.dp(ctx, 8f), 0, 0, UiKit.dp(ctx, 8f))
         })
         val card = LinearLayout(ctx).apply {

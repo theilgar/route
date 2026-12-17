@@ -421,6 +421,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun buildRootHierarchy() {
+        UiKit.initFonts(this)
         rootFrame = FrameLayout(this)
         workspaceScreens = WorkspaceScreens(this, this).apply {
             onInternalTabTap = { tabIdx ->
@@ -461,6 +462,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
 
         setContentView(rootFrame)
+        UiKit.installFontWalker(rootFrame)
     }
 
     private fun updateToastPosition() {
@@ -680,7 +682,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             text = "Xəritə Qatları & Təchizatçı"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             setPadding(0, 0, 0, UiKit.dp(this@MainActivity, 10f))
         })
 
@@ -862,7 +864,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 text = route.name
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             })
             if (cardCollapsed) {
                 addView(TextView(this@MainActivity).apply {
@@ -1020,7 +1022,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     text = engineTag + if (simStatus.routePaused) " (Fasilədə)" else if (simStatus.active) " · İŞLƏYİR" else ""
                     setTextColor(palette.accent)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = UiKit.font(Typeface.BOLD)
                 })
                 addView(TextView(this@MainActivity).apply {
                     text = subtitle
@@ -1107,7 +1109,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             text = "Optimal Marşrut Seçimi"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         hdr.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 10f, 6f, 12f) {
@@ -1705,7 +1707,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 text = "Yeni Sabit A Nöqtəsi"
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
                 text = "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın"
@@ -1736,7 +1738,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             setTextColor(if (picked != null) palette.accent else palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1828,7 +1830,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 text = "Sabit A → B Ünvana Get"
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             })
             if (cardCollapsed) {
                 val bTxt = navPlan.pointB?.name?.ifBlank { "B" } ?: "B seçilməyib"
@@ -1886,7 +1888,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 text = "$targetName üçün xəritəyə toxun və ya axtar"
                 setTextColor(pickClr)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1943,7 +1945,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             } else "Sabit A nöqtəsini seçin..."
             setTextColor(if (a != null) palette.text else palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2023,7 +2025,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             } else "Ünvan axtarın və ya xəritədən B seçin..."
             setTextColor(if (b != null) palette.text else palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2251,7 +2253,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             text = "Redaktor"
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         topRow.addView(UiKit.makeChipButton(

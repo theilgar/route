@@ -59,15 +59,15 @@ data class ThemePalette(
                     cardElevated = 0xFFEEF2F7.toInt(),
                     border = 0xFFE2E8F0.toInt(),
                     text = 0xFF0F172A.toInt(),
-                    textMuted = 0xFF64748B.toInt(),
-                    accent = 0xFF059669.toInt(),
-                    accentDark = 0xFF047857.toInt(),
+                    textMuted = 0xFF475569.toInt(),
+                    accent = 0xFF047857.toInt(),
+                    accentDark = 0xFF065F46.toInt(),
                     accentSoft = 0xFFD1FAE5.toInt(),
-                    danger = 0xFFDC2626.toInt(),
+                    danger = 0xFFB91C1C.toInt(),
                     dangerSoft = 0xFFFEE2E2.toInt(),
-                    warning = 0xFFD97706.toInt(),
+                    warning = 0xFFB45309.toInt(),
                     warningSoft = 0xFFFEF3C7.toInt(),
-                    info = 0xFF0284C7.toInt(),
+                    info = 0xFF0369A1.toInt(),
                     infoSoft = 0xFFE0F2FE.toInt(),
                     purple = 0xFF7C3AED.toInt(),
                     purpleSoft = 0xFFEDE9FE.toInt(),
@@ -148,6 +148,53 @@ enum class AppIcon {
     WIFI,
     BELL,
     MENU
+}
+
+/** Azerbaijani label read by TalkBack for icon-only buttons. */
+fun AppIcon.spokenLabel(): String = when (this) {
+    AppIcon.ROUTES -> "Marşrutlar"
+    AppIcon.FOLDER -> "Qovluq"
+    AppIcon.PLUS -> "Əlavə et"
+    AppIcon.MINUS -> "Azalt"
+    AppIcon.EDIT -> "Redaktə et"
+    AppIcon.TRASH -> "Sil"
+    AppIcon.BACK -> "Geri"
+    AppIcon.SEARCH -> "Axtar"
+    AppIcon.LAYERS -> "Xəritə qatları"
+    AppIcon.FIT -> "Marşrutu ekrana sığdır"
+    AppIcon.GPS -> "Mövqeyim"
+    AppIcon.PLAY -> "Başlat"
+    AppIcon.PAUSE -> "Pauza"
+    AppIcon.STOP -> "Dayandır"
+    AppIcon.UNDO -> "Geri al"
+    AppIcon.CHECK -> "Təsdiqlə"
+    AppIcon.CLOSE -> "Bağla"
+    AppIcon.USER -> "Profil"
+    AppIcon.BOLT -> "Optimal"
+    AppIcon.TOOLS -> "Alətlər"
+    AppIcon.REVERSE -> "Əks istiqamət"
+    AppIcon.CAR -> "Avtomobil"
+    AppIcon.FOOT -> "Piyada"
+    AppIcon.BIKE -> "Velosiped"
+    AppIcon.STRAIGHT -> "Düz xətt"
+    AppIcon.BRANCH -> "Qısaltma"
+    AppIcon.POINTS -> "Nöqtələr"
+    AppIcon.SAVE -> "Yadda saxla"
+    AppIcon.OPEN_FILE -> "Fayl aç"
+    AppIcon.CHEVRON_DOWN -> "Aç"
+    AppIcon.CHEVRON_UP -> "Yığ"
+    AppIcon.CHEVRON_RIGHT -> "Daxil ol"
+    AppIcon.MORE -> "Daha çox"
+    AppIcon.MOON -> "Qaranlıq mövzu"
+    AppIcon.SUN -> "Açıq mövzu"
+    AppIcon.SPARKLES -> "Ağıllı təklif"
+    AppIcon.COPY -> "Kopyala"
+    AppIcon.EXTERNAL -> "Xarici tətbiqdə aç"
+    AppIcon.LIST_CHECK -> "Siyahı"
+    AppIcon.SHIELD -> "Status"
+    AppIcon.WIFI -> "Şəbəkə"
+    AppIcon.BELL -> "Bildirişlər"
+    AppIcon.MENU -> "Menyu"
 }
 
 /**
@@ -563,6 +610,63 @@ object UiKit {
             cornerRadius = dpF(ctx, radiusDp)
         }
 
+    // ---- Typography: Inter (variable, assets/fonts/inter.ttf) on API 26+, system sans below ----
+    private var fontRegular: Typeface? = null
+    private var fontMedium: Typeface? = null
+    private var fontBold: Typeface? = null
+
+    /** Loads the bundled Inter weights once; safe to call repeatedly. */
+    fun initFonts(ctx: Context) {
+        if (fontRegular != null || android.os.Build.VERSION.SDK_INT < 26) return
+        try {
+            fun weight(w: Int): Typeface? = Typeface.Builder(ctx.assets, "fonts/inter.ttf")
+                .setFontVariationSettings("'wght' $w").build()
+            fontRegular = weight(400)
+            fontMedium = weight(560)
+            fontBold = weight(700)
+        } catch (_: Throwable) {
+            fontRegular = null; fontMedium = null; fontBold = null
+        }
+    }
+
+    /** Drop-in for Typeface.create("sans-serif-medium", style): BOLD -> Inter Bold, else Inter Medium. */
+    fun font(style: Int): Typeface =
+        if (style and Typeface.BOLD != 0) fontBold ?: Typeface.create("sans-serif-medium", Typeface.BOLD)
+        else fontMedium ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    /**
+     * Gives every TextView under [root] without an explicit typeface the regular Inter weight,
+     * now and whenever views are added later (screens are rebuilt on every render).
+     */
+    fun installFontWalker(root: View) {
+        val regular = fontRegular ?: return
+        fun walk(v: View) {
+            if (v is TextView && (v.typeface == null || v.typeface == Typeface.DEFAULT)) v.typeface = regular
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        root.viewTreeObserver.addOnGlobalLayoutListener { walk(root) }
+    }
+
+    // ---- Contrast (WCAG) ----
+    private fun luminance(c: Int): Double {
+        fun ch(x: Int): Double { val v = x / 255.0; return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c))
+    }
+
+    fun contrast(a: Int, b: Int): Double {
+        val la = luminance(a); val lb = luminance(b)
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    /** Darkens [fill] in small steps until white text on it reaches [min] contrast (4.5 = WCAG AA). */
+    fun readableUnderWhite(fill: Int, min: Double = 4.5): Int {
+        var c = fill
+        var guard = 0
+        while (contrast(c, WHITE) < min && guard++ < 20) c = shade(c, -0.06f)
+        return c
+    }
+
     fun dp(ctx: Context, v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics).toInt()
 
@@ -681,7 +785,7 @@ object UiKit {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = when {
-                isPrimary -> RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), gradientBox(ctx, fillColor, radius), null)
+                isPrimary -> RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), gradientBox(ctx, readableUnderWhite(fillColor), radius), null)
                 isTonal -> rippleBox(ctx, fillColor, palette.ripple, radius, withAlpha(strokeColor, 0x59), 1f)
                 else -> rippleBox(ctx, fillColor, palette.ripple, radius, strokeColor, 1f)
             }
@@ -707,7 +811,7 @@ object UiKit {
                     text = label
                     setTextColor(textColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-                    typeface = Typeface.create("sans-serif-medium", if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
+                    typeface = UiKit.font(if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
                     letterSpacing = 0.01f
                     includeFontPadding = false
                     maxLines = 1
@@ -716,6 +820,7 @@ object UiKit {
                 addView(tv)
             }
 
+            if (label.isEmpty() && icon != null) contentDescription = icon.spokenLabel()
             if (onClick != null) setOnClickListener { onClick() }
             attachPressSpring(this, 0.95f)
         }
@@ -748,6 +853,7 @@ object UiKit {
                 setImageDrawable(VectorIconDrawable(icon, iconColor, 2.0f))
             }
             addView(iv, FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER))
+            contentDescription = icon.spokenLabel()
             setOnClickListener { onClick() }
             attachPressSpring(this, 0.92f)
         }
@@ -798,7 +904,7 @@ object UiKit {
             text = textStr
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             letterSpacing = 0.03f
             includeFontPadding = false
             background = roundBox(ctx, bgColor, if (radiusDp >= 8f) RADIUS_PILL else radiusDp)
@@ -880,7 +986,7 @@ object UiKit {
                     text = title
                     setTextColor(palette.text)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    typeface = UiKit.font(Typeface.NORMAL)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
@@ -901,7 +1007,7 @@ object UiKit {
                     text = trailingValue
                     setTextColor(palette.accent)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = UiKit.font(Typeface.BOLD)
                     maxLines = 1
                     setPadding(dp(ctx, 6f), 0, dp(ctx, 4f), 0)
                 })
@@ -952,7 +1058,7 @@ object UiKit {
                     text = title
                     setTextColor(palette.text)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    typeface = UiKit.font(Typeface.NORMAL)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
@@ -969,8 +1075,11 @@ object UiKit {
 
             addView(sw, LinearLayout.LayoutParams(dp(ctx, 52f), dp(ctx, 32f)))
 
+            fun describe(on: Boolean) { contentDescription = "$title, ${if (on) "açıq" else "bağlı"}" }
+            describe(checked)
             setOnClickListener {
                 val next = !sw.isChecked
+                describe(next)
                 sw.setChecked(next, animate = true)
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 postDelayed({ onChanged(next) }, 180L)
@@ -998,7 +1107,7 @@ object UiKit {
                 text = "Sil"
                 setTextColor(WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             })
         }
         holder.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -1097,7 +1206,7 @@ object UiKit {
                 text = value
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -1186,7 +1295,7 @@ object UiKit {
             labels.forEachIndexed { i, tv ->
                 val c = if (i == sel) WHITE else palette.textMuted
                 tv.setTextColor(c)
-                tv.typeface = Typeface.create("sans-serif-medium", if (i == sel) Typeface.BOLD else Typeface.NORMAL)
+                tv.typeface = UiKit.font(if (i == sel) Typeface.BOLD else Typeface.NORMAL)
                 icons[i].setTint(c)
             }
         }
@@ -1258,6 +1367,7 @@ object UiKit {
         }
 
         dlg.setContentView(scroll)
+        installFontWalker(scroll)
         dlg.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1365,7 +1475,7 @@ object UiKit {
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 letterSpacing = -0.01f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
@@ -1378,7 +1488,7 @@ object UiKit {
                 text = title
                 setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                typeface = UiKit.font(Typeface.BOLD)
             })
             if (!subtitle.isNullOrBlank()) {
                 addView(TextView(ctx).apply {
@@ -1428,7 +1538,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         })
         label.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = UiKit.font(Typeface.NORMAL)
             setTextColor(0xFFFFFFFF.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1438,7 +1548,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
         })
         action.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = UiKit.font(Typeface.BOLD)
             letterSpacing = 0.02f
             setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f))
             visibility = GONE
