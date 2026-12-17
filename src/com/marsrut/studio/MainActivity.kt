@@ -21,6 +21,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
@@ -41,7 +42,6 @@ import com.marsrut.studio.model.SimState
 import com.marsrut.studio.service.SimForegroundService
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -67,12 +67,19 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         private const val REQ_PICK_RINGTONE = 2006
         private const val REQ_BG_LOCATION = 2007
         private const val REQ_BATTERY_OPT = 2008
-        private const val STATE_FILE_NAME = "workspace.json"
         private const val CRASH_FILE_NAME = "last_crash.txt"
 
+        /** [invalidateUi] parts: the workspace list, or everything on the open map (top bar, FABs, dock, overlays). */
+        private const val UI_LIST = 1
+        private const val UI_MAP = 2
     }
 
     private lateinit var state: AppState
+    private val workspaceStore by lazy { WorkspaceStore(filesDir) { state } }
+    private val uiHandler = Handler(Looper.getMainLooper())
+    /** Parts marked stale by [invalidateUi] and not yet redrawn; [flushUi] is posted while this is non-zero. */
+    private var staleUi = 0
+    private val uiFlushRunnable = Runnable { flushUi() }
     private val undoStacks = mutableMapOf<String, MutableList<UndoEntry>>()
     private var undoSequence = AtomicInteger(0)
 
@@ -283,12 +290,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             unregisterReceiver(simBroadcastReceiver)
         } catch (_: Exception) {
         }
+        uiHandler.removeCallbacks(uiFlushRunnable)
+        // A change made after onPause (a late network result) still gets saved.
+        if (workspaceStore.hasPendingSave) workspaceStore.flush()
         super.onDestroy()
     }
 
     override fun onPause() {
         super.onPause()
-        saveWorkspaceToDisk()
+        workspaceStore.flush()
     }
 
     @Deprecated("Deprecated in Java")
@@ -345,14 +355,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun loadWorkspaceFromDisk(): AppState {
-        val f = File(filesDir, STATE_FILE_NAME)
-        if (f.exists()) {
-            try {
-                val txt = f.readText(StandardCharsets.UTF_8)
-                return AppStateJson.loadAppStateJson(txt)
-            } catch (_: Exception) {
-            }
-        }
+        workspaceStore.load()?.let { return it }
         val starterRoute = RouteOps.createEmptyRoute("Bakı Şəhər Mərkəzi").apply {
             val pts = listOf(
                 RoutePoint(40.3798, 49.8482, id = RouteOps.generateId(1), name = "28 May"),
@@ -376,16 +379,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             profiles = mutableListOf(defaultProf),
             ui = UiConfig()
         )
-    }
-
-    private fun saveWorkspaceToDisk() {
-        try {
-            val json = AppStateJson.serializeAppStateJson(state)
-            val tmp = File(filesDir, "$STATE_FILE_NAME.tmp")
-            FileOutputStream(tmp).use { it.write(json.toByteArray(StandardCharsets.UTF_8)) }
-            tmp.renameTo(File(filesDir, STATE_FILE_NAME))
-        } catch (_: Exception) {
-        }
     }
 
     private fun activeProfile(): ProfileWorkspace {
@@ -539,12 +532,32 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         mapOverlay.addView(bottomDockContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
     }
 
+    /**
+     * After a workspace change: schedule the save, push settings to the engine, and mark what is on
+     * screen for redrawing. Several calls in one event cost one save and one redraw.
+     */
     private fun refreshWorkspaceAndMap() {
-        saveWorkspaceToDisk()
+        workspaceStore.markDirty()
         syncSettingsToEngine(pushIfActive = SimForegroundService.sLiveState.active, syncStepFromProfile = false)
         refreshSimStatusSnapshot()
-        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-        if (mapOpen) {
+        // The list hidden under the open map is redrawn by closeMapOverlay().
+        invalidateUi(if (mapOpen) UI_MAP else UI_LIST)
+    }
+
+    /** Marks [parts] (UI_LIST / UI_MAP) stale; they are redrawn once, after the current event. */
+    private fun invalidateUi(parts: Int) {
+        if (staleUi == 0) uiHandler.post(uiFlushRunnable)
+        staleUi = staleUi or parts
+    }
+
+    /** Redraws the stale parts that are still on screen (the map may have opened or closed since). */
+    private fun flushUi() {
+        val parts = staleUi
+        staleUi = 0
+        if (isDestroyed) return
+        if (!mapOpen) {
+            if (parts and UI_LIST != 0) workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
+        } else if (parts and UI_MAP != 0) {
             renderMapTopAndFabs()
             renderBottomDock()
             syncMapOverlays()
@@ -3310,7 +3323,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             mapCanvas.centerLat, mapCanvas.centerLon,
             onSaveApiKey = { cleanKey ->
                 state.ui.geminiKey = cleanKey
-                saveWorkspaceToDisk()
+                workspaceStore.markDirty()
             },
             onRoutesReady = { result, replaceExisting ->
                 val prof = activeProfile()
@@ -3608,7 +3621,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onSetTextScale(scale: Float) {
         getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putFloat(KEY_TEXT_SCALE, scale).apply()
-        saveWorkspaceToDisk()
+        workspaceStore.flush()
         recreate()
     }
 
@@ -4395,7 +4408,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val nextCount = if (prof.settings.mockRepeatCount == 1) -1 else 1
         prof.settings.mockRepeatCount = nextCount
         prefsStore.setRepeatCount(nextCount)
-        saveWorkspaceToDisk()
+        workspaceStore.markDirty()
         refreshSimStatusSnapshot()
         workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         showToast(
@@ -4631,7 +4644,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
         }
         if (commitToDisk) {
-            saveWorkspaceToDisk()
+            workspaceStore.markDirty()
             refreshSimStatusSnapshot()
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         }
