@@ -12,13 +12,13 @@ Claude works on the route editor: the workspace UI, the map and its bottom dock,
 - the engine groups of the Ayarlar tab (`buildSettingsSegment` in `WorkspaceScreens.kt`)
 - `build.sh`, `AndroidManifest.xml`, `MarsrutStudiyasi.apk`
 
-Leave those files byte-for-byte as they are, renames included. When UI code moves, keep a `@Deprecated` forwarder for the engine caller, like the three at the end of `BakCodec.kt`.
+Leave those files byte-for-byte as they are, renames included. When UI code moves, keep its old name working for the engine caller: a `@Deprecated` forwarder in another file (like the three at the end of `BakCodec.kt`), or a one-line private member inside `MainActivity` (like `activeProfile()` and the permission checks).
 
 ## Where things live
 
 UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engine.
 
-- `MainActivity.kt`: the map overlay and its bottom dock modes (route card, optimal preview, A→B planner, 3-mode editor), undo, file import/export, every `WorkspaceCallbacks` handler.
+- `MainActivity.kt`: the map overlay and its bottom dock modes (route card, optimal preview, A→B planner, 3-mode editor), the map's touch handling, every `WorkspaceCallbacks` handler, and the activity results. It delegates to `MapOverlayBuilder` (what the map draws for the current state), `UndoHistory`, `WorkspaceOps` (active profile and route lookups, first-launch workspace, file import), `SafFiles` (file-picker documents), `AppPermissions` and `DeviceLocation`.
 - `WorkspaceScreens.kt`: top bar, drawer, FAB, `render()`, Ayarlar tab. The other tabs are `LocationsTab`, `RoutesTab` and `FileTab`; they share builders from `WorkspaceKit` and the `LiveControlCard`.
 - Route helpers: `RouteOps`, `RouteGeometry`, `RouteFormat`, `InputParsers`. File formats: `BakCodec` (.bak), `GpxGeoJsonCodec`, `AppStateJson`. `WorkspaceStore` saves `workspace.json`.
 
@@ -44,4 +44,11 @@ The baseline is no output, so any error line is new. A run takes about two minut
 
 ## Committing
 
-Stage files by explicit path, then confirm with `git diff --cached --name-only` that only your files are staged: the maintainer's engine edits sit uncommitted in the same tree. Push each finished stage to `main` without waiting to be asked. End the report with what was type-checked and what still needs a test on the phone.
+Stage files by explicit path, then confirm with `git diff --cached --name-only` that only your files are staged: the maintainer's engine edits sit uncommitted in the same tree. When `MainActivity.kt` is staged, also confirm its engine section is unchanged; this prints nothing when it is:
+
+```bash
+f=src/com/marsrut/studio/MainActivity.kt; m='Root & LSPosed Simulation Engine Controls'
+diff <(git show "HEAD:$f" | sed -n "/$m/,\$p") <(git show ":$f" | sed -n "/$m/,\$p")
+```
+
+Push each finished stage to `main` without waiting to be asked. End the report with what was type-checked and what still needs a test on the phone.

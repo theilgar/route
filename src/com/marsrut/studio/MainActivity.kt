@@ -14,8 +14,6 @@ import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
@@ -23,7 +21,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -3607,13 +3604,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     // ---------------------------------------------------------------------
-    // LocationManager (GPS My Location)
+    // My Location & Permission Results
     // ---------------------------------------------------------------------
 
     private fun requestCurrentLocationAndCenter() {
-        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) {
+        if (!AppPermissions.hasLocation(this)) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
             return
         }
@@ -3651,94 +3646,20 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    private fun isBatteryOptimizationIgnored(): Boolean {
-        if (Build.VERSION.SDK_INT < 23) return true
-        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return true
-        return runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
-    }
+    // The checks live in AppPermissions; these members stay because the engine section calls them.
+    private fun isBatteryOptimizationIgnored(): Boolean = AppPermissions.isBatteryOptimizationIgnored(this)
+    private fun isBgLocationGranted(): Boolean = AppPermissions.isBgLocationGranted(this)
+    private fun isNotifPermissionGranted(): Boolean = AppPermissions.isNotifPermissionGranted(this)
+    private fun requestBatteryOptimizationExempt() = AppPermissions.requestBatteryOptimizationExempt(this, REQ_BATTERY_OPT)
+    private fun openAppBatterySettings() = AppPermissions.openAppBatterySettings(this)
+    private fun requestBackgroundLocationPermission() =
+        AppPermissions.requestBackgroundLocationPermission(this, REQ_ENGINE_LOCATION, REQ_BG_LOCATION)
 
-    private fun isBgLocationGranted(): Boolean {
-        if (Build.VERSION.SDK_INT < 29) return true
-        return checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun isNotifPermissionGranted(): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return true
-        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun requestBatteryOptimizationExempt() {
-        if (Build.VERSION.SDK_INT < 23) return
-        try {
-            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            @Suppress("DEPRECATION")
-            startActivityForResult(i, REQ_BATTERY_OPT)
-        } catch (_: Exception) {
-            openAppBatterySettings()
-        }
-    }
-
-    private fun openAppBatterySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-        } catch (_: Exception) {
-            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-        }
-    }
-
-    private fun requestBackgroundLocationPermission() {
-        if (Build.VERSION.SDK_INT < 29) return
-        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_ENGINE_LOCATION)
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
-            } catch (_: Exception) {
-                openAppBatterySettings()
-            }
-        } else {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
-        }
-    }
-
-    @Suppress("MissingPermission")
     private fun fetchLastOrFreshLocation(center: Boolean = true) {
-        val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
-        val last = listOfNotNull(
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER),
-            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-        ).maxByOrNull { it.time }
-
-        if (last != null) {
-            myLocation = last
-            if (center) mapCanvas.animateTo(last.latitude, last.longitude, maxOf(mapCanvas.zoom, 15.8))
+        DeviceLocation.lastThenFresh(this) { location ->
+            myLocation = location
+            if (center) mapCanvas.animateTo(location.latitude, location.longitude, maxOf(mapCanvas.zoom, 15.8))
             syncMapOverlays()
-        }
-
-        val provider = when {
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-            else -> null
-        }
-        if (provider != null) {
-            try {
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(provider, object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        myLocation = location
-                        if (center) mapCanvas.animateTo(location.latitude, location.longitude, maxOf(mapCanvas.zoom, 15.8))
-                        syncMapOverlays()
-                    }
-                    @Deprecated("Deprecated")
-                    override fun onStatusChanged(p: String?, s: Int, b: Bundle?) {}
-                    override fun onProviderEnabled(p: String) {}
-                    override fun onProviderDisabled(p: String) {}
-                }, Looper.getMainLooper())
-            } catch (_: Exception) {
-            }
         }
     }
 
