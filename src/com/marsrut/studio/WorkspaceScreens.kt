@@ -428,6 +428,15 @@ class WorkspaceScreens(
         val favLocations = simStatus.savedLocations
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
         val structKey = buildString {
+            if (currentTab >= 2) {
+                // Fayl / Ayarlar show many more fields; key on all of them except the values that
+                // change on every tick (position, speed, progress, steps), which they don't show.
+                append(simStatus.copy(lat = 0.0, lon = 0.0, speedMs = 0f, routeDoneM = 0.0, routeTotalM = 0.0,
+                    stepTotal = 0L, savedLocations = emptyList()).hashCode()).append('|')
+                append(state.ui.hashCode()).append('|').append(prof.settings.hashCode()).append('|')
+                append(prof.lastBakName).append('|').append(prof.lastBakUri).append('|')
+                append(cb.currentTextScale()).append('|').append(discoveredGeminiModels.hashCode()).append('|')
+            }
             append(currentTab).append('|').append(topInsetPx).append('|').append(bottomInsetPx).append('|')
             append(state.ui.theme).append('|').append(prof.id).append('|')
             // UI prefs that change list/settings rendering without changing the theme name.
@@ -472,8 +481,11 @@ class WorkspaceScreens(
             append(simStatus.overlayGranted)
         }
 
-        if (structKey == lastRenderStructureKey && currentTab <= 1) {
-            updateLiveCommandCenterTelemetry(state, palette, prof, simStatus)
+        // Nothing on screen changed (status broadcasts arrive many times a second while the
+        // engine runs): only refresh the live numbers. Rebuilding here made Ayarlar/Fayl flicker
+        // and jump, because those tabs used to be torn down and rebuilt on every broadcast.
+        if (structKey == lastRenderStructureKey) {
+            if (currentTab <= 1) updateLiveCommandCenterTelemetry(state, palette, prof, simStatus)
             return
         }
         lastRenderStructureKey = structKey
