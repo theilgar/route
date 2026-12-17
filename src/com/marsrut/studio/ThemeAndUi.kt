@@ -978,6 +978,37 @@ object UiKit {
         }
     }
 
+    /** Compact metric tile: tinted icon, bold value, muted caption. */
+    fun makeStatTile(ctx: Context, palette: ThemePalette, icon: AppIcon, value: String, caption: String, tint: Int = palette.accent): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBox(ctx, palette.cardElevated, RADIUS_MD, palette.border, 1f)
+            setPadding(dp(ctx, 11f), dp(ctx, 10f), dp(ctx, 11f), dp(ctx, 10f))
+            addView(FrameLayout(ctx).apply {
+                background = roundBox(ctx, withAlpha(tint, 0x26), 9f)
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
+                }, FrameLayout.LayoutParams(dp(ctx, 15f), dp(ctx, 15f), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(ctx, 26f), dp(ctx, 26f)).apply { bottomMargin = dp(ctx, 8f) })
+            addView(TextView(ctx).apply {
+                text = value
+                setTextColor(palette.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            addView(TextView(ctx).apply {
+                text = caption
+                setTextColor(palette.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                maxLines = 1
+                setPadding(0, dp(ctx, 3f), 0, 0)
+            })
+        }
+    }
+
     /** One entry of [showActionSheet]. */
     data class SheetAction(
         val icon: AppIcon,
@@ -1253,56 +1284,103 @@ object UiKit {
     }
 }
 
-/** Floating animated non-blocking banner toast displayed cleanly above content. */
+/**
+ * Floating animated non-blocking banner toast displayed cleanly above content.
+ * With an action ("Geri al") it stays longer and shows a tappable accent label.
+ */
 class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
+    private val pill = LinearLayout(ctx)
+    private val icon = ImageView(ctx)
     private val label = TextView(ctx)
-    private val hideRunnable = Runnable {
-        animate().alpha(0f).translationY(-UiKit.dpF(ctx, 12f)).setDuration(200).withEndAction {
-            visibility = GONE
-        }.start()
-    }
+    private val action = TextView(ctx)
+    private val hideRunnable = Runnable { hide() }
 
     init {
         visibility = GONE
         alpha = 0f
         elevation = UiKit.dpF(ctx, 10f)
-        // Room for the label's drop shadow so it is not clipped at the overlay edge.
+        // Room for the pill's drop shadow so it is not clipped at the overlay edge.
         val shadowPad = UiKit.dp(ctx, 8f)
         setPadding(shadowPad, shadowPad, shadowPad, shadowPad)
         clipToPadding = false
+
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.gravity = Gravity.CENTER_VERTICAL
+        pill.setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f))
+        pill.addView(icon, LinearLayout.LayoutParams(UiKit.dp(ctx, 16f), UiKit.dp(ctx, 16f)).apply {
+            marginEnd = UiKit.dp(ctx, 8f)
+        })
         label.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-            setPadding(UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f), UiKit.dp(ctx, 16f), UiKit.dp(ctx, 9f))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
         }
-        addView(label, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        pill.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            weight = 1f
+        })
+        action.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.02f
+            setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f))
+            visibility = GONE
+            isClickable = true
+        }
+        pill.addView(action)
+        addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 
-    fun show(message: String, palette: ThemePalette, isError: Boolean = false, durationMs: Long = 2600L) {
+    private fun hide() {
+        animate().alpha(0f).translationY(-UiKit.dpF(context, 12f)).setDuration(200).withEndAction {
+            visibility = GONE
+        }.start()
+    }
+
+    fun show(
+        message: String,
+        palette: ThemePalette,
+        isError: Boolean = false,
+        durationMs: Long = 2600L,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null
+    ) {
         removeCallbacks(hideRunnable)
-        // Theme-aware inverse surface so the banner stays clearly visible in BOTH
-        // light and dark mode (previously a near-black fill vanished against the dark bg).
+        // Theme-aware inverse surface so the banner stays clearly visible in BOTH light and dark mode.
         val fill = when {
             isError -> palette.danger
             palette.isDark -> 0xFF1F2A44.toInt()
             else -> 0xFF1E293B.toInt()
         }
         val stroke = if (isError) palette.danger else 0x33FFFFFF
+        pill.background = UiKit.roundBox(context, fill, UiKit.RADIUS_PILL, stroke, 1f)
+        UiKit.applyShadow(pill, if (isError) palette.danger else 0xFF000000.toInt(), 8f)
+        icon.setImageDrawable(VectorIconDrawable(
+            if (isError) AppIcon.CLOSE else if (actionLabel != null) AppIcon.TRASH else AppIcon.CHECK,
+            if (isError) 0xFFFFFFFF.toInt() else palette.accent, 2.4f
+        ))
         label.text = message
-        label.background = UiKit.roundBox(context, fill, 999f, stroke, 1f)
-        // Leading status icon: check for success/info, close mark for errors.
-        val icSz = UiKit.dp(context, 16f)
-        val ic = VectorIconDrawable(if (isError) AppIcon.CLOSE else AppIcon.CHECK,
-            if (isError) 0xFFFFFFFF.toInt() else palette.accent, 2.4f).apply { setBounds(0, 0, icSz, icSz) }
-        label.setCompoundDrawablesRelative(ic, null, null, null)
-        label.compoundDrawablePadding = UiKit.dp(context, 8f)
-        UiKit.applyShadow(label, if (isError) palette.danger else 0xFF000000.toInt(), 8f)
+
+        if (actionLabel != null && onAction != null) {
+            action.text = actionLabel.uppercase(java.util.Locale("az"))
+            action.setTextColor(if (isError) 0xFFFFFFFF.toInt() else UiKit.shade(palette.accent, 0.25f))
+            action.visibility = VISIBLE
+            action.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                removeCallbacks(hideRunnable)
+                hide()
+                onAction()
+            }
+        } else {
+            action.visibility = GONE
+            action.setOnClickListener(null)
+        }
+
         visibility = VISIBLE
         translationY = -UiKit.dpF(context, 14f)
         animate().alpha(1f).translationY(0f).setInterpolator(DecelerateInterpolator()).setDuration(180).start()
-        postDelayed(hideRunnable, durationMs)
+        postDelayed(hideRunnable, if (actionLabel != null) maxOf(durationMs, 5000L) else durationMs)
     }
 }
 

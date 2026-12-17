@@ -407,6 +407,15 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
+    /** Toast with a "Geri al" action that reverts the last undo snapshot of [routeId]. */
+    private fun showUndoToast(msg: String, routeId: String) {
+        runOnUiThread {
+            toastOverlay.show(msg, ThemePalette.of(state.ui.theme), actionLabel = "Geri al") {
+                performStepUndo(routeId)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------
     // UI Hierarchy Construction
     // ---------------------------------------------------------------------
@@ -855,11 +864,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             })
-            addView(TextView(this@MainActivity).apply {
-                text = "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə"
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            })
+            if (cardCollapsed) {
+                addView(TextView(this@MainActivity).apply {
+                    text = "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə"
+                    setTextColor(palette.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                })
+            }
         }
         head.addView(titleCol)
         if (isActive) {
@@ -874,6 +885,19 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         box.addView(head)
 
         if (cardCollapsed) return
+
+        // Route metrics as three equal tiles
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val gap = UiKit.dp(this, 8f)
+        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.ROUTES, BakCodec.formatDistance(distM), "Məsafə"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
+        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.PLAY, "~${BakCodec.formatDuration(durS)}", "Təxmini müddət", palette.info),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
+        stats.addView(UiKit.makeStatTile(this, palette, AppIcon.POINTS, "${route.points.size}", "Nöqtə", palette.purple),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = UiKit.dp(this@MainActivity, 12f)
+        })
 
         // Live Simulation Engine Banner when active or Joystick visible
         if (simStatus.active || simStatus.joystickVisible) {
@@ -3363,15 +3387,18 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         selectedVertexIdx = -1
         BakCodec.syncRouteEndpoints(route)
         refreshWorkspaceAndMap()
+        showUndoToast("Nöqtə #${idx + 1} silindi", route.id)
     }
 
     private fun truncateRouteAfter(route: RouteModel, idx: Int) {
         if (idx < 1 || idx >= route.points.lastIndex) return
+        val removed = route.points.lastIndex - idx
         pushUndo(route)
         route.points = route.points.subList(0, idx + 1).toMutableList()
         selectedVertexIdx = idx
         BakCodec.syncRouteEndpoints(route)
         refreshWorkspaceAndMap()
+        showUndoToast("$removed nöqtə kəsildi", route.id)
     }
 
     // ---------------------------------------------------------------------
