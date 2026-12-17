@@ -72,7 +72,8 @@ internal class WorkspaceKit(private val ctx: Context, private val cb: WorkspaceC
         totalCount: Int,
         onToggleAll: () -> Unit,
         onDeleteSelected: () -> Unit,
-        singleActions: List<BatchQuickAction>
+        singleActions: List<BatchQuickAction>,
+        multiActions: List<BatchQuickAction> = emptyList()
     ): LinearLayout {
         val batchOuter = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -105,17 +106,22 @@ internal class WorkspaceKit(private val ctx: Context, private val cb: WorkspaceC
         }
         batchOuter.addView(topBatchRow)
 
-        if (selectedCount == 1 && singleActions.isNotEmpty()) {
-            val singleRow = LinearLayout(ctx).apply {
+        val rowActions = when {
+            selectedCount == 1 -> singleActions
+            selectedCount > 1 -> multiActions
+            else -> emptyList()
+        }
+        if (rowActions.isNotEmpty()) {
+            val actionRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8f), 0, 0)
             }
-            singleActions.forEachIndexed { idx, act ->
+            rowActions.forEachIndexed { idx, act ->
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < singleActions.lastIndex) marginEnd = dp(6f)
+                    if (idx < rowActions.lastIndex) marginEnd = dp(6f)
                 }
-                singleRow.addView(
+                actionRow.addView(
                     UiKit.makeChipButton(
                         ctx, palette, act.label, act.icon,
                         act.bgColor, act.textColor, act.borderColor,
@@ -124,7 +130,7 @@ internal class WorkspaceKit(private val ctx: Context, private val cb: WorkspaceC
                     lp
                 )
             }
-            batchOuter.addView(singleRow)
+            batchOuter.addView(actionRow)
         }
         return batchOuter
     }

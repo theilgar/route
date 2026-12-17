@@ -17,6 +17,8 @@ enum class RouteToolAction {
     NORMALIZE_WAYPOINTS,
     OPEN_GOOGLE_MAPS,
     OPEN_WAZE,
+    EXPORT_GPX,
+    EXPORT_GEOJSON,
     RENAME
 }
 
@@ -275,6 +277,8 @@ object DialogViews {
             Triple(RouteToolAction.JITTER, AppIcon.BOLT, "Təbii GPS titrəyişi əlavə et" to "Təxmini ±2.5 m təbii sapma əlavə edir"),
             Triple(RouteToolAction.NORMALIZE_WAYPOINTS, AppIcon.CHECK, "Dayancaqları yenidən çıxar" to "Yoldakı dönüş nöqtələrindən dayancaqlar yaradır"),
             Triple(RouteToolAction.RENAME, AppIcon.EDIT, "Marşrut adını dəyiş" to "Siyahıdakı başlığı yeniləyir"),
+            Triple(RouteToolAction.EXPORT_GPX, AppIcon.SAVE, "GPX kimi ixrac et" to "Bu marşrutu .gpx faylı kimi saxla"),
+            Triple(RouteToolAction.EXPORT_GEOJSON, AppIcon.SAVE, "GeoJSON kimi ixrac et" to "Bu marşrutu .geojson faylı kimi saxla"),
             Triple(RouteToolAction.OPEN_GOOGLE_MAPS, AppIcon.EXTERNAL, "Google Maps-də aç" to "Xarici naviqasiyada yoxlayın"),
             Triple(RouteToolAction.OPEN_WAZE, AppIcon.EXTERNAL, "Waze-də aç" to "Son nöqtəyə Waze naviqasiyası")
         )

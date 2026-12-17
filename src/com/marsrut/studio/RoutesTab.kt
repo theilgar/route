@@ -85,7 +85,14 @@ internal class RoutesTab(
                         tabHost.rerender(state)
                     },
                     onDeleteSelected = { cb.onDeleteBatch(selection.keys.toList()) },
-                    singleActions = singleActions
+                    singleActions = singleActions,
+                    multiActions = if (selection.keys.size >= 2) listOf(
+                        BatchQuickAction("Birləşdir", AppIcon.BRANCH, palette.accentSoft, palette.accent, palette.accent) {
+                            val orderedIds = prof.routes.filter { selection.keys.contains(it.id) }.map { it.id }
+                            selection.exit()
+                            cb.onMergeSelectedRoutes(orderedIds)
+                        }
+                    ) else emptyList()
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(10f)

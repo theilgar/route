@@ -61,6 +61,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         private const val REQ_PICK_RINGTONE = 2006
         private const val REQ_BG_LOCATION = 2007
         private const val REQ_BATTERY_OPT = 2008
+        private const val REQ_SAVE_GPX = 1003
+        private const val REQ_SAVE_GEOJSON = 1004
+        private const val REQ_SAVE_WORKSPACE_JSON = 1005
+        private const val REQ_OPEN_WORKSPACE_JSON = 1006
         private const val CRASH_FILE_NAME = "last_crash.txt"
 
         /** [invalidateUi] parts: the workspace list, or everything on the open map (top bar, FABs, dock, overlays). */
@@ -80,6 +84,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private val navPlanTask = LatestTask { !isDestroyed }
     private val moveAToBTask = LatestTask { !isDestroyed }
     private val geminiVerifyTask = LatestTask { !isDestroyed }
+    private val mergeRoutesTask = LatestTask { !isDestroyed }
     private val undo = UndoHistory()
     private var undoSequence = AtomicInteger(0)
 
@@ -2412,9 +2417,98 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.RENAME -> onRenameRoute(route.id)
+                RouteToolAction.EXPORT_GPX -> startRouteExport(route, gpx = true)
+                RouteToolAction.EXPORT_GEOJSON -> startRouteExport(route, gpx = false)
                 RouteToolAction.OPEN_GOOGLE_MAPS -> openExternalNavigation(route, waze = false)
                 RouteToolAction.OPEN_WAZE -> openExternalNavigation(route, waze = true)
             }
+        }
+    }
+
+    private fun startExportDocument(text: String, suggestedName: String, mime: String, requestCode: Int) {
+        pendingExportText = text
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
+        }
+        try {
+            startActivityForResult(i, requestCode)
+        } catch (e: Exception) {
+            showToast("Fayl seçicisi açılmadı: ${e.message}", isError = true)
+        }
+    }
+
+    private fun startRoutesExport(routes: List<RouteModel>, baseName: String, gpx: Boolean) {
+        val cleanBase = baseName.trim().ifBlank { "marsrut" }
+            .replace(Regex("[\\\\/:*?\"<>|]+"), "_")
+        try {
+            if (gpx) {
+                startExportDocument(GpxGeoJsonCodec.buildGpx(routes), "$cleanBase.gpx", "application/gpx+xml", REQ_SAVE_GPX)
+            } else {
+                startExportDocument(GpxGeoJsonCodec.buildGeoJson(routes), "$cleanBase.geojson", "application/geo+json", REQ_SAVE_GEOJSON)
+            }
+        } catch (e: Exception) {
+            showToast(e.message ?: "İxrac edilə bilmədi", isError = true)
+        }
+    }
+
+    private fun startRouteExport(route: RouteModel, gpx: Boolean) {
+        val safeName = route.name.trim().ifBlank { "marsrut" }
+            .replace(Regex("[\\\\/:*?\"<>|]+"), "_")
+        startRoutesExport(listOf(route), safeName, gpx)
+    }
+
+    override fun onMergeSelectedRoutes(selectedIds: List<String>) {
+        val prof = activeProfile()
+        val chosen = prof.routes.filter { selectedIds.contains(it.id) }
+        if (chosen.size < 2) {
+            showToast("Birləşdirmək üçün ən azı 2 marşrut seçin", isError = true)
+            return
+        }
+        val snapshots = chosen.map { RouteOps.cloneRoute(it) }
+        val profileId = prof.id
+        val routeEngine = state.ui.routeEngine
+        val googleKey = state.ui.googleRoutesKey
+        showToast("${snapshots.size} marşrut birləşdirilir...")
+        mergeRoutesTask.launch({
+            val bridges = mutableListOf<List<RouteWaypoint>>()
+            for (i in 0 until snapshots.size - 1) {
+                val a = snapshots[i].points.lastOrNull() ?: snapshots[i].endPoint
+                val b = snapshots[i + 1].points.firstOrNull() ?: snapshots[i + 1].startPoint
+                val gap = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                if (gap <= 3.0 || !a.latitude.isFinite() || !b.latitude.isFinite()) {
+                    bridges.add(emptyList())
+                } else {
+                    val bridge = try {
+                        NetworkEngines.computeQuickRoute(
+                            listOf(RouteWaypoint(a.latitude, a.longitude), RouteWaypoint(b.latitude, b.longitude)),
+                            TransportProfile.CAR, googleKey, routeEngine
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    bridges.add(bridge)
+                }
+            }
+            bridges
+        }, recover = { _ -> emptyList() }) { bridges ->
+            val currentProf = state.profiles.firstOrNull { it.id == profileId } ?: return@launch
+            val stillThere = snapshots.mapNotNull { snap -> currentProf.routes.firstOrNull { it.id == snap.id } }
+            if (stillThere.size < 2) {
+                showToast("Marşrutlar dəyişdi, birləşdirmə ləğv edildi", isError = true)
+                return@launch
+            }
+            val merged = RouteOps.mergeRoutes(stillThere, bridges)
+            val insertAt = currentProf.routes.withIndex()
+                .filter { selectedIds.contains(it.value.id) }
+                .minOfOrNull { it.index } ?: 0
+            currentProf.routes.removeAll { selectedIds.contains(it.id) }
+            currentProf.routes.add(insertAt.coerceIn(0, currentProf.routes.size), merged)
+            currentProf.activeRouteId = merged.id
+            currentProf.selectedRouteId = merged.id
+            refreshWorkspaceAndMap()
+            showToast("${stillThere.size} marşrut birləşdirildi: ${merged.name}")
         }
     }
 
@@ -2471,6 +2565,44 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             putExtra(Intent.EXTRA_TITLE, suggested)
         }
         startActivityForResult(i, REQ_SAVE_FILE)
+    }
+
+    override fun onExportGpx() {
+        val prof = activeProfile()
+        if (prof.routes.isEmpty()) {
+            showToast("İxrac üçün marşrut yoxdur", isError = true)
+            return
+        }
+        val base = prof.lastBakName.removeSuffix(".bak").ifBlank { BakCodec.suggestedBakFilename(prof.name).removeSuffix(".bak") }
+        startRoutesExport(prof.routes, base, gpx = true)
+    }
+
+    override fun onExportGeoJson() {
+        val prof = activeProfile()
+        if (prof.routes.isEmpty()) {
+            showToast("İxrac üçün marşrut yoxdur", isError = true)
+            return
+        }
+        val base = prof.lastBakName.removeSuffix(".bak").ifBlank { BakCodec.suggestedBakFilename(prof.name).removeSuffix(".bak") }
+        startRoutesExport(prof.routes, base, gpx = false)
+    }
+
+    override fun onExportWorkspaceBackup() {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(java.util.Date())
+        startExportDocument(
+            AppStateJson.serializeAppStateJson(state),
+            "marsrut-backup-$stamp.json",
+            "application/json",
+            REQ_SAVE_WORKSPACE_JSON
+        )
+    }
+
+    override fun onImportWorkspaceBackup() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(i, REQ_OPEN_WORKSPACE_JSON)
     }
 
     override fun onSelectRouteEngine(engine: String) {
@@ -2680,16 +2812,56 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 DialogViews.showImportChoiceDialog(this, palette, bundle, activeProfile().name) { mode ->
                     applyImportedBundle(bundle, mode)
                 }
+            } else if (requestCode == REQ_OPEN_WORKSPACE_JSON) {
+                SafFiles.keepAccess(contentResolver, uri)
+                val text = SafFiles.readText(contentResolver, uri)
+                if (text.isBlank()) {
+                    showToast("Ehtiyat faylı boşdur", isError = true)
+                    return
+                }
+                val validBackup = runCatching {
+                    val root = org.json.JSONObject(text)
+                    val arr = root.optJSONArray("profiles")
+                    arr != null && arr.length() > 0
+                }.getOrDefault(false)
+                if (!validBackup) {
+                    showToast("Bu fayl Marşrut Studiyası ehtiyat nüsxəsi deyil", isError = true)
+                    return
+                }
+                val restored = AppStateJson.loadAppStateJson(text)
+                if (restored.profiles.isEmpty()) {
+                    showToast("Ehtiyat faylında profil tapılmadı", isError = true)
+                    return
+                }
+                val routeCount = restored.profiles.sumOf { it.routes.size }
+                UiKit.showConfirmDialog(
+                    this, palette,
+                    "Ehtiyat nüsxəsini bərpa et?",
+                    "Mövcud profillər, marşrutlar və ayarlar fayldakılarla əvəzlənəcək (${restored.profiles.size} profil, $routeCount marşrut).",
+                    "Bərpa et", true
+                ) {
+                    state = restored
+                    undo.clear()
+                    mergeRoutesTask.cancel()
+                    try {
+                        syncSettingsToEngine(pushIfActive = SimForegroundService.sLiveState.active, syncStepFromProfile = true)
+                    } catch (_: Exception) {}
+                    refreshWorkspaceAndMap()
+                    showToast("Ehtiyat nüsxəsi bərpa edildi: ${restored.profiles.size} profil")
+                }
             } else if (requestCode == REQ_SAVE_FILE) {
                 SafFiles.keepAccess(contentResolver, uri)
                 SafFiles.writeBytes(contentResolver, uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
                 val savedName = SafFiles.displayName(contentResolver, uri)
-                if (requestCode == REQ_SAVE_FILE) {
-                    activeProfile().lastBakUri = uri.toString()
-                    if (savedName.isNotBlank()) activeProfile().lastBakName = savedName
-                }
+                activeProfile().lastBakUri = uri.toString()
+                if (savedName.isNotBlank()) activeProfile().lastBakName = savedName
                 showToast("$savedName saxlanıldı!")
                 refreshWorkspaceAndMap()
+            } else if (requestCode == REQ_SAVE_GPX || requestCode == REQ_SAVE_GEOJSON || requestCode == REQ_SAVE_WORKSPACE_JSON) {
+                SafFiles.keepAccess(contentResolver, uri)
+                SafFiles.writeBytes(contentResolver, uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
+                val savedName = SafFiles.displayName(contentResolver, uri)
+                showToast("$savedName ixrac edildi!")
             }
         } catch (e: Exception) {
             showToast("Fayl xətası: ${e.message}", isError = true)

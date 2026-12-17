@@ -47,6 +47,7 @@ class WorkspaceScreens(
             this@WorkspaceScreens.openRouteCreateHub(palette, prof)
     }
     private val kit = WorkspaceKit(ctx, cb)
+    private val settingsExtras = SettingsExtras(ctx, cb, kit)
     private val liveCard = LiveControlCard(ctx, cb) { currentTab }
     private val locationsTab = LocationsTab(ctx, cb, kit, liveCard, tabHost)
     private val routesTab = RoutesTab(ctx, cb, kit, liveCard, tabHost)
@@ -698,8 +699,17 @@ class WorkspaceScreens(
 
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
         buildSettingsSegment(state, prof, palette, simStatus)
+        settingsExtras.render(settingsBody, palette, simStatus) {
+            lastRenderStructureKey = ""
+            render(state, lastUndoCounts, lastSimStatus)
+        }
 
-        settingsBody.addView(UiKit.makeText(ctx, "Marşrut Studiyası v2.3.0 · Native ptrace & LSPosed Mühərriki", TextSize.CAPTION, palette.textMuted).apply {
+        val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { null }
+        settingsBody.addView(UiKit.makeText(
+            ctx,
+            "Marşrut Studiyası" + (if (ver.isNullOrBlank()) "" else " v$ver") + " · Native ptrace & LSPosed Mühərriki",
+            TextSize.CAPTION, palette.textMuted
+        ).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(10f), 0, 0)
         })

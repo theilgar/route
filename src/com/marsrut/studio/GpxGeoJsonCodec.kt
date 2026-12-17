@@ -7,7 +7,7 @@ import org.xml.sax.InputSource
 import java.io.StringReader
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** Imports routes from GPX (tracks, routes, waypoints) and GeoJSON (LineString / MultiLineString features). */
+/** Imports and exports routes as GPX (tracks) and GeoJSON (LineString features). */
 object GpxGeoJsonCodec {
 
     fun parseGpxText(xmlText: String, fallbackName: String = "GPX"): MutableList<RouteModel> {
@@ -128,5 +128,84 @@ object GpxGeoJsonCodec {
         }
         if (routes.isEmpty()) throw IllegalArgumentException("GeoJSON daxilində LineString marşrut tapılmadı.")
         return routes
+    }
+
+    private fun xmlEscape(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(ch)
+            }
+        }
+    }
+
+    /** Serializes [routes] as GPX 1.1 tracks; empty routes are skipped. */
+    fun buildGpx(routes: List<RouteModel>, creator: String = "Marsrut Studiyasi"): String {
+        val usable = routes.filter { it.points.isNotEmpty() }
+        require(usable.isNotEmpty()) { "İxrac üçün ən azı bir nöqtəli marşrut lazımdır." }
+        return buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+            append("<gpx version=\"1.1\" creator=\"")
+            append(xmlEscape(creator))
+            append("\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+            usable.forEachIndexed { idx, route ->
+                append("  <trk>\n")
+                append("    <name>").append(xmlEscape(route.name.ifBlank { "Marşrut ${idx + 1}" })).append("</name>\n")
+                append("    <trkseg>\n")
+                for (p in route.points) {
+                    if (!p.latitude.isFinite() || !p.longitude.isFinite()) continue
+                    append("      <trkpt lat=\"").append(p.latitude).append("\" lon=\"").append(p.longitude).append("\">")
+                    if (p.altitude.isFinite()) {
+                        append("<ele>").append(p.altitude).append("</ele>")
+                    }
+                    if (p.name.isNotBlank()) {
+                        append("<desc>").append(xmlEscape(p.name)).append("</desc>")
+                    }
+                    append("</trkpt>\n")
+                }
+                append("    </trkseg>\n")
+                append("  </trk>\n")
+            }
+            append("</gpx>\n")
+        }
+    }
+
+    /** Serializes [routes] as a GeoJSON FeatureCollection of LineString features. */
+    fun buildGeoJson(routes: List<RouteModel>): String {
+        val usable = routes.filter { it.points.isNotEmpty() }
+        require(usable.isNotEmpty()) { "İxrac üçün ən azı bir nöqtəli marşrut lazımdır." }
+        val features = JSONArray()
+        for (route in usable) {
+            val coords = JSONArray()
+            for (p in route.points) {
+                if (!p.latitude.isFinite() || !p.longitude.isFinite()) continue
+                val pair = JSONArray().put(p.longitude).put(p.latitude)
+                if (p.altitude.isFinite() && p.altitude != 0.0) pair.put(p.altitude)
+                coords.put(pair)
+            }
+            if (coords.length() < 2) continue
+            val props = JSONObject()
+                .put("name", route.name)
+                .put("points", route.points.size)
+                .put("distance_m", RouteGeometry.routeDistanceMeters(route))
+            if (route.color != 0) props.put("color", route.color)
+            features.put(JSONObject().apply {
+                put("type", "Feature")
+                put("properties", props)
+                put("geometry", JSONObject().apply {
+                    put("type", "LineString")
+                    put("coordinates", coords)
+                })
+            })
+        }
+        require(features.length() > 0) { "İxrac üçün ən azı iki nöqtəli marşrut lazımdır." }
+        return JSONObject().apply {
+            put("type", "FeatureCollection")
+            put("features", features)
+        }.toString(2)
     }
 }

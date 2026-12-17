@@ -81,4 +81,59 @@ object RouteOps {
         copy.endPoint = copy.points.lastOrNull()?.copy() ?: oldStart
         return syncRouteEndpoints(copy)
     }
+
+    /**
+     * Joins routes end-to-end into one new route. [bridges] supplies the connector coordinates
+     * between consecutive routes (list index 0 bridges route 0 to route 1, and so on); a missing or
+     * empty bridge just joins the two endpoints. Nearby duplicate points are collapsed.
+     */
+    fun mergeRoutes(
+        routes: List<RouteModel>,
+        bridges: List<List<RouteWaypoint>> = emptyList(),
+        name: String? = null,
+        existingId: String? = null
+    ): RouteModel {
+        require(routes.isNotEmpty()) { "Birləşdirmək üçün marşrut lazımdır." }
+        val mergedId = existingId?.takeIf { it.isNotBlank() } ?: generateId()
+        val pts = mutableListOf<RoutePoint>()
+        fun addUnique(lat: Double, lon: Double, alt: Double = 0.0, name: String = "", stick: Int = 0) {
+            if (!lat.isFinite() || !lon.isFinite()) return
+            val last = pts.lastOrNull()
+            if (last != null && RouteGeometry.haversineMeters(last.latitude, last.longitude, lat, lon) < 0.5) return
+            val p = RoutePoint(
+                latitude = lat,
+                longitude = lon,
+                altitude = if (alt.isFinite()) alt else 0.0,
+                id = "$mergedId-${pts.size}",
+                name = name,
+                stickTime = stick
+            )
+            pts.add(p)
+        }
+        routes.forEachIndexed { idx, route ->
+            if (idx > 0) {
+                for (wp in bridges.getOrNull(idx - 1).orEmpty()) {
+                    addUnique(wp.latitude, wp.longitude, name = wp.name, stick = wp.stickTime)
+                }
+            }
+            val src = if (route.points.isNotEmpty()) route.points else listOf(route.startPoint)
+            for (p in src) addUnique(p.latitude, p.longitude, p.altitude, p.name, p.stickTime)
+        }
+        val first = routes.first()
+        val mergedName = name?.takeIf { it.isNotBlank() }
+            ?: routes.joinToString(" + ") { it.name }.take(80)
+        val firstPt = pts.firstOrNull() ?: RoutePoint(40.4093, 49.8671, id = mergedId)
+        val lastPt = pts.lastOrNull() ?: firstPt
+        return RouteModel(
+            id = mergedId,
+            name = mergedName,
+            stability = first.stability,
+            stickTime = first.stickTime,
+            startPoint = firstPt.copyPoint(mergedId),
+            endPoint = lastPt.copyPoint(mergedId),
+            points = pts,
+            waypoints = null,
+            color = first.color
+        ).also { syncRouteEndpoints(it) }
+    }
 }
