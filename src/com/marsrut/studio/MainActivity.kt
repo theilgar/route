@@ -24,7 +24,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -40,7 +39,6 @@ import com.marsrut.studio.ipc.RootHelper
 import com.marsrut.studio.ipc.SystemBridge
 import com.marsrut.studio.model.SimState
 import com.marsrut.studio.service.SimForegroundService
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -241,7 +239,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         installCrashRecorder()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
-        state = loadWorkspaceFromDisk()
+        state = workspaceStore.load() ?: WorkspaceOps.starterState()
         applyThemePrefs()
         prefsStore = PrefsStore(this)
         SimForegroundService.ensureNotificationChannels(this)
@@ -363,45 +361,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // Workspace Persistence
     // ---------------------------------------------------------------------
 
-    private fun loadWorkspaceFromDisk(): AppState {
-        workspaceStore.load()?.let { return it }
-        val starterRoute = RouteOps.createEmptyRoute("Bakı Şəhər Mərkəzi").apply {
-            val pts = listOf(
-                RoutePoint(40.3798, 49.8482, id = RouteOps.generateId(1), name = "28 May"),
-                RoutePoint(40.4005, 49.8528, id = RouteOps.generateId(2), name = "Gənclik"),
-                RoutePoint(40.4126, 49.8551, id = RouteOps.generateId(3), name = "Nərimanov")
-            )
-            points = pts.toMutableList()
-            waypoints = pts.map { RouteWaypoint(it.latitude, it.longitude, it.name) }.toMutableList()
-            RouteOps.syncRouteEndpoints(this)
-        }
-        val defaultProf = ProfileWorkspace(
-            id = RouteOps.generateId(),
-            name = "Əsas Profil",
-            routes = mutableListOf(starterRoute),
-            activeRouteId = starterRoute.id,
-            selectedRouteId = starterRoute.id
-        )
-        return AppState(
-            version = 2,
-            activeProfileId = defaultProf.id,
-            profiles = mutableListOf(defaultProf),
-            ui = UiConfig()
-        )
-    }
-
-    private fun activeProfile(): ProfileWorkspace {
-        return state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
-    }
-
-    private fun selectedRoute(): RouteModel? {
-        val prof = activeProfile()
-        return prof.routes.firstOrNull { it.id == prof.selectedRouteId }
-            ?: prof.routes.firstOrNull { it.id == prof.activeRouteId }
-            ?: prof.routes.firstOrNull()
-    }
-
-    private fun findRoute(routeId: String): RouteModel? = activeProfile().routes.firstOrNull { it.id == routeId }
+    // Kept as members because the engine section calls them.
+    private fun activeProfile(): ProfileWorkspace = WorkspaceOps.activeProfile(state)
+    private fun selectedRoute(): RouteModel? = WorkspaceOps.selectedRoute(activeProfile())
+    private fun findRoute(routeId: String): RouteModel? = WorkspaceOps.findRoute(activeProfile(), routeId)
 
     private fun buildUndoCountsMap(): Map<String, Int> = undo.counts()
 
@@ -3383,7 +3346,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         pendingExportText = BakCodec.buildBakText(prof)
         try {
             val uri = Uri.parse(prof.lastBakUri)
-            writeBytesToUri(uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
+            SafFiles.writeBytes(contentResolver, uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
             showToast("${prof.lastBakName} yeniləndi!")
         } catch (e: Exception) {
             onSaveAsBakFile()
@@ -3581,7 +3544,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     val resolved = runCatching {
                         RingtoneManager.getRingtone(this, pickedUri)?.getTitle(this)
                     }.getOrNull()?.trim().orEmpty()
-                    val disp = runCatching { queryDisplayName(pickedUri) }.getOrNull().orEmpty()
+                    val disp = runCatching { SafFiles.displayName(contentResolver, pickedUri) }.getOrNull().orEmpty()
                     title = resolved.ifBlank { disp.ifBlank { "Sistem Səsi" } }
                 }
             }
@@ -3598,19 +3561,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         try {
             if (requestCode == REQ_OPEN_FILE) {
-                try {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                } catch (_: Exception) {
-                }
-                val text = readTextFromUri(uri)
-                val name = queryDisplayName(uri)
-                val bundle = when {
-                    name.endsWith(".gpx", true) || text.trimStart().startsWith("<") ->
-                        ImportedBundle("routes", name, uri.toString(), GpxGeoJsonCodec.parseGpxText(text, name))
-                    name.endsWith(".geojson", true) || text.contains("\"FeatureCollection\"") ->
-                        ImportedBundle("routes", name, uri.toString(), GpxGeoJsonCodec.parseGeoJsonText(text, name))
-                    else -> BakCodec.parseBakText(text, name, uri.toString())
-                }
+                SafFiles.keepAccess(contentResolver, uri)
+                val text = SafFiles.readText(contentResolver, uri)
+                val name = SafFiles.displayName(contentResolver, uri)
+                val bundle = WorkspaceOps.parseRouteFile(text, name, uri.toString())
                 if (bundle.routes.isEmpty()) {
                     showToast("Faylda etibarlı marşrut tapılmadı", isError = true)
                     return
@@ -3619,12 +3573,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     applyImportedBundle(bundle, mode)
                 }
             } else if (requestCode == REQ_SAVE_FILE) {
-                try {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                } catch (_: Exception) {
-                }
-                writeBytesToUri(uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
-                val savedName = queryDisplayName(uri)
+                SafFiles.keepAccess(contentResolver, uri)
+                SafFiles.writeBytes(contentResolver, uri, pendingExportText.toByteArray(StandardCharsets.UTF_8))
+                val savedName = SafFiles.displayName(contentResolver, uri)
                 if (requestCode == REQ_SAVE_FILE) {
                     activeProfile().lastBakUri = uri.toString()
                     if (savedName.isNotBlank()) activeProfile().lastBakName = savedName
@@ -3638,47 +3589,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun applyImportedBundle(bundle: ImportedBundle, mode: ImportMode) {
-        when (mode) {
-            ImportMode.NEW_PROFILE -> {
-                val baseTitle = bundle.fileName.substringBeforeLast('.').ifBlank { "İdxal Profili" }
-                val np = ProfileWorkspace(
-                    id = RouteOps.generateId(),
-                    name = baseTitle,
-                    header = bundle.header,
-                    settings = bundle.settings,
-                    extraData = bundle.extraData,
-                    extraRouteKeys = bundle.extraRouteKeys,
-                    routes = bundle.routes,
-                    activeRouteId = bundle.activeRouteId ?: bundle.routes.firstOrNull()?.id,
-                    selectedRouteId = bundle.routes.firstOrNull()?.id,
-                    lastBakName = bundle.fileName,
-                    lastBakUri = if (bundle.kind == "bak") bundle.uriStr else ""
-                )
-                state.profiles.add(np)
-                state.activeProfileId = np.id
-            }
-            ImportMode.APPEND_CURRENT -> {
-                val prof = activeProfile()
-                for (r in bundle.routes) prof.routes.add(r)
-                prof.selectedRouteId = bundle.routes.firstOrNull()?.id
-                if (prof.activeRouteId == null) prof.activeRouteId = prof.selectedRouteId
-            }
-            ImportMode.REPLACE_CURRENT -> {
-                val prof = activeProfile()
-                prof.routes = bundle.routes
-                if (bundle.kind == "bak") {
-                    prof.header = bundle.header
-                    prof.settings = bundle.settings
-                    prof.extraData = bundle.extraData
-                    prof.extraRouteKeys = bundle.extraRouteKeys
-                    prof.lastBakName = bundle.fileName
-                    prof.lastBakUri = bundle.uriStr
-                }
-                prof.activeRouteId = bundle.activeRouteId ?: bundle.routes.firstOrNull()?.id
-                prof.selectedRouteId = prof.activeRouteId
-                undo.clear()
-            }
-        }
+        WorkspaceOps.applyImport(state, bundle, mode)
+        // The replaced routes take their undo snapshots with them.
+        if (mode == ImportMode.REPLACE_CURRENT) undo.clear()
         if (bundle.kind == "bak") {
             val prof = activeProfile()
             simState.stepEnabled = prof.settings.isMockStep
@@ -3688,31 +3601,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         showToast("${bundle.routes.size} marşrut əlavə edildi")
         refreshWorkspaceAndMap()
         if (mapOpen) fitCameraToSelectedRoute(animate = true)
-    }
-
-    private fun readTextFromUri(uri: Uri): String {
-        contentResolver.openInputStream(uri)?.use { stream ->
-            val buf = ByteArrayOutputStream()
-            val arr = ByteArray(16384)
-            var n: Int
-            while (stream.read(arr).also { n = it } != -1) buf.write(arr, 0, n)
-            return buf.toString(StandardCharsets.UTF_8.name())
-        }
-        return ""
-    }
-
-    private fun writeBytesToUri(uri: Uri, bytes: ByteArray) {
-        contentResolver.openOutputStream(uri, "wt")?.use { out ->
-            out.write(bytes)
-            out.flush()
-        } ?: throw IllegalStateException("Fayla yazmaq mümkün olmadı")
-    }
-
-    private fun queryDisplayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) return c.getString(0) ?: ""
-        }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "data.bak"
     }
 
     // ---------------------------------------------------------------------

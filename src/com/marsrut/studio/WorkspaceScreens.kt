@@ -316,7 +316,7 @@ class WorkspaceScreens(
         rootView.setBackgroundColor(palette.bg)
 
         val favLocations = simStatus.savedLocations
-        val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
+        val prof = WorkspaceOps.activeProfile(state)
         val structKey = buildString {
             if (currentTab >= 2) {
                 // Fayl / Ayarlar show many more fields; key on all of them except the values that
@@ -431,7 +431,7 @@ class WorkspaceScreens(
                 cb.onOpenAddPointA()
                 return@setOnClickListener
             }
-            val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
+            val prof = WorkspaceOps.activeProfile(state)
             openRouteCreateHub(palette, prof)
         }
     }

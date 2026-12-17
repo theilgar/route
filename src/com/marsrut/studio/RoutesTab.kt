@@ -29,7 +29,7 @@ internal class RoutesTab(
     fun render(state: AppState, palette: ThemePalette, undoCounts: Map<String, Int>, simStatus: SimUiStatus) {
         kit.resetTabBody(body, tabHost.bottomInsetPx)
 
-        val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
+        val prof = WorkspaceOps.activeProfile(state)
         selection.retain(prof.routes.map { it.id }.toSet())
 
         val curLat = if (simStatus.active) simStatus.lat else simStatus.fixedALat
