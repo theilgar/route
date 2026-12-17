@@ -98,7 +98,9 @@ data class UiConfig(
     /** Android 12+: take the accent color from the wallpaper (Material You). */
     var dynamicColor: Boolean = false,
     /** Display order of the route list: manual | name | distance | points. */
-    var routeSort: String = "manual"
+    var routeSort: String = "manual",
+    /** Ids of one-time hints the user has dismissed. */
+    var tipsSeen: MutableSet<String> = mutableSetOf()
 )
 
 /** Top-level persisted application workspace (version 2 multi-profile schema). */

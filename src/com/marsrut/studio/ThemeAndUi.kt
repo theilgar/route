@@ -1229,6 +1229,41 @@ object UiKit {
         }
     }
 
+    /** Dismissible one-time hint card: tinted icon, title, body, close button. */
+    fun makeTipCard(ctx: Context, palette: ThemePalette, icon: AppIcon, title: String, body: String, onDismiss: () -> Unit): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            background = roundBox(ctx, withAlpha(palette.info, 0x1A), RADIUS_MD + 2f, withAlpha(palette.info, 0x40), 1f)
+            setPadding(dp(ctx, 12f), dp(ctx, 12f), dp(ctx, 6f), dp(ctx, 12f))
+            addView(FrameLayout(ctx).apply {
+                background = roundBox(ctx, withAlpha(palette.info, 0x2E), 10f)
+                addView(ImageView(ctx).apply {
+                    setImageDrawable(VectorIconDrawable(icon, palette.info, 2.1f))
+                }, FrameLayout.LayoutParams(dp(ctx, 17f), dp(ctx, 17f), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(ctx, 32f), dp(ctx, 32f)).apply { marginEnd = dp(ctx, 11f) })
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = title
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    typeface = UiKit.font(Typeface.BOLD)
+                })
+                addView(TextView(ctx).apply {
+                    text = body
+                    setTextColor(palette.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setLineSpacing(0f, 1.12f)
+                    setPadding(0, dp(ctx, 2f), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(makeCircleIconButton(ctx, palette, AppIcon.CLOSE, 30f, 0, palette.textMuted, 0) {
+                animate().alpha(0f).translationX(dpF(ctx, 24f)).setDuration(160L).withEndAction { onDismiss() }.start()
+            })
+        }
+    }
+
     /** Compact metric tile: tinted icon, bold value, muted caption. */
     fun makeStatTile(ctx: Context, palette: ThemePalette, icon: AppIcon, value: String, caption: String, tint: Int = palette.accent): LinearLayout {
         return LinearLayout(ctx).apply {

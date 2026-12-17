@@ -44,6 +44,9 @@ interface WorkspaceCallbacks {
     fun onSetFollowSystemTheme(enabled: Boolean)
     fun onSetDynamicColor(enabled: Boolean)
     fun onSetRouteSort(mode: String)
+    fun onDismissTip(id: String)
+    fun onSetTextScale(scale: Float)
+    fun currentTextScale(): Float
     fun onSelectMapProvider(provider: String)
     fun onSelectMapLayer(layerMode: String)
 
@@ -100,6 +103,8 @@ class WorkspaceScreens(
     // not on every re-render (batch toggles, telemetry ticks, typing).
     private var lastAnimatedRouteIds: List<String>? = null
     private var lastAnimatedLocKeys: List<String>? = null
+
+    private val TEXT_SCALES = listOf(0.9f to "Kiçik", 1.0f to "Normal", 1.15f to "Böyük", 1.3f to "Çox böyük")
 
     private val ROUTE_SORTS = listOf(
         Triple("manual", "Əlavə sırası", "Marşrutların yaradıldığı və ya idxal olunduğu sıra"),
@@ -404,6 +409,7 @@ class WorkspaceScreens(
             append(state.ui.theme).append('|').append(prof.id).append('|')
             // UI prefs that change list/settings rendering without changing the theme name.
             append(state.ui.followSystem).append('|').append(state.ui.dynamicColor).append('|')
+            append(state.ui.tipsSeen.size).append('|')
             append(ThemePalette.of(state.ui.theme).accent).append('|').append(state.ui.routeSort).append('|')
             append(prof.routes.sumOf { it.color * 31 + it.id.hashCode() }).append('|').append(prof.routes.size >= 3).append('|')
             append(prof.name).append('|').append(prof.routes.size).append('|')
@@ -1865,6 +1871,23 @@ class WorkspaceScreens(
             return
         }
 
+        // One-time hints, shown above the list until dismissed.
+        if (q.isEmpty() && !batchMode) {
+            val tip = when {
+                "swipe_delete" !in state.ui.tipsSeen -> Triple("swipe_delete", "Sürüşdürüb silin",
+                    "Marşrut kartını sola çəkin. Səhvən silsəniz, \"Geri al\" ilə qaytarın.")
+                "long_select" !in state.ui.tipsSeen && filtered.size >= 2 -> Triple("long_select", "Çoxlu seçim",
+                    "Karta uzun basın: bir neçə marşrutu birlikdə seçib idarə edin.")
+                else -> null
+            }
+            if (tip != null) {
+                host.addView(UiKit.makeTipCard(ctx, palette, AppIcon.SPARKLES, tip.second, tip.third) { cb.onDismissTip(tip.first) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = UiKit.dp(ctx, 10f)
+                    })
+            }
+        }
+
         val added = ArrayList<View>()
         for (route in filtered) {
             val isActive = route.id == prof.activeRouteId
@@ -2216,6 +2239,17 @@ class WorkspaceScreens(
                     cb.onToggleTheme(if (on) "dark" else "light")
                 })
             }
+            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+            val scale = cb.currentTextScale()
+            val scaleName = TEXT_SCALES.firstOrNull { kotlin.math.abs(it.first - scale) < 0.01f }?.second ?: "Normal"
+            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.EDIT, "Mətn ölçüsü", "Bütün tətbiqdə yazıların ölçüsü", scaleName, palette.accent) {
+                UiKit.showActionSheet(ctx, palette, "Mətn ölçüsü", "Seçimdən sonra ekran yenidən yüklənir",
+                    TEXT_SCALES.map { (v, label) ->
+                        val sel = kotlin.math.abs(v - scale) < 0.01f
+                        UiKit.SheetAction(if (sel) AppIcon.CHECK else AppIcon.EDIT, label, "${(v * 100).toInt()}%",
+                            if (sel) palette.accent else palette.textMuted) { if (!sel) cb.onSetTextScale(v) }
+                    })
+            })
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 grp.addView(UiKit.makeDivider(ctx, palette, 2f))
                 grp.addView(UiKit.makeToggleRow(

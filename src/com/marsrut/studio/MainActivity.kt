@@ -56,6 +56,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     companion object {
         private const val REQ_OPEN_FILE = 1001
+        private const val UI_PREFS = "ui_prefs"
+        private const val KEY_TEXT_SCALE = "text_scale"
         private const val REQ_SAVE_FILE = 1002
         private const val REQ_LOCATION = 2001
         private const val REQ_ENGINE_LOCATION = 2002
@@ -3816,6 +3818,35 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val before = state.ui.theme
         applyThemePrefs()
         if (state.ui.theme != before) onToggleTheme(state.ui.theme) else refreshWorkspaceAndMap()
+    }
+
+    override fun onDismissTip(id: String) {
+        state.ui.tipsSeen.add(id)
+        refreshWorkspaceAndMap()
+    }
+
+    // Text size lives in SharedPreferences because it must be known in attachBaseContext,
+    // before the workspace state is loaded.
+    override fun currentTextScale(): Float = getSharedPreferences(UI_PREFS, MODE_PRIVATE).getFloat(KEY_TEXT_SCALE, 1f)
+
+    override fun onSetTextScale(scale: Float) {
+        getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putFloat(KEY_TEXT_SCALE, scale).apply()
+        saveWorkspaceToDisk()
+        recreate()
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        val scale = newBase.getSharedPreferences(UI_PREFS, MODE_PRIVATE).getFloat(KEY_TEXT_SCALE, 1f)
+        if (kotlin.math.abs(scale - 1f) < 0.01f) {
+            super.attachBaseContext(newBase)
+            return
+        }
+        super.attachBaseContext(newBase)
+        // Override only fontScale (other fields stay undefined), so it survives the
+        // uiMode/orientation changes this activity handles itself.
+        applyOverrideConfiguration(android.content.res.Configuration().apply {
+            fontScale = newBase.resources.configuration.fontScale * scale
+        })
     }
 
     override fun onSetRouteSort(mode: String) {
