@@ -155,6 +155,9 @@ data class ThemePalette(
     }
 }
 
+/** The app's type scale: every text size in the UI comes from here. */
+enum class TextSize(val sp: Float) { MICRO(11f), CAPTION(12f), SMALL(13f), BODY(14f), LARGE(15f), TITLE(16f), HEADLINE(18f) }
+
 /** Semantic crisp vector icon catalog (zero emojis anywhere in UI). */
 enum class AppIcon {
     ROUTES,
@@ -974,11 +977,7 @@ object UiKit {
         textColor: Int,
         radiusDp: Float = 8f
     ): TextView {
-        return TextView(ctx).apply {
-            text = textStr
-            setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = UiKit.font(Typeface.BOLD)
+        return UiKit.makeText(ctx, textStr, TextSize.MICRO, textColor, bold = true).apply {
             letterSpacing = 0.03f
             includeFontPadding = false
             // White badge text needs a fill dark enough to read (bright accents in the dark theme).
@@ -1047,44 +1046,13 @@ object UiKit {
             isClickable = true
             isFocusable = true
 
-            val badge = FrameLayout(ctx).apply {
-                background = roundBox(ctx, withAlpha(iconTint, 0x26), 12f, withAlpha(iconTint, 0x33), 1f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, iconTint, 2.0f))
-                }, FrameLayout.LayoutParams(dp(ctx, 19f), dp(ctx, 19f), Gravity.CENTER))
-            }
-            addView(badge, LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
+            addView(makeIconTile(ctx, palette, icon, iconTint, 19f, 12f),
+                LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
 
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(TextView(ctx).apply {
-                    text = title
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    typeface = UiKit.font(Typeface.NORMAL)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                if (subtitle.isNotBlank()) {
-                    addView(TextView(ctx).apply {
-                        text = subtitle
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                        setLineSpacing(0f, 1.08f)
-                    })
-                }
-            }
-            addView(col)
+            addView(makeRowText(ctx, palette, title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
             if (trailingValue.isNotBlank()) {
-                addView(TextView(ctx).apply {
-                    text = trailingValue
-                    setTextColor(palette.accent)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = UiKit.font(Typeface.BOLD)
+                addView(UiKit.makeText(ctx, trailingValue, TextSize.CAPTION, palette.accent, bold = true).apply {
                     maxLines = 1
                     setPadding(dp(ctx, 6f), 0, dp(ctx, 4f), 0)
                 })
@@ -1121,34 +1089,11 @@ object UiKit {
             isClickable = true
             isFocusable = true
 
-            val badge = FrameLayout(ctx).apply {
-                background = roundBox(ctx, withAlpha(iconTint, 0x26), 12f, withAlpha(iconTint, 0x33), 1f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, iconTint, 2.0f))
-                }, FrameLayout.LayoutParams(dp(ctx, 19f), dp(ctx, 19f), Gravity.CENTER))
-            }
-            addView(badge, LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
+            addView(makeIconTile(ctx, palette, icon, iconTint, 19f, 12f),
+                LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply { marginEnd = dp(ctx, 13f) })
 
-            addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(ctx).apply {
-                    text = title
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    typeface = UiKit.font(Typeface.NORMAL)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                if (subtitle.isNotBlank()) {
-                    addView(TextView(ctx).apply {
-                        text = subtitle
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-                }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 10f) })
+            addView(makeRowText(ctx, palette, title, subtitle),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 10f) })
 
             addView(sw, LinearLayout.LayoutParams(dp(ctx, 52f), dp(ctx, 32f)))
 
@@ -1180,12 +1125,7 @@ object UiKit {
             addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.TRASH, WHITE, 2.2f))
             }, LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)).apply { marginEnd = dp(ctx, 7f) })
-            addView(TextView(ctx).apply {
-                text = "Sil"
-                setTextColor(WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = UiKit.font(Typeface.BOLD)
-            })
+            addView(UiKit.makeText(ctx, "Sil", TextSize.BODY, WHITE, bold = true))
         }
         holder.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         holder.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1291,24 +1231,12 @@ object UiKit {
             gravity = Gravity.TOP
             background = roundBox(ctx, withAlpha(palette.info, 0x1A), RADIUS_MD + 2f, withAlpha(palette.info, 0x40), 1f)
             setPadding(dp(ctx, 12f), dp(ctx, 12f), dp(ctx, 6f), dp(ctx, 12f))
-            addView(FrameLayout(ctx).apply {
-                background = roundBox(ctx, withAlpha(palette.info, 0x2E), 10f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, palette.info, 2.1f))
-                }, FrameLayout.LayoutParams(dp(ctx, 17f), dp(ctx, 17f), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(ctx, 32f), dp(ctx, 32f)).apply { marginEnd = dp(ctx, 11f) })
+            addView(makeIconTile(ctx, palette, icon, palette.info, 17f, 10f),
+                LinearLayout.LayoutParams(dp(ctx, 32f), dp(ctx, 32f)).apply { marginEnd = dp(ctx, 11f) })
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(TextView(ctx).apply {
-                    text = title
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = UiKit.font(Typeface.BOLD)
-                })
-                addView(TextView(ctx).apply {
-                    text = body
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                addView(UiKit.makeText(ctx, title, TextSize.BODY, palette.text, bold = true))
+                addView(UiKit.makeText(ctx, body, TextSize.SMALL, palette.textMuted).apply {
                     setLineSpacing(0f, 1.12f)
                     setPadding(0, dp(ctx, 2f), 0, 0)
                 })
@@ -1319,31 +1247,74 @@ object UiKit {
         }
     }
 
+    /** A TextView in the app's type scale. [maxLines] > 0 also ends cut-off text with "…". */
+    fun makeText(ctx: Context, value: CharSequence?, size: TextSize, color: Int, bold: Boolean = false, maxLines: Int = 0): TextView =
+        TextView(ctx).apply {
+            if (value != null) text = value
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size.sp)
+            if (bold) typeface = UiKit.font(Typeface.BOLD)
+            if (maxLines > 0) {
+                this.maxLines = maxLines
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+
+    /** Same as [makeText] for text that is set afterwards. */
+    fun makeText(ctx: Context, size: TextSize, color: Int, bold: Boolean = false, maxLines: Int = 0): TextView =
+        makeText(ctx, null, size, color, bold, maxLines)
+
+    /** Looks of [makeIconTile]. */
+    enum class TileStyle { SOFT, SOLID, NEUTRAL }
+
+    /**
+     * Rounded tile with a centered icon; the caller sizes it through its LayoutParams.
+     * SOFT: tinted fill with a faint tinted outline. SOLID: gradient fill (darkened until a white
+     * icon reads) with a white icon. NEUTRAL: card fill with the border color, tinted icon.
+     */
+    fun makeIconTile(
+        ctx: Context,
+        palette: ThemePalette,
+        icon: AppIcon,
+        tint: Int,
+        iconDp: Float,
+        radiusDp: Float = RADIUS_MD,
+        style: TileStyle = TileStyle.SOFT
+    ): FrameLayout = FrameLayout(ctx).apply {
+        background = when (style) {
+            TileStyle.SOFT -> roundBox(ctx, withAlpha(tint, 0x26), radiusDp, withAlpha(tint, 0x40), 1f)
+            TileStyle.SOLID -> gradientBox(ctx, readableUnderWhite(tint, 3.0), radiusDp)
+            TileStyle.NEUTRAL -> roundBox(ctx, palette.cardElevated, radiusDp, palette.border, 1f)
+        }
+        addView(ImageView(ctx).apply {
+            setImageDrawable(VectorIconDrawable(icon, if (style == TileStyle.SOLID) WHITE else tint, 2.1f))
+        }, FrameLayout.LayoutParams(dp(ctx, iconDp), dp(ctx, iconDp), Gravity.CENTER))
+    }
+
+    /** Title (15sp medium, one line) and optional muted subtitle (up to 2 lines) of a list row. */
+    private fun makeRowText(ctx: Context, palette: ThemePalette, title: String, subtitle: String): LinearLayout =
+        LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeText(ctx, title, TextSize.LARGE, palette.text, maxLines = 1).apply {
+                typeface = UiKit.font(Typeface.NORMAL)
+            })
+            if (subtitle.isNotBlank()) addView(makeText(ctx, subtitle, TextSize.CAPTION, palette.textMuted, maxLines = 2).apply {
+                setLineSpacing(0f, 1.08f)
+            })
+        }
+
     /** Compact metric tile: tinted icon, bold value, muted caption. */
     fun makeStatTile(ctx: Context, palette: ThemePalette, icon: AppIcon, value: String, caption: String, tint: Int = palette.accent): LinearLayout {
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBox(ctx, palette.cardElevated, RADIUS_MD, palette.border, 1f)
             setPadding(dp(ctx, 11f), dp(ctx, 10f), dp(ctx, 11f), dp(ctx, 10f))
-            addView(FrameLayout(ctx).apply {
-                background = roundBox(ctx, withAlpha(tint, 0x26), 9f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
-                }, FrameLayout.LayoutParams(dp(ctx, 15f), dp(ctx, 15f), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(ctx, 26f), dp(ctx, 26f)).apply { bottomMargin = dp(ctx, 8f) })
-            addView(TextView(ctx).apply {
-                text = value
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = UiKit.font(Typeface.BOLD)
+            addView(makeIconTile(ctx, palette, icon, tint, 15f, 9f),
+                LinearLayout.LayoutParams(dp(ctx, 26f), dp(ctx, 26f)).apply { bottomMargin = dp(ctx, 8f) })
+            addView(UiKit.makeText(ctx, value, TextSize.LARGE, palette.text, bold = true, maxLines = 1).apply {
                 includeFontPadding = false
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
             })
-            addView(TextView(ctx).apply {
-                text = caption
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            addView(UiKit.makeText(ctx, caption, TextSize.MICRO, palette.textMuted).apply {
                 maxLines = 1
                 setPadding(0, dp(ctx, 3f), 0, 0)
             })
@@ -1391,10 +1362,7 @@ object UiKit {
                             setImageDrawable(VectorIconDrawable(AppIcon.CHECK, WHITE, 3f))
                         }, FrameLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f), Gravity.CENTER))
                     }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)))
-                    addView(TextView(ctx).apply {
-                        text = name
-                        setTextColor(if (sel) palette.text else palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    addView(UiKit.makeText(ctx, name, TextSize.MICRO, if (sel) palette.text else palette.textMuted).apply {
                         setPadding(0, dp(ctx, 5f), 0, 0)
                     })
                     setOnClickListener {
@@ -1739,10 +1707,7 @@ object UiKit {
         box.addView(makeDialogTitle(ctx, palette,
             if (danger) AppIcon.TRASH else AppIcon.CHECK,
             if (danger) palette.danger else palette.accent, title))
-        box.addView(TextView(ctx).apply {
-            text = message
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        box.addView(UiKit.makeText(ctx, message, TextSize.BODY, palette.textMuted).apply {
             setLineSpacing(0f, 1.15f)
             setPadding(dp(ctx, 57f), dp(ctx, 2f), 0, dp(ctx, 18f))
         })
@@ -1784,12 +1749,8 @@ object UiKit {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             if (icon != null) {
-                addView(FrameLayout(ctx).apply {
-                    background = roundBox(ctx, withAlpha(tint, 0x26), RADIUS_MD, withAlpha(tint, 0x40), 1f)
-                    addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(icon, tint, 2.1f))
-                    }, FrameLayout.LayoutParams(dp(ctx, 22f), dp(ctx, 22f), Gravity.CENTER))
-                }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 13f) })
+                addView(makeIconTile(ctx, palette, icon, tint, 22f),
+                    LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 13f) })
             }
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1802,10 +1763,7 @@ object UiKit {
                     ellipsize = TextUtils.TruncateAt.END
                 })
                 if (!subtitle.isNullOrBlank()) {
-                    addView(TextView(ctx).apply {
-                        text = subtitle
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    addView(UiKit.makeText(ctx, subtitle, TextSize.CAPTION, palette.textMuted).apply {
                         setPadding(0, dp(ctx, 3f), 0, 0)
                     })
                 }
@@ -1814,10 +1772,7 @@ object UiKit {
     }
 
     /** Shared muted field caption used above inputs inside modals. */
-    fun makeFieldLabel(ctx: Context, palette: ThemePalette, txt: String): TextView = TextView(ctx).apply {
-        text = txt
-        setTextColor(palette.textMuted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+    fun makeFieldLabel(ctx: Context, palette: ThemePalette, txt: String): TextView = UiKit.makeText(ctx, txt, TextSize.CAPTION, palette.textMuted).apply {
         setPadding(dp(ctx, 2f), dp(ctx, 8f), 0, dp(ctx, 4f))
     }
 }

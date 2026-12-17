@@ -770,28 +770,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
-            addView(FrameLayout(this@MainActivity).apply {
-                background = UiKit.roundBox(this@MainActivity, palette.accentSoft, UiKit.RADIUS_SM)
-                addView(ImageView(this@MainActivity).apply {
-                    setImageDrawable(VectorIconDrawable(AppIcon.PIN, palette.accent, 2.0f))
-                }, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) })
+            addView(UiKit.makeIconTile(this@MainActivity, palette, AppIcon.PIN, palette.accent, 18f, UiKit.RADIUS_SM),
+                LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) })
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = item.shortName.ifBlank { item.title }
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = UiKit.font(Typeface.BOLD)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                if (item.title.isNotBlank() && item.title != item.shortName) addView(TextView(this@MainActivity).apply {
-                    text = item.title
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
+                addView(UiKit.makeText(this@MainActivity, item.shortName.ifBlank { item.title }, TextSize.BODY, palette.text, bold = true, maxLines = 1))
+                if (item.title.isNotBlank() && item.title != item.shortName) addView(UiKit.makeText(this@MainActivity, item.title, TextSize.CAPTION, palette.textMuted, maxLines = 1).apply {
                     setPadding(0, dp(2f), 0, 0)
                 })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -874,10 +858,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             optPreview.active && route != null -> buildOptimalPreviewContent(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
             else -> {
-                card.addView(TextView(this).apply {
-                    text = "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun"
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                card.addView(UiKit.makeText(this, "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun", TextSize.SMALL, palette.textMuted).apply {
                     setPadding(0, 0, 0, dp(10f))
                 })
                 val emptyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -931,20 +912,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(TextView(this@MainActivity).apply {
-                text = route.name
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                typeface = UiKit.font(Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
+            addView(UiKit.makeText(this@MainActivity, route.name, TextSize.TITLE, palette.text, bold = true, maxLines = 1))
             if (cardCollapsed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə"
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                })
+                addView(UiKit.makeText(this@MainActivity, "${BakCodec.formatDistance(distM)} · ~${BakCodec.formatDuration(durS)} · ${route.points.size} nöqtə", TextSize.SMALL, palette.textMuted))
             }
         }
         head.addView(titleCol)
@@ -1093,19 +1063,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             val col = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(TextView(this@MainActivity).apply {
-                    text = engineTag + if (simStatus.routePaused) " (Fasilədə)" else if (simStatus.active) " · İŞLƏYİR" else ""
-                    setTextColor(palette.accent)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = UiKit.font(Typeface.BOLD)
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = subtitle
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
+                addView(UiKit.makeText(this@MainActivity, engineTag + if (simStatus.routePaused) " (Fasilədə)" else if (simStatus.active) " · İŞLƏYİR" else "", TextSize.CAPTION, palette.accent, bold = true))
+                addView(UiKit.makeText(this@MainActivity, subtitle, TextSize.CAPTION, palette.text, maxLines = 1))
             }
             addView(col)
             if (simStatus.routePlaying) {
@@ -1181,11 +1140,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun buildOptimalPreviewContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
         val hdr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        hdr.addView(TextView(this).apply {
-            text = "Optimal Marşrut Seçimi"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = UiKit.font(Typeface.BOLD)
+        hdr.addView(UiKit.makeText(this, "Optimal Marşrut Seçimi", TextSize.TITLE, palette.text, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         hdr.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 10f, 6f, 12f) {
@@ -1214,17 +1169,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         // Candidate cards
         val origDist = BakCodec.routeDistanceMeters(route)
         if (optPreview.loading) {
-            box.addView(TextView(this).apply {
-                text = "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır..."
-                setTextColor(palette.info)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            box.addView(UiKit.makeText(this, "OSRM, Valhalla və seçilmiş mühərriklərdən yollar hesablanır...", TextSize.SMALL, palette.info).apply {
                 setPadding(0, dp(10f), 0, dp(8f))
             })
         } else if (optPreview.candidates.isEmpty()) {
-            box.addView(TextView(this).apply {
-                text = "Alternativ tapılmadı. İnternet bağlantısını və ya strategiyanı yoxlayın."
-                setTextColor(palette.danger)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            box.addView(UiKit.makeText(this, "Alternativ tapılmadı. İnternet bağlantısını və ya strategiyanı yoxlayın.", TextSize.SMALL, palette.danger).apply {
                 setPadding(0, dp(10f), 0, dp(8f))
             })
         } else {
@@ -1763,19 +1712,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8f)
             }
-            addView(TextView(this@MainActivity).apply {
-                text = "Yeni Sabit A Nöqtəsi"
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = UiKit.font(Typeface.BOLD)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın"
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
+            addView(UiKit.makeText(this@MainActivity, "Yeni Sabit A Nöqtəsi", TextSize.LARGE, palette.text, bold = true))
+            addView(UiKit.makeText(this@MainActivity, "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın", TextSize.CAPTION, palette.textMuted, maxLines = 1))
         }
         hdr.addView(titleCol)
         hdr.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 9f, 5f, 11.5f) {
@@ -1790,17 +1728,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             background = UiKit.roundBox(this@MainActivity, if (picked != null) palette.accentSoft else palette.cardElevated, 11f, if (picked != null) palette.accent else palette.border, 0.9f)
             setPadding(dp(10f), dp(7f), dp(8f), dp(7f))
         }
-        statusRow.addView(TextView(this).apply {
+        statusRow.addView(UiKit.makeText(this, TextSize.CAPTION, if (picked != null) palette.accent else palette.textMuted, bold = true, maxLines = 1).apply {
             text = if (picked != null) {
                 "Seçilmiş: %.5f, %.5f".format(Locale.US, picked.latitude, picked.longitude)
             } else {
                 "Məkan seçilməyib — xəritəyə toxunun"
             }
-            setTextColor(if (picked != null) palette.accent else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6f)
             }
@@ -1886,21 +1819,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(TextView(this@MainActivity).apply {
-                text = "Sabit A → B Ünvana Get"
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = UiKit.font(Typeface.BOLD)
-            })
+            addView(UiKit.makeText(this@MainActivity, "Sabit A → B Ünvana Get", TextSize.LARGE, palette.text, bold = true))
             if (cardCollapsed) {
                 val bTxt = navPlan.pointB?.name?.ifBlank { "B" } ?: "B seçilməyib"
-                addView(TextView(this@MainActivity).apply {
-                    text = "${navPlan.pointA?.name ?: "A"} → $bTxt"
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                })
+                addView(UiKit.makeText(this@MainActivity, "${navPlan.pointA?.name ?: "A"} → $bTxt", TextSize.CAPTION, palette.textMuted, maxLines = 1))
             }
         }
         hdr.addView(titleCol)
@@ -1944,13 +1866,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 background = UiKit.roundBox(this@MainActivity, if (isA) palette.accentSoft else palette.dangerSoft, 10f)
                 setPadding(dp(10f), dp(5f), dp(6f), dp(5f))
             }
-            bannerRow.addView(TextView(this).apply {
-                text = "$targetName üçün xəritəyə toxun və ya axtar"
-                setTextColor(pickClr)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.font(Typeface.BOLD)
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+            bannerRow.addView(UiKit.makeText(this, "$targetName üçün xəritəyə toxun və ya axtar", TextSize.CAPTION, pickClr, bold = true, maxLines = 1).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             if (!isSimpleAdd) {
@@ -2178,10 +2094,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         // Route Candidates strip when A and B are set
         if (navPlan.pointA != null && navPlan.pointB != null) {
             if (navPlan.loading) {
-                box.addView(TextView(this).apply {
-                    text = "A → B yolu hesablanır..."
-                    setTextColor(palette.info)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                box.addView(UiKit.makeText(this, "A → B yolu hesablanır...", TextSize.CAPTION, palette.info).apply {
                     setPadding(0, dp(3f), 0, dp(5f))
                 })
             } else if (navPlan.candidates.isNotEmpty()) {
@@ -2309,12 +2222,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topRow.addView(TextView(this).apply {
-            text = "Redaktor"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = UiKit.font(Typeface.BOLD)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(UiKit.makeText(this, "Redaktor", TextSize.TITLE, palette.text, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         topRow.addView(UiKit.makeChipButton(
             this, palette, if (undoCnt > 0) "Geri al ($undoCnt)" else "Geri al", AppIcon.UNDO,
@@ -2372,10 +2280,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         profRow.addView(pInner)
         box.addView(profRow)
 
-        box.addView(TextView(this).apply {
-            text = "Xəritəyə toxunaraq dayancaq artırın, markerləri və '+' tutacaqları sürüşdürün (${routeWaypoints.size} dayancaq)"
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        box.addView(UiKit.makeText(this, "Xəritəyə toxunaraq dayancaq artırın, markerləri və '+' tutacaqları sürüşdürün (${routeWaypoints.size} dayancaq)", TextSize.CAPTION, palette.textMuted).apply {
             setPadding(0, dp(7f), 0, dp(7f))
         })
 
@@ -2398,14 +2303,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun buildVertexEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
         val total = route.points.size
-        box.addView(TextView(this).apply {
+        box.addView(UiKit.makeText(this, TextSize.SMALL, palette.textMuted).apply {
             text = if (selectedVertexIdx in 0 until total) {
                 "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${BakCodec.formatDistance(BakCodec.routeDistanceMeters(route))})"
             } else {
                 "Qırmızı nöqtəyə toxunun və ya sürüşdürün. Yaxınlaşdırıb (zoom) '+' ilə ara nöqtə artırın."
             }
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, 0, 0, dp(8f))
         })
 
@@ -2516,10 +2419,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
                 val goRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4f), 0, 0) }
-                goRow.addView(TextView(this@MainActivity).apply {
-                    text = "Aralıq: ${BakCodec.formatDistance(spanDist)} · sonra yuxarıdan üsul seçin"
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                goRow.addView(UiKit.makeText(this@MainActivity, "Aralıq: ${BakCodec.formatDistance(spanDist)} · sonra yuxarıdan üsul seçin", TextSize.CAPTION, palette.textMuted).apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 box.addView(goRow)
@@ -2538,10 +2438,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 pRow.addView(pIn)
                 box.addView(pRow)
 
-                box.addView(TextView(this).apply {
-                    text = if (shortcut.loading) "Yeni parça hesablanır..." else "Xəritəyə toxunaraq 1 → 2 arasına ara nöqtələr (${shortcut.viaPoints.size}) qoyun"
-                    setTextColor(if (shortcut.loading) palette.info else palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                box.addView(UiKit.makeText(this, if (shortcut.loading) "Yeni parça hesablanır..." else "Xəritəyə toxunaraq 1 → 2 arasına ara nöqtələr (${shortcut.viaPoints.size}) qoyun", TextSize.CAPTION, if (shortcut.loading) palette.info else palette.textMuted).apply {
                     setPadding(0, dp(7f), 0, dp(7f))
                 })
 
@@ -2592,17 +2489,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 box.addView(sRow)
 
                 if (shortcut.loading) {
-                    box.addView(TextView(this).apply {
-                        text = "Alternativ qısa yollar axtarılır..."
-                        setTextColor(palette.info)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    box.addView(UiKit.makeText(this, "Alternativ qısa yollar axtarılır...", TextSize.CAPTION, palette.info).apply {
                         setPadding(0, dp(8f), 0, dp(8f))
                     })
                 } else if (shortcut.candidates.isEmpty()) {
-                    box.addView(TextView(this).apply {
-                        text = "Alternativ yol tapılmadı."
-                        setTextColor(palette.danger)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    box.addView(UiKit.makeText(this, "Alternativ yol tapılmadı.", TextSize.CAPTION, palette.danger).apply {
                         setPadding(0, dp(8f), 0, dp(8f))
                     })
                 } else {

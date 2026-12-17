@@ -649,21 +649,8 @@ class WorkspaceScreens(
                 marginEnd = dp(8f)
             }
         }
-        titleCol.addView(TextView(ctx).apply {
-            text = secTitle
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        })
-        titleCol.addView(TextView(ctx).apply {
-            text = secSub
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        })
+        titleCol.addView(UiKit.makeText(ctx, secTitle, TextSize.HEADLINE, palette.text, bold = true, maxLines = 1))
+        titleCol.addView(UiKit.makeText(ctx, secSub, TextSize.CAPTION, palette.textMuted, maxLines = 1))
         unifiedTopBar.addView(titleCol)
 
         when (currentTab) {
@@ -739,28 +726,17 @@ class WorkspaceScreens(
             setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
         }
         val brandRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        brandRow.addView(FrameLayout(ctx).apply {
-            background = UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 12f)
+        brandRow.addView(UiKit.makeIconTile(ctx, palette, AppIcon.ROUTES, palette.accent, 20f, 12f, UiKit.TileStyle.SOLID).apply {
             UiKit.applyShadow(this, palette.accent, 3f)
-            addView(ImageView(ctx).apply {
-                setImageDrawable(VectorIconDrawable(AppIcon.ROUTES, UiKit.WHITE, 2.2f))
-            }, FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
         }, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(11f) })
-        brandRow.addView(TextView(ctx).apply {
-            text = "Marşrut Studiyası"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = UiKit.font(Typeface.BOLD)
+        brandRow.addView(UiKit.makeText(ctx, "Marşrut Studiyası", TextSize.TITLE, palette.text, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         if (simStatus.active) {
             brandRow.addView(UiKit.makeBadge(ctx, if (simStatus.routePaused) "FASİLƏ" else "İŞLƏYİR", palette.accent, UiKit.WHITE, 99f))
         }
         headerCard.addView(brandRow)
-        headerCard.addView(TextView(ctx).apply {
-            text = engineSummary
-            setTextColor(if (simStatus.hookActive || simStatus.active) palette.accent else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        headerCard.addView(UiKit.makeText(ctx, engineSummary, TextSize.CAPTION, if (simStatus.hookActive || simStatus.active) palette.accent else palette.textMuted).apply {
             setPadding(dp(47f), 0, 0, dp(12f))
         })
 
@@ -775,11 +751,7 @@ class WorkspaceScreens(
             // Round avatar with the profile's initials (first letters of up to two words).
             val initials = prof.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                 .take(2).joinToString("") { it.first().uppercase(java.util.Locale("az")) }.ifEmpty { "?" }
-            addView(TextView(ctx).apply {
-                text = initials
-                setTextColor(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = UiKit.font(Typeface.BOLD)
+            addView(UiKit.makeText(ctx, initials, TextSize.SMALL, palette.accent, bold = true).apply {
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 background = GradientDrawable().apply {
@@ -790,18 +762,8 @@ class WorkspaceScreens(
             }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) })
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(TextView(ctx).apply {
-                    text = prof.name
-                    setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = UiKit.font(Typeface.BOLD)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                addView(TextView(ctx).apply {
-                    text = "Profil · ${prof.routes.size} marşrut"
-                    setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                addView(UiKit.makeText(ctx, prof.name, TextSize.BODY, palette.text, bold = true, maxLines = 1))
+                addView(UiKit.makeText(ctx, "Profil · ${prof.routes.size} marşrut", TextSize.CAPTION, palette.textMuted).apply {
                     maxLines = 1
                 })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -838,29 +800,16 @@ class WorkspaceScreens(
                 addView(View(ctx).apply {
                     background = UiKit.roundBox(ctx, if (sel) palette.accent else Color.TRANSPARENT, UiKit.RADIUS_PILL)
                 }, LinearLayout.LayoutParams(dp(4f), dp(24f)).apply { marginEnd = dp(8f) })
-                addView(FrameLayout(ctx).apply {
-                    background = if (sel) UiKit.gradientBox(ctx, UiKit.readableUnderWhite(palette.accent, 3.0), 11f)
-                        else UiKit.roundBox(ctx, palette.cardElevated, 11f, palette.border, 1f)
-                    addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(icon, if (sel) UiKit.WHITE else tint, 2.1f))
-                    }, FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER))
-                }, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(12f) })
+                addView(UiKit.makeIconTile(ctx, palette, icon, tint, 19f, 11f,
+                    if (sel) UiKit.TileStyle.SOLID else UiKit.TileStyle.NEUTRAL),
+                    LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(12f) })
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    addView(TextView(ctx).apply {
-                        text = title
-                        setTextColor(if (sel) palette.accent else palette.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    addView(UiKit.makeText(ctx, title, TextSize.LARGE, if (sel) palette.accent else palette.text).apply {
                         typeface = UiKit.font(if (sel) Typeface.BOLD else Typeface.NORMAL)
                     })
-                    addView(TextView(ctx).apply {
-                        text = sub
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
+                    addView(UiKit.makeText(ctx, sub, TextSize.CAPTION, palette.textMuted, maxLines = 1))
                 })
                 setOnClickListener {
                     closeDrawer()
@@ -959,13 +908,7 @@ class WorkspaceScreens(
         hdrRow.addView(statusDot, LinearLayout.LayoutParams(dp(8f), dp(8f)).apply {
             marginEnd = dp(7f)
         })
-        hdrRow.addView(TextView(ctx).apply {
-            text = titleText
-            setTextColor(if (isErrorBanner) palette.danger else palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+        hdrRow.addView(UiKit.makeText(ctx, titleText, TextSize.LARGE, if (isErrorBanner) palette.danger else palette.text, bold = true, maxLines = 1).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6f)
             }
@@ -979,11 +922,7 @@ class WorkspaceScreens(
             marginEnd = dp(6f)
         })
         if (canOpenLiveMap) {
-            hdrRow.addView(TextView(ctx).apply {
-                text = "Xəritə"
-                setTextColor(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.font(Typeface.BOLD)
+            hdrRow.addView(UiKit.makeText(ctx, "Xəritə", TextSize.CAPTION, palette.accent, bold = true).apply {
                 setPadding(0, 0, dp(2f), 0)
             })
             hdrRow.addView(ImageView(ctx).apply {
@@ -992,12 +931,7 @@ class WorkspaceScreens(
         }
         topTapZone.addView(hdrRow)
 
-        val infoTv = TextView(ctx).apply {
-            text = buildCommandCenterDesc(prof, simStatus)
-            setTextColor(if (isErrorBanner) palette.danger else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
+        val infoTv = UiKit.makeText(ctx, buildCommandCenterDesc(prof, simStatus), TextSize.CAPTION, if (isErrorBanner) palette.danger else palette.textMuted, maxLines = 2).apply {
             setPadding(0, dp(4f), 0, dp(6f))
         }
         liveInfoTextView = infoTv
@@ -1139,11 +1073,7 @@ class WorkspaceScreens(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(1f), 0, dp(8f))
         }
-        sliderRow.addView(TextView(ctx).apply {
-            text = "1"
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        })
+        sliderRow.addView(UiKit.makeText(ctx, "1", TextSize.MICRO, palette.textMuted))
         val curSpdInt = prof.settings.workingSpeed.toInt().coerceIn(1, 160)
         val spdSeek = UiKit.makeStyledSlider(
             ctx, palette, 1, 160, curSpdInt,
@@ -1164,11 +1094,7 @@ class WorkspaceScreens(
             marginStart = dp(4f)
             marginEnd = dp(4f)
         })
-        sliderRow.addView(TextView(ctx).apply {
-            text = "160"
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        })
+        sliderRow.addView(UiKit.makeText(ctx, "160", TextSize.MICRO, palette.textMuted))
         card.addView(sliderRow)
     }
 
@@ -1202,11 +1128,7 @@ class WorkspaceScreens(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topBatchRow.addView(TextView(ctx).apply {
-            text = "$selectedCount seçilib"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = UiKit.font(Typeface.BOLD)
+        topBatchRow.addView(UiKit.makeText(ctx, "$selectedCount seçilib", TextSize.SMALL, palette.text, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         topBatchRow.addView(
@@ -1298,12 +1220,8 @@ class WorkspaceScreens(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2f), dp(16f), dp(2f), dp(8f))
         }
-        secHdr.addView(TextView(ctx).apply {
-            text = titleText.uppercase(java.util.Locale("az"))
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        secHdr.addView(UiKit.makeText(ctx, titleText.uppercase(java.util.Locale("az")), TextSize.MICRO, palette.textMuted, bold = true).apply {
             letterSpacing = 0.09f
-            typeface = UiKit.font(Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         secHdr.addView(
@@ -1347,18 +1265,11 @@ class WorkspaceScreens(
                 }, FrameLayout.LayoutParams(dp(60f), dp(60f), Gravity.CENTER))
             }
             addView(halo, LinearLayout.LayoutParams(dp(84f), dp(84f)))
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                typeface = UiKit.font(Typeface.BOLD)
+            addView(UiKit.makeText(ctx, title, TextSize.TITLE, palette.text, bold = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(12f), 0, dp(4f))
             })
-            addView(TextView(ctx).apply {
-                text = subtitle
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            addView(UiKit.makeText(ctx, subtitle, TextSize.SMALL, palette.textMuted).apply {
                 setLineSpacing(0f, 1.15f)
                 gravity = Gravity.CENTER
                 if (ctaLabel != null) setPadding(0, 0, 0, dp(16f))
@@ -1467,13 +1378,7 @@ class WorkspaceScreens(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleLine = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleLine.addView(TextView(ctx).apply {
-            text = title
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+        titleLine.addView(UiKit.makeText(ctx, title, TextSize.LARGE, palette.text, bold = true, maxLines = 1).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         when {
@@ -1502,12 +1407,7 @@ class WorkspaceScreens(
             }
         }
         col.addView(titleLine)
-        col.addView(TextView(ctx).apply {
-            text = subtitle
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+        col.addView(UiKit.makeText(ctx, subtitle, TextSize.SMALL, palette.textMuted, maxLines = 1).apply {
             setPadding(0, dp(3f), 0, 0)
         })
         card.addView(col)
@@ -1560,11 +1460,7 @@ class WorkspaceScreens(
             warnCard.addView(ImageView(ctx).apply {
                 setImageDrawable(VectorIconDrawable(AppIcon.SHIELD, palette.warning, 2.0f))
             }, LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginEnd = dp(9f) })
-            warnCard.addView(TextView(ctx).apply {
-                text = "Arxa fonda bağlanmamaq üçün batareya & icazələri aktiv edin"
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.font(Typeface.BOLD)
+            warnCard.addView(UiKit.makeText(ctx, "Arxa fonda bağlanmamaq üçün batareya & icazələri aktiv edin", TextSize.CAPTION, palette.text, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
             })
             warnCard.addView(UiKit.makeBadge(ctx, "Aç", palette.warning, UiKit.WHITE, 99f))
@@ -1984,12 +1880,10 @@ class WorkspaceScreens(
             })
         })
 
-        fileBody.addView(TextView(ctx).apply {
+        fileBody.addView(UiKit.makeText(ctx, TextSize.CAPTION, palette.textMuted).apply {
             // Version comes from the installed package, so it never goes stale.
             val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { null }
             text = "Marşrut Studiyası" + (if (ver.isNullOrBlank()) "" else " v$ver") + " · .bak ehtiyat nüsxəsi tam dəstəklənir"
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(0, dp(10f), 0, 0)
         })
@@ -2011,10 +1905,7 @@ class WorkspaceScreens(
         val prof = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.first()
         buildSettingsSegment(state, prof, palette, simStatus)
 
-        settingsBody.addView(TextView(ctx).apply {
-            text = "Marşrut Studiyası v2.3.0 · Native ptrace & LSPosed Mühərriki"
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        settingsBody.addView(UiKit.makeText(ctx, "Marşrut Studiyası v2.3.0 · Native ptrace & LSPosed Mühərriki", TextSize.CAPTION, palette.textMuted).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(10f), 0, 0)
         })
@@ -2406,12 +2297,8 @@ class WorkspaceScreens(
                 bottomMargin = dp(14f)
             }
         }
-        outer.addView(TextView(ctx).apply {
-            text = header.uppercase(java.util.Locale("az"))
-            setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        outer.addView(UiKit.makeText(ctx, header.uppercase(java.util.Locale("az")), TextSize.MICRO, palette.textMuted, bold = true).apply {
             letterSpacing = 0.09f
-            typeface = UiKit.font(Typeface.BOLD)
             setPadding(dp(8f), 0, 0, dp(8f))
         })
         val card = LinearLayout(ctx).apply {

@@ -72,10 +72,7 @@ object DialogViews {
             orientation = LinearLayout.VERTICAL
             background = UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_MD + 2f, palette.border, 1f)
             setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 10f))
-            addView(TextView(ctx).apply {
-                text = "Cəmi ${BakCodec.formatDistance(totalM)} · $totalPts nöqtə"
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            addView(UiKit.makeText(ctx, "Cəmi ${BakCodec.formatDistance(totalM)} · $totalPts nöqtə", TextSize.CAPTION, palette.textMuted).apply {
                 setPadding(0, 0, 0, UiKit.dp(ctx, 6f))
             })
             for (r in bundle.routes.take(4)) {
@@ -91,27 +88,12 @@ object DialogViews {
                     }, LinearLayout.LayoutParams(UiKit.dp(ctx, 40f), UiKit.dp(ctx, 40f)).apply { marginEnd = UiKit.dp(ctx, 11f) })
                     addView(LinearLayout(ctx).apply {
                         orientation = LinearLayout.VERTICAL
-                        addView(TextView(ctx).apply {
-                            text = r.name
-                            setTextColor(palette.text)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                            typeface = UiKit.font(Typeface.BOLD)
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                        })
-                        addView(TextView(ctx).apply {
-                            text = "${BakCodec.formatDistance(BakCodec.routeDistanceMeters(r))} · ${r.points.size} nöqtə"
-                            setTextColor(palette.textMuted)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        })
+                        addView(UiKit.makeText(ctx, r.name, TextSize.BODY, palette.text, bold = true, maxLines = 1))
+                        addView(UiKit.makeText(ctx, "${BakCodec.formatDistance(BakCodec.routeDistanceMeters(r))} · ${r.points.size} nöqtə", TextSize.CAPTION, palette.textMuted))
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 })
             }
-            if (bundle.routes.size > 4) addView(TextView(ctx).apply {
-                text = "+${bundle.routes.size - 4} marşrut daha"
-                setTextColor(palette.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = UiKit.font(Typeface.BOLD)
+            if (bundle.routes.size > 4) addView(UiKit.makeText(ctx, "+${bundle.routes.size - 4} marşrut daha", TextSize.CAPTION, palette.accent, bold = true).apply {
                 setPadding(0, UiKit.dp(ctx, 4f), 0, 0)
             })
         }
@@ -202,17 +184,8 @@ object DialogViews {
                 val infoCol = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    addView(TextView(ctx).apply {
-                        text = prof.name
-                        setTextColor(palette.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = UiKit.font(Typeface.BOLD)
-                    })
-                    addView(TextView(ctx).apply {
-                        text = "${prof.routes.size} marşrut · ${prof.lastBakName}"
-                        setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    })
+                    addView(UiKit.makeText(ctx, prof.name, TextSize.LARGE, palette.text, bold = true))
+                    addView(UiKit.makeText(ctx, "${prof.routes.size} marşrut · ${prof.lastBakName}", TextSize.CAPTION, palette.textMuted))
                 }
                 addView(infoCol)
                 if (isActive) {
@@ -421,10 +394,7 @@ object DialogViews {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, UiKit.dp(ctx, 10f), 0, 0)
-            addView(TextView(ctx).apply {
-                text = "Marşrut sayı:"
-                setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            addView(UiKit.makeText(ctx, "Marşrut sayı:", TextSize.SMALL, palette.textMuted).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
         }
@@ -455,9 +425,7 @@ object DialogViews {
         }
         box.addView(cbReplace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 6f) })
 
-        val tvStatus = TextView(ctx).apply {
-            setTextColor(palette.info)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        val tvStatus = UiKit.makeText(ctx, TextSize.CAPTION, palette.info).apply {
             visibility = View.GONE
             setPadding(0, UiKit.dp(ctx, 6f), 0, 0)
         }
