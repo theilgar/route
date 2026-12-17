@@ -1971,18 +1971,20 @@ class WorkspaceScreens(
         fileBody.addView(makeGroupBox(palette, "Saxlama (.bak)") { grp ->
             // "Fayl Aç" lives in the top bar of this tab; only save actions are listed here.
             if (prof.lastBakUri.isNotBlank()) {
-                grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.CHECK, "Mövcud Faylın Üstünə Yaz", prof.lastBakName, "Saxla", palette.accent) {
+                grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "Mövcud Faylın Üstünə Yaz", prof.lastBakName, "Saxla", palette.accent) {
                     cb.onOverwriteBakFile()
                 })
                 grp.addView(UiKit.makeDivider(ctx, palette, 2f))
             }
-            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SAVE, "Fərqli .bak Kimi Saxla", "Yeni marşrut ehtiyat faylı yarat (.bak)", "", palette.accent) {
+            grp.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.FOLDER, "Fərqli .bak Kimi Saxla", "Yeni marşrut ehtiyat faylı yarat (.bak)", "", palette.info) {
                 cb.onSaveAsBakFile()
             })
         })
 
         fileBody.addView(TextView(ctx).apply {
-            text = "Marşrut Studiyası v2.3.0 · .bak ehtiyat nüsxəsi tam dəstəklənir"
+            // Version comes from the installed package, so it never goes stale.
+            val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { null }
+            text = "Marşrut Studiyası" + (if (ver.isNullOrBlank()) "" else " v$ver") + " · .bak ehtiyat nüsxəsi tam dəstəklənir"
             setTextColor(palette.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
