@@ -67,8 +67,11 @@ public final class SystemServerHooks {
         }
         loadInitialPrefs();
         hookLocationManagerService(cl);
-        hookProxyLocationProvider(cl);
-        hookGnssLocationProvider(cl);
+        // ProxyLocationProvider/GnssLocationProvider reports are intentionally
+        // left untouched: replacing them at the source writes the spoofed fix
+        // into the provider's real cached location. Registration delivery and
+        // getLastLocation() hooks already spoof for targeted callers, and the
+        // real cache then comes back immediately when simulation stops.
         hookLocationProviderManager(cl);
         hookGnssProviders(cl);
         hookWifiService(cl);
@@ -412,28 +415,6 @@ public final class SystemServerHooks {
         }
     }
 
-    private static void updateLpmLastLocation(Object lpm, Location loc) {
-        if (lpm == null || loc == null) return;
-        try {
-            Class<?> cls = lpm.getClass();
-            while (cls != null && cls != Object.class) {
-                for (Method m : cls.getDeclaredMethods()) {
-                    if (!"setLastLocation".equals(m.getName())) continue;
-                    Class<?>[] pts = m.getParameterTypes();
-                    m.setAccessible(true);
-                    if (pts.length == 2 && pts[0] == Location.class && pts[1] == int.class) {
-                        m.invoke(lpm, loc, 0);
-                        return;
-                    } else if (pts.length == 1 && pts[0] == Location.class) {
-                        m.invoke(lpm, loc);
-                        return;
-                    }
-                }
-                cls = cls.getSuperclass();
-            }
-        } catch (Throwable ignored) {}
-    }
-
     @SuppressWarnings("unchecked")
     private static void pushToMatchingRegistrations() {
         Object lms = sLmsInstance;
@@ -453,27 +434,21 @@ public final class SystemServerHooks {
                 if (lpm == null) continue;
                 String name = (String) HookApi.getObjectField(lpm, "mName");
                 if ("passive".equals(name)) {
-                    if (cur.globalMode) {
-                        Location passiveLoc = GeoMath.buildSpoofedLocation("passive", cur, null);
-                        updateLpmLastLocation(lpm, passiveLoc);
-                    }
+                    // Do not overwrite the provider's real last location: the
+                    // getLastLocation() hook already returns a spoofed fix while
+                    // active, and poisoning the cache would leave the fake fix
+                    // behind after the simulation stops.
                     continue;
                 }
                 if (!"gps".equals(name) && !"network".equals(name) && !"fused".equals(name)) {
                     continue;
                 }
 
-                if (cur.globalMode) {
-                    Location spoofed = GeoMath.buildSpoofedLocation(name, cur, null);
-                    updateLpmLastLocation(lpm, spoofed);
-                    boolean reported = false;
-                    try {
-                        HookApi.callMethod(lpm, "onReportLocation", LocationResult.create(spoofed));
-                        reported = true;
-                    } catch (Throwable ignored) {}
-                    if (reported) continue;
-                }
-
+                // Never call onReportLocation/setLastLocation with a spoofed
+                // fix: those mutate the provider's real cached location and the
+                // fake fix survives after the simulation is stopped. Delivery to
+                // targeted registrations below and the getLastLocation() hook
+                // are enough for spoofing while active.
                 Object lock = HookApi.getObjectField(lpm, "mMultiplexerLock");
                 Object guard = HookApi.getObjectField(lpm, "mReentrancyGuard");
                 Object regs = HookApi.getObjectField(lpm, "mRegistrations");
@@ -523,45 +498,11 @@ public final class SystemServerHooks {
         Class<?> locRegClass = HookApi.findClassIfExists("com.android.server.location.provider.LocationProviderManager$LocationRegistration", cl);
         Class<?> curRegClass = HookApi.findClassIfExists("com.android.server.location.provider.LocationProviderManager$GetCurrentLocationListenerRegistration", cl);
 
-        if (lpmClass != null) {
-            HookApi.hookAllMethods(lpmClass, "onReportLocation", new HookApi.MethodHook() {
-                @Override
-                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
-                    if (Boolean.TRUE.equals(sInSelfPush.get())) return;
-                    SimState cur = sState;
-                    if (!cur.active || !cur.globalMode) return;
-                    if (param.args.length < 1 || !(param.args[0] instanceof LocationResult)) return;
-                    try {
-                        String mName = (String) HookApi.getObjectField(param.thisObject, "mName");
-                        if (!"gps".equals(mName) && !"network".equals(mName) && !"fused".equals(mName)) return;
-                        LocationResult orig = (LocationResult) param.args[0];
-                        Location last = orig.size() > 0 ? orig.getLastLocation() : null;
-                        param.args[0] = LocationResult.create(GeoMath.buildSpoofedLocation(mName, cur, last));
-                    } catch (Throwable t) {
-                        HookApi.log(t);
-                    }
-                }
-            });
-
-            HookApi.hookAllMethods(lpmClass, "setLastLocation", new HookApi.MethodHook() {
-                @Override
-                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
-                    if (Boolean.TRUE.equals(sInSelfPush.get())) return;
-                    SimState cur = sState;
-                    if (!cur.active || !cur.globalMode) return;
-                    if (param.args.length < 1 || !(param.args[0] instanceof Location)) return;
-                    try {
-                        String mName = (String) HookApi.getObjectField(param.thisObject, "mName");
-                        if ("gps".equals(mName) || "network".equals(mName)
-                                || "fused".equals(mName) || "passive".equals(mName)) {
-                            param.args[0] = GeoMath.buildSpoofedLocation(mName, cur, (Location) param.args[0]);
-                        }
-                    } catch (Throwable t) {
-                        HookApi.log(t);
-                    }
-                }
-            });
-        }
+        // NOTE: onReportLocation()/setLastLocation() are deliberately not hooked.
+        // Replacing their arguments writes the spoofed fix into the provider's
+        // real cached location, which then survives after the simulation stops.
+        // Spoofing is applied only when delivering to targeted registrations and
+        // in getLastLocation() below.
 
         HookApi.MethodHook acceptHook = new HookApi.MethodHook() {
             @Override

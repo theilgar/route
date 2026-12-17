@@ -289,6 +289,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
+            reinjectGmsIfNeeded();
             restartTicker();
         } else if (ACTION_START_ROUTE.equals(action)) {
             sRouteRepeatOverride = (intent != null && intent.hasExtra(EXTRA_REPEAT_OVERRIDE))
@@ -326,6 +327,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
+            reinjectGmsIfNeeded();
             restartTicker();
         } else if (ACTION_PAUSE_RESUME.equals(action)) {
             if (sRoutePlaying) {
@@ -374,6 +376,12 @@ public class SimForegroundService extends Service implements SensorEventListener
             joyNormY = 0f;
             syncPopupControls();
             pushNow(true);
+            // stopSelf() below may destroy the service and drop the queued async
+            // push before it runs. Deliver the inactive state synchronously so the
+            // hook backend always switches off spoofing on stop.
+            if (SystemBridge.getHookBackendMode() != SystemBridge.HOOK_MODE_NONE) {
+                SystemBridge.pushState(sLiveState.copy());
+            }
             if (!sJoystickVisible) releaseWakeLock();
             if ((rootWasUsedForMock && RootHelper.sRootUidGranted)
                     || RootHelper.sSelinuxSwitchedByApp
@@ -427,6 +435,17 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private volatile boolean rootWasUsedForMock = false;
+
+    /** GMS may have restarted since injection; restore its native hooks for FusedLocationProvider. */
+    private void reinjectGmsIfNeeded() {
+        if (SystemBridge.getHookBackendMode() != SystemBridge.HOOK_MODE_NATIVE) return;
+        final Context appCtx = getApplicationContext();
+        new Thread(() -> {
+            try {
+                RootHelper.reinjectGms(appCtx);
+            } catch (Throwable ignored) {}
+        }, "MarsrutGmsReinject").start();
+    }
 
     private void ensureFallbackReadyIfNeeded() {
         String runMode = prefs.getRunMode();

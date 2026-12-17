@@ -38,6 +38,47 @@ public final class RootHelper {
         }
     }
 
+    /**
+     * Re-installs the native ART hooks inside running GMS processes. GMS restarts
+     * independently of the simulation service, which drops the ptrace hooks and
+     * leaves FusedLocationProvider (used by apps like Wolt Partner) unspoofed.
+     * Already-injected PIDs are remembered so a process is never hooked twice.
+     */
+    public static synchronized RootResult reinjectGms(Context ctx) {
+        if (ctx == null) return new RootResult(false, -1, "", "Context null");
+        ApplicationInfo ai = ctx.getApplicationInfo();
+        String nativeDir = ai != null ? ai.nativeLibraryDir : null;
+        String apkSrc = ai != null ? ai.sourceDir : null;
+        if (nativeDir == null || apkSrc == null) {
+            return new RootResult(false, -1, "", "nativeLibraryDir/sourceDir unavailable");
+        }
+        String injSrc = nativeDir + "/libmarsrut_inj.so";
+        String artSrc = nativeDir + "/libmarsrut_art.so";
+        StringBuilder sb = new StringBuilder();
+        sb.append("exec >/data/local/tmp/marsrut_rt/reinject.log 2>&1\n");
+        sb.append("UID_CHECK=\"$(id -u)\"\n");
+        sb.append("if [ \"$UID_CHECK\" != \"0\" ]; then echo NO_ROOT_UID=$UID_CHECK; exit 20; fi\n");
+        sb.append("RT=/data/local/tmp/marsrut_rt\n");
+        sb.append("mkdir -p \"$RT\" && chmod 0755 /data/local/tmp \"$RT\"\n");
+        sb.append("cp -f ").append(shQuote(injSrc)).append(" \"$RT/inj64\" && chmod 0755 \"$RT/inj64\"\n");
+        sb.append("cp -f ").append(shQuote(artSrc)).append(" \"$RT/libmarsrut_art.so\" && chmod 0555 \"$RT/libmarsrut_art.so\"\n");
+        sb.append("cp -f ").append(shQuote(apkSrc)).append(" \"$RT/mod.apk\" && chmod 0444 \"$RT/mod.apk\"\n");
+        sb.append("chcon u:object_r:apk_data_file:s0 \"$RT/libmarsrut_art.so\" \"$RT/mod.apk\" 2>/dev/null || true\n");
+        sb.append("STAT=\"$RT/gms_pids\"\n: > \"$STAT.new\"\n");
+        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
+        sb.append("  for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
+        sb.append("    if grep -qw \"$GPID\" \"$STAT\" 2>/dev/null; then echo \"$GPID\" >> \"$STAT.new\"; continue; fi\n");
+        sb.append("    OUT=\"$($RT/inj64 \"$GPID\" \"$RT/libmarsrut_art.so\" marsrut_inject_entry \"$GPROC|$RT/mod.apk\" 2>&1)\"\n");
+        sb.append("    RC=$?\n");
+        sb.append("    echo \"GMS[$GPROC#$GPID]=$RC:$OUT\"\n");
+        sb.append("    if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT.new\"; fi\n");
+        sb.append("  done\n");
+        sb.append("done\n");
+        sb.append("mv -f \"$STAT.new\" \"$STAT\"\n");
+        sb.append("exit 0\n");
+        return runSu(sb.toString(), 20L);
+    }
+
     public static RootResult runSu(String script, long timeoutSec) {
         Process proc = null;
         try {
