@@ -408,6 +408,47 @@ object SimEngineDialogs {
         }
         box.addView(profChipsHost)
 
+        // 2b. Stepped Launch Acceleration Ramp (applies across ALL profiles including Sabit)
+        box.addView(UiKit.makeFieldLabel(ctx, palette, "Başlanğıc Sürətlənmə (0-dan Pilləli Start)"))
+        val rampChipsHost = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(ctx, 2f), 0, UiKit.dp(ctx, 8f))
+        }
+        val rampItems = listOf(
+            "soft" to "Yumşaq",
+            "normal" to "Normal",
+            "sport" to "İdman",
+            "off" to "Anında"
+        )
+        val rampChipViews = mutableListOf<Pair<String, LinearLayout>>()
+        fun syncRampChips() {
+            for ((code, chip) in rampChipViews) {
+                val sel = draft.launchRamp == code
+                chip.background = UiKit.rippleBox(
+                    ctx,
+                    if (sel) palette.accent else palette.cardElevated,
+                    palette.ripple,
+                    10f,
+                    if (sel) 0 else palette.border,
+                    1f
+                )
+                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+            }
+        }
+        rampItems.forEachIndexed { idx, (code, label) ->
+            val chip = UiKit.makeChipButton(ctx, palette, label, null, palette.cardElevated, palette.text, palette.border, 10f, 6f, 6.5f, 11.8f) {
+                draft.launchRamp = code
+                syncRampChips()
+                emit(true)
+            }
+            rampChipViews.add(code to chip)
+            rampChipsHost.addView(chip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx > 0) marginStart = UiKit.dp(ctx, 5f)
+            })
+        }
+        syncRampChips()
+        box.addView(rampChipsHost)
+
         // 3. Individual Realistic Speed Sliders & Switches
         val dynCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -1596,7 +1637,7 @@ object SimEngineDialogs {
         initLat: Double,
         initLon: Double,
         onSavePointA: (lat: Double, lon: Double, label: String, startNow: Boolean) -> Unit,
-        onPickFromMap: (startNow: Boolean) -> Unit
+        onPickFromMap: (prefillLabel: String, startNow: Boolean) -> Unit
     ) {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         box.addView(UiKit.makeModalHeader(
@@ -1655,8 +1696,9 @@ object SimEngineDialogs {
         btnRow.addView(
             UiKit.makeChipButton(ctx, palette, "Xəritədən Seç", AppIcon.GPS, palette.infoSoft, palette.info, palette.info) {
                 val startNow = swStartNow.isChecked
+                val prefillLabel = etName.text.toString().trim()
                 dlg.dismiss()
-                onPickFromMap(startNow)
+                onPickFromMap(prefillLabel, startNow)
             },
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )

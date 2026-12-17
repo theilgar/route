@@ -49,7 +49,8 @@ data class SimProfileSettings(
     var cornerSlowdownPct: Int = 55,
     var straightBoost: Boolean = true,
     var straightBoostPct: Int = 15,
-    var naturalWavePct: Int = 10
+    var naturalWavePct: Int = 10,
+    var launchRamp: String = "normal" // "soft" | "normal" | "sport" | "off"
 )
 
 /** Full editable route model matching .bak / JSON route schema. */
@@ -291,5 +292,8 @@ data class NavPlanState(
     var loading: Boolean = false,
     var reqSeq: Int = 0,
     var holdAtA: Boolean = true,
-    var stayAtB: Boolean = true
+    var stayAtB: Boolean = true,
+    var pendingAddPoint: RouteWaypoint? = null,
+    var pendingAddLabel: String = "",
+    var pendingAddStartNow: Boolean = false
 )

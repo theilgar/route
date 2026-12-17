@@ -319,6 +319,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             sRoutePlaying = sActiveRoute.size() >= 2;
             sRoutePaused = false;
             curRouteSpeedMs = 0f;
+            sLiveState.speed = 0f;
             sLiveState.active = true;
             sMockSecurityDenied = false;
             sLastInjectError = "";
@@ -329,9 +330,11 @@ public class SimForegroundService extends Service implements SensorEventListener
         } else if (ACTION_PAUSE_RESUME.equals(action)) {
             if (sRoutePlaying) {
                 sRoutePaused = !sRoutePaused;
+                curRouteSpeedMs = 0f;
                 if (sRoutePaused) sLiveState.speed = 0f;
             } else {
                 sLiveState.active = !sLiveState.active;
+                curRouteSpeedMs = 0f;
                 if (!sLiveState.active) sLiveState.speed = 0f;
             }
             syncPopupControls();
@@ -347,6 +350,8 @@ public class SimForegroundService extends Service implements SensorEventListener
                     sRouteSegIdx = 0;
                     sRouteSegProgressM = 0.0;
                     sRouteDoneMeters = 0.0;
+                    curRouteSpeedMs = 0f;
+                    sLiveState.speed = 0f;
                     SimState.GeoPoint first = sActiveRoute.get(0);
                     sLiveState.lat = first.lat;
                     sLiveState.lon = first.lon;
@@ -629,6 +634,7 @@ public class SimForegroundService extends Service implements SensorEventListener
     private boolean advanceRoute(double dtSec) {
         long now = System.currentTimeMillis();
         if (sRoutePauseUntilMs > now) {
+            curRouteSpeedMs = 0f;
             sLiveState.speed = 0f;
             return false;
         }
@@ -651,6 +657,7 @@ public class SimForegroundService extends Service implements SensorEventListener
                         SimState.GeoPoint last = sActiveRoute.get(sActiveRoute.size() - 1);
                         sLiveState.lat = last.lat;
                         sLiveState.lon = last.lon;
+                        curRouteSpeedMs = 0f;
                         sLiveState.speed = 0f;
                         sRoutePlaying = false;
                         sRoutePaused = false;
@@ -680,6 +687,7 @@ public class SimForegroundService extends Service implements SensorEventListener
                     int pauseSec = Math.max(prefs.getRepeatIntervalSec(), first.stickTimeSec);
                     if (pauseSec > 0) {
                         sRoutePauseUntilMs = now + pauseSec * 1000L;
+                        curRouteSpeedMs = 0f;
                         sLiveState.speed = 0f;
                         return true;
                     }
@@ -707,6 +715,7 @@ public class SimForegroundService extends Service implements SensorEventListener
                     if (b.stickTimeSec > 0) {
                         sRoutePauseUntilMs = now + b.stickTimeSec * 1000L;
                         remainingMove = 0.0;
+                        curRouteSpeedMs = 0f;
                         sLiveState.speed = 0f;
                         advanceSteps(totalMoved, dtSec);
                         return true;
@@ -753,9 +762,51 @@ public class SimForegroundService extends Service implements SensorEventListener
         return d > 180.0 ? (360.0 - d) : d;
     }
 
-    /** Computes realistic velocity with corner braking, straightaway acceleration, endpoint deceleration, and organic drift. */
+    /** Computes progressive stepped velocity transitions (soft/normal/sport/off). */
+    public static float stepSmoothVelocity(float curMs, float targetMs, double dtSec, String rampMode) {
+        String mode = (rampMode != null) ? rampMode : "normal";
+        if ("off".equals(mode)) {
+            return Math.max(0.4f, targetMs);
+        }
+        double clampedDt = Math.max(0.02, Math.min(0.5, dtSec));
+        double tgt = Math.max(0.4, targetMs);
+        double cur = Math.max(0.0, curMs);
+        double sqrtTgt = Math.sqrt(Math.max(1.0, tgt));
+        double rampSec;
+        if ("soft".equals(mode)) {
+            rampSec = 2.2 + 1.45 * sqrtTgt;
+        } else if ("sport".equals(mode)) {
+            rampSec = 0.9 + 0.62 * sqrtTgt;
+        } else {
+            rampSec = 1.5 + 1.05 * sqrtTgt;
+        }
+
+        double diff = tgt - cur;
+        if (Math.abs(diff) < 0.03) {
+            return (float) tgt;
+        }
+        if (diff > 0.0) {
+            double u = Math.max(0.0, Math.min(1.0, cur / tgt));
+            double avgAccel = tgt / rampSec;
+            double gearEnv = 0.45 + 1.10 * Math.sin(Math.PI * Math.min(0.96, Math.max(0.04, u)));
+            double step = Math.min(diff, avgAccel * gearEnv * clampedDt);
+            double next = cur + step;
+            if (cur <= 0.01 && next < 0.22) {
+                next = Math.min(tgt, 0.22);
+            }
+            return (float) Math.max(0.2, Math.min(tgt, next));
+        } else {
+            double decelAvg = Math.max(tgt, cur) / (rampSec * 0.60);
+            double uDecel = Math.max(0.15, Math.min(1.0, (cur - tgt) / Math.max(1.0, tgt) + 0.35));
+            double step = Math.min(-diff, decelAvg * uDecel * clampedDt);
+            return (float) Math.max(0.4, cur - step);
+        }
+    }
+
+    /** Computes realistic velocity with stepped startup, corner braking, straightaway acceleration, endpoint deceleration, and organic drift. */
     private float computeRealisticRouteSpeedMs(float baseMs, double dtSec) {
         String prof = prefs.getSpeedProfile();
+        String rampMode = prefs.getLaunchRamp();
         boolean isFixed = "fixed".equals(prof);
         boolean cornerOn = !isFixed && prefs.isCornerSlowdown();
         boolean boostOn = !isFixed && prefs.isStraightBoost();
@@ -764,8 +815,8 @@ public class SimForegroundService extends Service implements SensorEventListener
         int wavePct = isFixed ? 0 : prefs.getNaturalWavePct();
 
         if (!cornerOn && !boostOn && wavePct <= 0) {
-            curRouteSpeedMs = baseMs;
-            return baseMs;
+            curRouteSpeedMs = stepSmoothVelocity(curRouteSpeedMs, baseMs, dtSec, rampMode);
+            return curRouteSpeedMs;
         }
 
         double lookHorizonM = Math.max(20.0, baseMs * 3.8);
@@ -852,19 +903,7 @@ public class SimForegroundService extends Service implements SensorEventListener
         }
 
         float targetMs = (float) Math.max(0.4, baseMs * cornerFactor * straightFactor * endFactor * waveFactor);
-        if (curRouteSpeedMs <= 0.05f) {
-            curRouteSpeedMs = Math.min(targetMs, Math.max(1.0f, baseMs * 0.35f));
-        } else {
-            float maxAccel = (float) Math.max(1.6, baseMs * 0.55) * (float) dtSec;
-            float maxDecel = (float) Math.max(2.8, baseMs * 0.95) * (float) dtSec;
-            float diff = targetMs - curRouteSpeedMs;
-            if (diff > 0f) {
-                curRouteSpeedMs += Math.min(diff, maxAccel);
-            } else {
-                curRouteSpeedMs -= Math.min(-diff, maxDecel);
-            }
-        }
-        curRouteSpeedMs = Math.max(0.4f, curRouteSpeedMs);
+        curRouteSpeedMs = stepSmoothVelocity(curRouteSpeedMs, targetMs, dtSec, rampMode);
         return curRouteSpeedMs;
     }
 
@@ -1287,6 +1326,7 @@ public class SimForegroundService extends Service implements SensorEventListener
                 sLiveState.active = c;
                 if (!c) {
                     sRoutePlaying = false;
+                    curRouteSpeedMs = 0f;
                     sLiveState.speed = 0f;
                 } else {
                     ensureFallbackReadyIfNeeded();
@@ -1408,6 +1448,7 @@ public class SimForegroundService extends Service implements SensorEventListener
 
                 row.setOnClickListener(v -> {
                     sRoutePlaying = false;
+                    curRouteSpeedMs = 0f;
                     sActiveRouteId = "";
                     sLiveState.lat = gp.lat;
                     sLiveState.lon = gp.lon;

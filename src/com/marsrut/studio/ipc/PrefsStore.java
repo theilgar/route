@@ -40,6 +40,7 @@ public final class PrefsStore {
     private static final String KEY_STRAIGHT_BOOST = "straight_boost";
     private static final String KEY_STRAIGHT_PCT = "straight_boost_pct";
     private static final String KEY_WAVE_PCT = "natural_wave_pct";
+    private static final String KEY_LAUNCH_RAMP = "launch_ramp";
     private static final String KEY_COMPLETE_ALERT = "route_complete_alert";
     private static final String KEY_COMPLETE_SOUND_URI = "route_complete_sound_uri";
     private static final String KEY_COMPLETE_SOUND_TITLE = "route_complete_sound_title";
@@ -209,6 +210,15 @@ public final class PrefsStore {
     public void setStraightBoostPct(int v) { prefs.edit().putInt(KEY_STRAIGHT_PCT, Math.max(0, Math.min(40, v))).apply(); }
     public int getNaturalWavePct() { return prefs.getInt(KEY_WAVE_PCT, isFloatingSpeed() ? 10 : 0); }
     public void setNaturalWavePct(int v) { prefs.edit().putInt(KEY_WAVE_PCT, Math.max(0, Math.min(30, v))).apply(); }
+    public String getLaunchRamp() {
+        String v = prefs.getString(KEY_LAUNCH_RAMP, "normal");
+        if ("soft".equals(v) || "sport".equals(v) || "off".equals(v)) return v;
+        return "normal";
+    }
+    public void setLaunchRamp(String v) {
+        String norm = ("soft".equals(v) || "sport".equals(v) || "off".equals(v)) ? v : "normal";
+        prefs.edit().putString(KEY_LAUNCH_RAMP, norm).apply();
+    }
     public boolean isRouteCompleteAlertEnabled() { return prefs.getBoolean(KEY_COMPLETE_ALERT, true); }
     public void setRouteCompleteAlertEnabled(boolean v) { prefs.edit().putBoolean(KEY_COMPLETE_ALERT, v).apply(); }
     public String getRouteCompleteSoundUri() {

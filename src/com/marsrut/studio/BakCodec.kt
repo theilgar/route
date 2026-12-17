@@ -697,6 +697,8 @@ object BakCodec {
         val defCornerPct = when (prof) { "dynamic" -> 65; "walk" -> 30; "fixed" -> 0; else -> 55 }
         val defBoostPct = when (prof) { "dynamic" -> 25; "walk" -> 8; "fixed" -> 0; else -> 15 }
         val defWavePct = when (prof) { "dynamic" -> 14; "walk" -> 12; "fixed" -> 0; else -> 10 }
+        val launchRamp = rb.optString("launch_ramp", "normal")
+            .let { if (it in listOf("soft", "normal", "sport", "off")) it else "normal" }
         return SimProfileSettings(
             workingSpeed = rb.optDouble("working_speed", 30.0).takeIf { it.isFinite() } ?: 30.0,
             mockStrideFrequency = rb.optDouble("mock_stride_frequency", 2.5).takeIf { it.isFinite() } ?: 2.5,
@@ -709,7 +711,8 @@ object BakCodec {
             cornerSlowdownPct = rb.optInt("corner_slowdown_pct", defCornerPct).coerceIn(0, 80),
             straightBoost = rb.optBoolean("straight_boost", defCorner),
             straightBoostPct = rb.optInt("straight_boost_pct", defBoostPct).coerceIn(0, 40),
-            naturalWavePct = rb.optInt("natural_wave_pct", defWavePct).coerceIn(0, 30)
+            naturalWavePct = rb.optInt("natural_wave_pct", defWavePct).coerceIn(0, 30),
+            launchRamp = launchRamp
         )
     }
 
@@ -838,6 +841,7 @@ object BakCodec {
         routeBlock.put("straight_boost", workspace.settings.straightBoost)
         routeBlock.put("straight_boost_pct", workspace.settings.straightBoostPct)
         routeBlock.put("natural_wave_pct", workspace.settings.naturalWavePct)
+        routeBlock.put("launch_ramp", workspace.settings.launchRamp)
         if (activeObj != null) {
             routeBlock.put("current_route", routeToBakJson(activeObj, false))
         }
@@ -1031,6 +1035,7 @@ object BakCodec {
                 put("straight_boost", p.settings.straightBoost)
                 put("straight_boost_pct", p.settings.straightBoostPct)
                 put("natural_wave_pct", p.settings.naturalWavePct)
+                put("launch_ramp", p.settings.launchRamp)
             })
             put("extraData", edObj)
             put("extraRouteKeys", erObj)
