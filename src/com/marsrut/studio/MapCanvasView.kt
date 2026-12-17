@@ -214,12 +214,33 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         strokeJoin = Paint.Join.ROUND
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xF2FFFFFF.toInt()
+    }
+    private val arrowOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        color = 0xFF065F46.toInt()
+        strokeWidth = 1.2f * density
+    }
+    private val arrowPath = Path()
+    // Soft dark halo under the route so it reads on street, satellite and dark tiles alike.
+    private val routeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = 0xCCFFFFFF.toInt()
-        strokeWidth = 1.9f * density
+        color = 0x40000000
+        strokeWidth = 14f * density
+        maskFilter = BlurMaskFilter(3f * density, BlurMaskFilter.Blur.NORMAL)
     }
+    private val routeStartColor = 0xFF34D399.toInt()
+    private val routeEndColor = 0xFF0D9488.toInt()
+    private val selRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFFF59E0B.toInt()
+        strokeWidth = 2f * density
+    }
+    private val pinHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val markerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val markerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -946,8 +967,22 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         }
 
         buildPathFromCoords(mainRouteCoords)?.let { mainPath ->
+            if (zoom >= 11.0) canvas.drawPath(mainPath, routeShadowPaint)
             canvas.drawPath(mainPath, routeCasingPaint)
+            // Light-to-deep emerald gradient from start (A) to end (B) shows travel direction at a glance.
+            val ws = tileDrawPx * 2.0.pow(zoom)
+            val cwx = lonToNormX(centerLon) * ws
+            val cwy = latToNormY(centerLat) * ws
+            val a = mainRouteCoords.first()
+            val b = mainRouteCoords.last()
+            val ax = projScreenX(a.longitude, ws, cwx, width * 0.5)
+            val ay = projScreenY(a.latitude, ws, cwy, height * 0.5)
+            val bx = projScreenX(b.longitude, ws, cwx, width * 0.5)
+            val by = projScreenY(b.latitude, ws, cwy, height * 0.5)
+            routeMainPaint.shader = if (hypot(bx - ax, by - ay) > 24f * density)
+                LinearGradient(ax, ay, bx, by, routeStartColor, routeEndColor, Shader.TileMode.CLAMP) else null
             canvas.drawPath(mainPath, routeMainPaint)
+            routeMainPaint.shader = null
             drawDirectionArrows(canvas, mainRouteCoords)
         }
 
@@ -980,7 +1015,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         var lastArrowX = -1e9
         var lastArrowY = -1e9
         val minSpacing = 120.0 * density
-        val headSize = 5.5f * density
+        val headSize = 4.6f * density
         val ws = tileDrawPx * 2.0.pow(zoom)
         val centerWx = lonToNormX(centerLon) * ws
         val centerWy = latToNormY(centerLat) * ws
@@ -1003,13 +1038,23 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             if (hypot(mx - lastArrowX, my - lastArrowY) < minSpacing) continue
 
             val angle = atan2((by - ay).toDouble(), (bx - ax).toDouble())
-            val p1x = mx - (headSize * cos(angle - 0.55)).toFloat()
-            val p1y = my - (headSize * sin(angle - 0.55)).toFloat()
-            val p2x = mx - (headSize * cos(angle + 0.55)).toFloat()
-            val p2y = my - (headSize * sin(angle + 0.55)).toFloat()
-
-            canvas.drawLine(p1x, p1y, mx, my, arrowPaint)
-            canvas.drawLine(p2x, p2y, mx, my, arrowPaint)
+            // Chevron: tip ahead of the midpoint, two wings behind, notched back.
+            val tipX = mx + (headSize * 0.9 * cos(angle)).toFloat()
+            val tipY = my + (headSize * 0.9 * sin(angle)).toFloat()
+            val p1x = tipX - (headSize * 1.6 * cos(angle - 0.62)).toFloat()
+            val p1y = tipY - (headSize * 1.6 * sin(angle - 0.62)).toFloat()
+            val p2x = tipX - (headSize * 1.6 * cos(angle + 0.62)).toFloat()
+            val p2y = tipY - (headSize * 1.6 * sin(angle + 0.62)).toFloat()
+            val nx = mx - (headSize * 0.15 * cos(angle)).toFloat()
+            val ny = my - (headSize * 0.15 * sin(angle)).toFloat()
+            arrowPath.reset()
+            arrowPath.moveTo(tipX, tipY)
+            arrowPath.lineTo(p1x, p1y)
+            arrowPath.lineTo(nx, ny)
+            arrowPath.lineTo(p2x, p2y)
+            arrowPath.close()
+            canvas.drawPath(arrowPath, arrowPaint)
+            canvas.drawPath(arrowPath, arrowOutlinePaint)
             lastArrowX = mx.toDouble()
             lastArrowY = my.toDouble()
         }
@@ -1046,11 +1091,29 @@ class MapCanvasView(ctx: Context) : View(ctx) {
             when (m.kind) {
                 MapMarkerKind.VERTEX -> {
                     val isSel = m.index == activeRoutePointIndex || m.selected || isActivelyDragged
-                    val r = (if (isSel) 9.5f else 6.2f) * density
-                    markerFillPaint.color = if (isSel) 0xFFF59E0B.toInt() else 0xFFEF4444.toInt()
-                    markerStrokePaint.strokeWidth = (if (isSel) 2.6f else 1.8f) * density
-                    canvas.drawCircle(px, py, r, markerFillPaint)
-                    canvas.drawCircle(px, py, r, markerStrokePaint)
+                    if (isSel) {
+                        val r = 9f * density
+                        markerFillPaint.color = 0x33F59E0B
+                        canvas.drawCircle(px, py, r + 10f * density, markerFillPaint)
+                        selRingPaint.alpha = 0x99
+                        canvas.drawCircle(px, py, r + 10f * density, selRingPaint)
+                        canvas.drawCircle(px, py + 1.5f * density, r + 1f * density, markerShadowPaint)
+                        markerFillPaint.color = 0xFFF59E0B.toInt()
+                        markerStrokePaint.strokeWidth = 2.8f * density
+                        canvas.drawCircle(px, py, r, markerFillPaint)
+                        canvas.drawCircle(px, py, r, markerStrokePaint)
+                        markerFillPaint.color = 0xFFFFFFFF.toInt()
+                        canvas.drawCircle(px, py, 3f * density, markerFillPaint)
+                    } else {
+                        val r = 5.6f * density
+                        markerFillPaint.color = 0xFFFFFFFF.toInt()
+                        canvas.drawCircle(px, py, r, markerFillPaint)
+                        val prev = markerStrokePaint.color
+                        markerStrokePaint.color = 0xFF047857.toInt()
+                        markerStrokePaint.strokeWidth = 2.2f * density
+                        canvas.drawCircle(px, py, r, markerStrokePaint)
+                        markerStrokePaint.color = prev
+                    }
                 }
                 MapMarkerKind.RESHAPE_PLUS -> {
                     val r = (if (isActivelyDragged) 13.5f else 11f) * density
@@ -1173,14 +1236,21 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         selected: Boolean
     ) {
         val r = radiusDp * density
-        canvas.drawCircle(cx, cy + 2.2f * density, r + 1f * density, markerShadowPaint)
+        canvas.drawCircle(cx, cy + 2.6f * density, r + 1.5f * density, markerShadowPaint)
         if (selected) {
-            markerFillPaint.color = 0x55F59E0B
-            canvas.drawCircle(cx, cy, r + 6.5f * density, markerFillPaint)
+            markerFillPaint.color = 0x40F59E0B
+            canvas.drawCircle(cx, cy, r + 8f * density, markerFillPaint)
+            selRingPaint.alpha = 0xCC
+            canvas.drawCircle(cx, cy, r + 8f * density, selRingPaint)
         }
         markerFillPaint.color = fillColor
-        markerStrokePaint.strokeWidth = 2.6f * density
+        markerStrokePaint.strokeWidth = 3f * density
         canvas.drawCircle(cx, cy, r, markerFillPaint)
+        // Top-left glossy highlight gives the pin some depth.
+        pinHighlightPaint.shader = RadialGradient(cx - r * 0.35f, cy - r * 0.45f, r * 1.1f,
+            0x59FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, r, pinHighlightPaint)
+        pinHighlightPaint.shader = null
         canvas.drawCircle(cx, cy, r, markerStrokePaint)
         if (label.isNotEmpty()) {
             markerTextPaint.textSize = (if (label.length > 2) 10.5f else 12.5f) * density
