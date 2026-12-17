@@ -90,7 +90,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     /** Shared by the Qısalt "draw" preview and its "alternative" search: either one replaces the other. */
     private val shortcutTask = LatestTask { !isDestroyed }
     private val geminiVerifyTask = LatestTask { !isDestroyed }
-    private val undoStacks = mutableMapOf<String, MutableList<UndoEntry>>()
+    private val undo = UndoHistory()
     private var undoSequence = AtomicInteger(0)
 
     private lateinit var rootFrame: FrameLayout
@@ -403,11 +403,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun findRoute(routeId: String): RouteModel? = activeProfile().routes.firstOrNull { it.id == routeId }
 
-    private fun buildUndoCountsMap(): Map<String, Int> {
-        val map = mutableMapOf<String, Int>()
-        for ((k, list) in undoStacks) map[k] = list.size
-        return map
-    }
+    private fun buildUndoCountsMap(): Map<String, Int> = undo.counts()
 
     private fun showToast(msg: String, isError: Boolean = false) {
         runOnUiThread {
@@ -1277,7 +1273,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 this, palette, "Seçilən Yolu Tətbiq Et", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 12f, 14f, 10f, 13.5f
             ) {
                 val chosen = optPreview.candidates.getOrNull(optPreview.selectedIdx) ?: return@makeChipButton
-                pushUndo(route)
+                undo.push(route)
                 route.points = chosen.coords.mapIndexed { i, c ->
                     RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(i), name = c.name)
                 }.toMutableList()
@@ -2195,7 +2191,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun buildEditorDockContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        val undoCnt = undoStacks[route.id]?.size ?: 0
+        val undoCnt = undo.count(route.id)
         val canStepUndo = undoCnt > 0 || (editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty())
 
         // Header: title + Undo + Done
@@ -2243,7 +2239,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         addDockButtonRow(box, 8f,
             dockButton("Son dayancağı sil", AppIcon.TRASH, DockBtn.DANGER, enabled = routeWaypoints.isNotEmpty()) {
                 if (routeWaypoints.isNotEmpty()) {
-                    pushUndo(route)
+                    undo.push(route)
                     routeWaypoints.removeAt(routeWaypoints.lastIndex)
                     rebuildRouteFromWaypoints(route)
                 } else showToast("Silinəcək dayancaq yoxdur")
@@ -2547,7 +2543,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
 
-        pushUndo(route)
+        undo.push(route)
         val stitched = RouteGeometry.spliceRouteSpan(route, shortcut.startIdx, shortcut.endIdx, chosenCoords)
         route.points = stitched.toMutableList()
         route.waypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
@@ -2570,12 +2566,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // Undo Stack Management
     // ---------------------------------------------------------------------
 
-    private fun pushUndo(route: RouteModel) {
-        val list = undoStacks.getOrPut(route.id) { mutableListOf() }
-        list.add(UndoEntry(route.id, RouteOps.cloneRoute(route)))
-        if (list.size > 30) list.removeAt(0)
-    }
-
     private fun performStepUndo(routeId: String) {
         if (mapOpen && editActive && editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty()) {
             val prevVias = shortcut.viaUndoStack.removeAt(shortcut.viaUndoStack.lastIndex)
@@ -2586,12 +2576,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
 
-        val list = undoStacks[routeId]
-        if (list.isNullOrEmpty()) {
+        val prev = undo.pop(routeId)
+        if (prev == null) {
             showToast("Geri alınacaq dəyişiklik yoxdur")
             return
         }
-        val prev = list.removeAt(list.lastIndex).snapshot
         val prof = activeProfile()
         val idx = prof.routes.indexOfFirst { it.id == routeId }
         if (idx >= 0) {
@@ -2798,7 +2787,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         when (editMode) {
             EditMode.ROUTE -> {
-                pushUndo(route)
+                undo.push(route)
                 if (routeWaypoints.isEmpty() && route.points.isNotEmpty()) {
                     routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
                 }
@@ -2901,7 +2890,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
             MapMarkerKind.SEARCH_PIN -> {
                 if (editActive && editMode == EditMode.ROUTE) {
-                    pushUndo(route)
+                    undo.push(route)
                     routeWaypoints.add(RouteWaypoint(marker.latitude, marker.longitude, marker.label))
                     searchPin = null
                     rebuildRouteFromWaypoints(route)
@@ -2917,7 +2906,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 } else if (editActive && editMode == EditMode.ROUTE && marker.kind == MapMarkerKind.END_B) {
                     if (routeWaypoints.size > 2) {
                         UiKit.showConfirmDialog(this, palette, "B nöqtəsini sil?", "Son dayancaq (B) marşrutdan silinsin?", "Sil", true) {
-                            pushUndo(route)
+                            undo.push(route)
                             routeWaypoints.removeAt(routeWaypoints.lastIndex)
                             rebuildRouteFromWaypoints(route)
                         }
@@ -2931,7 +2920,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             MapMarkerKind.WAYPOINT -> {
                 if (editActive && editMode == EditMode.ROUTE && marker.index in 1 until routeWaypoints.lastIndex) {
                     UiKit.showConfirmDialog(this, palette, "Dayancağı sil?", "Dayancaq #${marker.index} silinsin?", "Sil", true) {
-                        pushUndo(route)
+                        undo.push(route)
                         routeWaypoints.removeAt(marker.index)
                         rebuildRouteFromWaypoints(route)
                     }
@@ -2946,7 +2935,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.MIDPOINT_ADD -> {
                 if (editActive && editMode == EditMode.VERTEX && marker.index in 0 until route.points.lastIndex) {
-                    pushUndo(route)
+                    undo.push(route)
                     val newPt = RoutePoint(marker.latitude, marker.longitude, id = RouteOps.generateId())
                     route.points.add(marker.index + 1, newPt)
                     selectedVertexIdx = marker.index + 1
@@ -3046,7 +3035,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val route = selectedRoute() ?: return
         when (marker.kind) {
             MapMarkerKind.START_A -> {
-                pushUndo(route)
+                undo.push(route)
                 if (editMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
                     routeWaypoints[0].latitude = lat
                     routeWaypoints[0].longitude = lon
@@ -3059,7 +3048,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
             MapMarkerKind.END_B -> {
-                pushUndo(route)
+                undo.push(route)
                 if (editMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
                     routeWaypoints[routeWaypoints.lastIndex].latitude = lat
                     routeWaypoints[routeWaypoints.lastIndex].longitude = lon
@@ -3073,7 +3062,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.WAYPOINT -> {
                 if (marker.index in routeWaypoints.indices) {
-                    pushUndo(route)
+                    undo.push(route)
                     routeWaypoints[marker.index].latitude = lat
                     routeWaypoints[marker.index].longitude = lon
                     rebuildRouteFromWaypoints(route)
@@ -3081,7 +3070,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.RESHAPE_PLUS -> {
                 if (marker.index in route.points.indices && routeWaypoints.size >= 2) {
-                    pushUndo(route)
+                    undo.push(route)
                     // Insert new shaping waypoint in chronological order along waypoints
                     val newWp = RouteWaypoint(lat, lon)
                     var bestInsert = routeWaypoints.lastIndex
@@ -3103,7 +3092,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.VERTEX -> {
                 if (marker.index in route.points.indices) {
-                    pushUndo(route)
+                    undo.push(route)
                     route.points[marker.index].latitude = lat
                     route.points[marker.index].longitude = lon
                     RouteOps.syncRouteEndpoints(route)
@@ -3170,7 +3159,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         DialogViews.showVertexInspectorDialog(
             this, palette, idx, route.points.size, pt,
             onSave = { nLat, nLon, nStick, nName ->
-                pushUndo(route)
+                undo.push(route)
                 pt.latitude = nLat
                 pt.longitude = nLon
                 pt.stickTime = nStick
@@ -3188,7 +3177,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             showToast("Marşrutda ən az 2 nöqtə qalmalıdır", isError = true)
             return
         }
-        pushUndo(route)
+        undo.push(route)
         route.points.removeAt(idx)
         selectedVertexIdx = -1
         RouteOps.syncRouteEndpoints(route)
@@ -3199,7 +3188,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun truncateRouteAfter(route: RouteModel, idx: Int) {
         if (idx < 1 || idx >= route.points.lastIndex) return
         val removed = route.points.lastIndex - idx
-        pushUndo(route)
+        undo.push(route)
         route.points = route.points.subList(0, idx + 1).toMutableList()
         selectedVertexIdx = idx
         RouteOps.syncRouteEndpoints(route)
@@ -3339,7 +3328,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val prof = activeProfile()
                 if (replaceExisting) {
                     prof.routes.clear()
-                    undoStacks.clear()
+                    undo.clear()
                 }
                 for (r in result.routes) prof.routes.add(r)
                 prof.selectedRouteId = result.routes.firstOrNull()?.id
@@ -3368,7 +3357,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val route = findRoute(routeId) ?: return
         UiKit.showPromptDialog(this, palette, "Marşrutun Adı", "Yeni ad", route.name) { name ->
             if (name.isNotBlank()) {
-                pushUndo(route)
+                undo.push(route)
                 route.name = name
                 refreshWorkspaceAndMap()
             }
@@ -3408,12 +3397,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val prof = activeProfile()
         val removed = prof.routes.withIndex().filter { ids.contains(it.value.id) }.map { it.index to it.value }
         if (removed.isEmpty()) return
-        val savedStacks = ids.associateWith { undoStacks[it] }
+        val savedStacks = undo.detach(ids)
         val prevSelected = prof.selectedRouteId
         val prevActive = prof.activeRouteId
 
         prof.routes.removeAll { ids.contains(it.id) }
-        ids.forEach { undoStacks.remove(it) }
         if (!prof.routes.any { it.id == prof.selectedRouteId }) prof.selectedRouteId = prof.routes.firstOrNull()?.id
         if (!prof.routes.any { it.id == prof.activeRouteId }) prof.activeRouteId = prof.routes.firstOrNull()?.id
         refreshWorkspaceAndMap()
@@ -3425,7 +3413,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 for ((i, r) in removed) {
                     if (prof.routes.none { it.id == r.id }) prof.routes.add(i.coerceAtMost(prof.routes.size), r)
                 }
-                savedStacks.forEach { (id, stack) -> if (stack != null) undoStacks[id] = stack }
+                undo.restore(savedStacks)
                 prof.selectedRouteId = prevSelected
                 prof.activeRouteId = prevActive
                 refreshWorkspaceAndMap()
@@ -3443,7 +3431,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             "Hamısını Sil", true
         ) {
             prof.routes.clear()
-            undoStacks.clear()
+            undo.clear()
             prof.activeRouteId = null
             prof.selectedRouteId = null
             refreshWorkspaceAndMap()
@@ -3461,7 +3449,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         DialogViews.showRouteToolsDialog(this, palette, route) { act ->
             when (act) {
                 RouteToolAction.REVERSE -> {
-                    pushUndo(route)
+                    undo.push(route)
                     val rev = RouteOps.reverseRoute(route)
                     route.points = rev.points
                     route.waypoints = rev.waypoints
@@ -3470,27 +3458,27 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.DENSIFY -> {
-                    pushUndo(route)
+                    undo.push(route)
                     route.points = RouteGeometry.densifyPoints(route.points, 30.0).toMutableList()
                     RouteOps.syncRouteEndpoints(route)
                     showToast("Sıxlaşdırıldı (${route.points.size} nöqtə)")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.SIMPLIFY -> {
-                    pushUndo(route)
+                    undo.push(route)
                     route.points = RouteGeometry.simplifyPoints(route.points, 20.0).toMutableList()
                     RouteOps.syncRouteEndpoints(route)
                     showToast("Sadələşdirildi (${route.points.size} nöqtə)")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.JITTER -> {
-                    pushUndo(route)
+                    undo.push(route)
                     route.points = RouteGeometry.applyGpsJitter(route.points, 2.5).toMutableList()
                     showToast("GPS titrəyişi tətbiq edildi")
                     refreshWorkspaceAndMap()
                 }
                 RouteToolAction.NORMALIZE_WAYPOINTS -> {
-                    pushUndo(route)
+                    undo.push(route)
                     route.waypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
                     showToast("Dayancaq nöqtələri yeniləndi (${route.waypoints?.size ?: 0})")
                     refreshWorkspaceAndMap()
@@ -3831,7 +3819,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
                 prof.activeRouteId = bundle.activeRouteId ?: bundle.routes.firstOrNull()?.id
                 prof.selectedRouteId = prof.activeRouteId
-                undoStacks.clear()
+                undo.clear()
             }
         }
         if (bundle.kind == "bak") {

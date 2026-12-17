@@ -195,12 +195,6 @@ data class ImportedBundle(
     val activeRouteId: String? = null
 )
 
-/** Entry queued for per-route Undo history. */
-data class UndoEntry(
-    val routeId: String,
-    val snapshot: RouteModel
-)
-
 /** Interactive search / geocode result item. */
 data class SearchResultItem(
     val title: String,
