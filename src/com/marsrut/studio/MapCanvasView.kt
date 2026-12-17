@@ -269,6 +269,17 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         typeface = UiKit.font(Typeface.BOLD)
     }
 
+    private val scaleBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val scaleTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * density
+        typeface = UiKit.font(Typeface.BOLD)
+    }
+    private val scalePath = Path()
+
     private val attributionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 10f * density
         textAlign = Paint.Align.LEFT
@@ -846,6 +857,52 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         attributionPaint.color = if (darkBackground) 0x99CBD5E1.toInt() else 0x99334155.toInt()
         val attrY = (height - attributionBottomOffsetPx - 10f * density).coerceIn(28f * density, height - 10f * density)
         canvas.drawText(tileLayer.attribution, 12f * density, attrY, attributionPaint)
+        drawScaleBar(canvas, attrY - 14f * density)
+    }
+
+    /**
+     * Bottom-left distance scale: picks the largest 1/2/5 x 10^n length that fits in ~96dp
+     * at the current zoom and latitude, drawn as a haloed bracket with its label above.
+     */
+    private fun drawScaleBar(canvas: Canvas, baseY: Float) {
+        val ws = tileDrawPx * 2.0.pow(zoom)
+        val metersPerPx = 40075016.686 * cos(Math.toRadians(centerLat)) / ws
+        if (!metersPerPx.isFinite() || metersPerPx <= 0.0) return
+        val maxM = metersPerPx * 96.0 * density
+        var nice = 1.0
+        while (nice * 10 <= maxM) nice *= 10
+        nice = when {
+            nice * 5 <= maxM -> nice * 5
+            nice * 2 <= maxM -> nice * 2
+            else -> nice
+        }
+        val lenPx = (nice / metersPerPx).toFloat()
+        val label = if (nice >= 1000) "${(nice / 1000).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }} km" else "${nice.toInt()} m"
+
+        val x0 = 12f * density
+        val tick = 5f * density
+        scalePath.reset()
+        scalePath.moveTo(x0, baseY - tick)
+        scalePath.lineTo(x0, baseY)
+        scalePath.lineTo(x0 + lenPx, baseY)
+        scalePath.lineTo(x0 + lenPx, baseY - tick)
+
+        val ink = if (darkBackground) 0xFFE2E8F0.toInt() else 0xFF1E293B.toInt()
+        val halo = if (darkBackground) 0xCC0B1220.toInt() else 0xCCFFFFFF.toInt()
+        scaleBarPaint.color = halo
+        scaleBarPaint.strokeWidth = 4.5f * density
+        canvas.drawPath(scalePath, scaleBarPaint)
+        scaleBarPaint.color = ink
+        scaleBarPaint.strokeWidth = 1.8f * density
+        canvas.drawPath(scalePath, scaleBarPaint)
+
+        scaleTextPaint.style = Paint.Style.STROKE
+        scaleTextPaint.strokeWidth = 3f * density
+        scaleTextPaint.color = halo
+        canvas.drawText(label, x0 + 3f * density, baseY - tick - 3f * density, scaleTextPaint)
+        scaleTextPaint.style = Paint.Style.FILL
+        scaleTextPaint.color = ink
+        canvas.drawText(label, x0 + 3f * density, baseY - tick - 3f * density, scaleTextPaint)
     }
 
     private fun drawTiles(canvas: Canvas) {

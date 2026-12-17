@@ -877,6 +877,7 @@ object UiKit {
             contentDescription = icon.spokenLabel()
             setOnClickListener { onClick() }
             attachPressSpring(this, 0.92f)
+            if (sizeDp < 48f) expandTouchTarget(this, 48f)
         }
     }
 
@@ -1208,6 +1209,23 @@ object UiKit {
                 .setDuration(220L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
+        }
+    }
+
+    /**
+     * Grows [view]'s touch area to at least [minDp] square without changing its size or layout,
+     * by registering a TouchDelegate on its parent (re-measured on every layout).
+     */
+    fun expandTouchTarget(view: View, minDp: Float) {
+        view.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+            val parent = v.parent as? ViewGroup ?: return@addOnLayoutChangeListener
+            val min = dp(v.context, minDp)
+            val padX = maxOf(0, (min - (r - l)) / 2)
+            val padY = maxOf(0, (min - (b - t)) / 2)
+            val rect = Rect(l - padX, t - padY, r + padX, b + padY)
+            val multi = parent.touchDelegate as? MultiTouchDelegate
+                ?: MultiTouchDelegate(parent).also { parent.touchDelegate = it }
+            multi.put(v, rect)
         }
     }
 
@@ -1860,4 +1878,36 @@ class RouteThumbDrawable(
 
     @Deprecated("Deprecated in Java", ReplaceWith("PixelFormat.TRANSLUCENT"))
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+
+/**
+ * TouchDelegate that serves several small children of one parent: a DOWN inside any child's
+ * expanded rect is routed to that child, and the rest of the gesture follows it.
+ * The parent only consults it for touches no child consumed, so real hits are unaffected.
+ */
+class MultiTouchDelegate(private val host: View) : android.view.TouchDelegate(Rect(), host) {
+    private val targets = LinkedHashMap<View, android.view.TouchDelegate>()
+    private var active: android.view.TouchDelegate? = null
+
+    fun put(child: View, rect: Rect) {
+        // Screens are rebuilt often; drop children that are no longer attached here.
+        targets.keys.retainAll { it.parent === host }
+        targets[child] = android.view.TouchDelegate(rect, child)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            active = null
+            for ((child, d) in targets) {
+                if (child.visibility != View.VISIBLE || child.parent !== host) continue
+                if (d.onTouchEvent(event)) { active = d; return true }
+            }
+            return false
+        }
+        val d = active ?: return false
+        val handled = d.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) active = null
+        return handled
+    }
 }
