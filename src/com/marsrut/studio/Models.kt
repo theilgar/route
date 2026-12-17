@@ -62,7 +62,9 @@ data class RouteModel(
     var startPoint: RoutePoint,
     var endPoint: RoutePoint,
     var points: MutableList<RoutePoint> = mutableListOf(),
-    var waypoints: MutableList<RouteWaypoint>? = null
+    var waypoints: MutableList<RouteWaypoint>? = null,
+    /** UI-only tag color (ARGB); 0 = theme accent. Saved in app state, never in exported .bak. */
+    var color: Int = 0
 )
 
 /** Profile workspace owning an isolated route list, settings, and .bak metadata. */

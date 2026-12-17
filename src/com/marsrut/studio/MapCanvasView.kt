@@ -233,8 +233,20 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         strokeWidth = 14f * density
         maskFilter = BlurMaskFilter(3f * density, BlurMaskFilter.Blur.NORMAL)
     }
-    private val routeStartColor = 0xFF34D399.toInt()
-    private val routeEndColor = 0xFF0D9488.toInt()
+    private var routeStartColor = 0xFF34D399.toInt()
+    private var routeEndColor = 0xFF0D9488.toInt()
+
+    /** Tints the main route line; 0 restores the default emerald gradient. */
+    fun setMainRouteColor(color: Int) {
+        val (start, end, casing) = if (color == 0) Triple(0xFF34D399.toInt(), 0xFF0D9488.toInt(), 0xFF064E3B.toInt())
+            else Triple(UiKit.shade(color, 0.25f), UiKit.shade(color, -0.12f), UiKit.shade(color, -0.6f))
+        if (start == routeStartColor && end == routeEndColor) return
+        routeStartColor = start
+        routeEndColor = end
+        routeCasingPaint.color = casing
+        arrowOutlinePaint.color = UiKit.shade(end, -0.45f)
+        invalidate()
+    }
     private val selRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = 0xFFF59E0B.toInt()

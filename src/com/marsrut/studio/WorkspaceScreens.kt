@@ -27,6 +27,7 @@ interface WorkspaceCallbacks {
     fun onUndoRouteFromCard(routeId: String)
     fun onRenameRoute(routeId: String)
     fun onDuplicateRoute(routeId: String)
+    fun onPickRouteColor(routeId: String)
     fun onDeleteRoute(routeId: String)
     fun onDeleteAllRoutes()
     fun onDeleteBatch(selectedIds: List<String>)
@@ -1347,6 +1348,7 @@ class WorkspaceScreens(
         isBatchChecked: Boolean,
         extraBadgeText: String? = null,
         thumbPoints: List<RoutePoint>? = null,
+        tagColor: Int = 0,
         onToggleBatch: () -> Unit,
         onShortTap: () -> Unit,
         onLongSelect: () -> Unit
@@ -1402,20 +1404,21 @@ class WorkspaceScreens(
         } else {
             val iconActive = isRunning || isSelected
             // Active items get a solid gradient tile; idle ones a soft tinted tile in the accent hue.
+            val tint = if (tagColor != 0) tagColor else palette.accent
             val indicator = FrameLayout(ctx).apply {
-                background = if (iconActive) UiKit.gradientBox(ctx, palette.accent, 13f)
-                    else UiKit.roundBox(ctx, UiKit.withAlpha(palette.accent, 0x1F), 13f, UiKit.withAlpha(palette.accent, 0x2E), 1f)
+                background = if (iconActive) UiKit.gradientBox(ctx, tint, 13f)
+                    else UiKit.roundBox(ctx, UiKit.withAlpha(tint, 0x1F), 13f, UiKit.withAlpha(tint, 0x2E), 1f)
                 // Routes show a miniature of their own shape; anything else (or a degenerate route) the icon.
                 val thumb = thumbPoints?.let {
                     if (iconActive) RouteThumbDrawable(it, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFFFFF.toInt(), ctx.resources.displayMetrics.density)
-                    else RouteThumbDrawable(it, UiKit.shade(palette.accent, 0.25f), palette.accent, palette.danger, ctx.resources.displayMetrics.density)
+                    else RouteThumbDrawable(it, UiKit.shade(tint, 0.25f), tint, palette.danger, ctx.resources.displayMetrics.density)
                 }?.takeIf { it.isDrawable }
                 if (thumb != null) {
                     addView(ImageView(ctx).apply { setImageDrawable(thumb) },
                         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 } else {
                     addView(ImageView(ctx).apply {
-                        setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else palette.accent, 2.0f))
+                        setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else tint, 2.0f))
                     }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
                 }
             }
@@ -1742,6 +1745,7 @@ class WorkspaceScreens(
                                 RouteCardMenuAction.UNDO -> cb.onUndoRouteFromCard(rId)
                                 RouteCardMenuAction.RENAME -> cb.onRenameRoute(rId)
                                 RouteCardMenuAction.DUPLICATE -> cb.onDuplicateRoute(rId)
+                                RouteCardMenuAction.COLOR -> cb.onPickRouteColor(rId)
                                 RouteCardMenuAction.DELETE -> cb.onDeleteRoute(rId)
                             }
                         }
@@ -1843,6 +1847,7 @@ class WorkspaceScreens(
                 isBatchChecked = batchMode && selectedBatchIds.contains(route.id),
                 extraBadgeText = if (!isSimPlayingThis && !isActive && undoCount > 0) "Geri ($undoCount)" else null,
                 thumbPoints = route.points,
+                tagColor = route.color,
                 onToggleBatch = {
                     if (selectedBatchIds.contains(route.id)) selectedBatchIds.remove(route.id)
                     else selectedBatchIds.add(route.id)

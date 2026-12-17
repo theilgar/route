@@ -973,6 +973,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             if (!isActive) {
                 actions.add(UiKit.SheetAction(AppIcon.CHECK, "Standart et", "Bu marşrutu seçilmiş et") { onSetActiveRoute(route.id) })
             }
+            actions.add(UiKit.SheetAction(AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", palette.purple) { onPickRouteColor(route.id) })
             actions.add(UiKit.SheetAction(AppIcon.TOOLS, "Alətlər", "Əks çevir, sıxlaşdır, sadələşdir, adını dəyiş", palette.textMuted) { openToolsForRoute(route) })
             UiKit.showActionSheet(this, palette, route.name, "Marşrut əməliyyatları", actions)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this, UiKit.HEIGHT_LG)))
@@ -2933,6 +2934,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             markers.add(MapMarker("search_pin", MapMarkerKind.SEARCH_PIN, pin.latitude, pin.longitude, pin.shortName))
         }
 
+        mapCanvas.setMainRouteColor(route?.color ?: 0)
         mapCanvas.setRouteOverlays(mainCoords, pickSpan, redSpan, altLines, markers, midpoints, selectedVertexIdx)
     }
 
@@ -3580,6 +3582,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         activeProfile().routes.add(0, copy)
         showToast("Marşrut kopyalandı")
         refreshWorkspaceAndMap()
+    }
+
+    override fun onPickRouteColor(routeId: String) {
+        val route = findRoute(routeId) ?: return
+        UiKit.showColorPicker(this, ThemePalette.of(state.ui.theme), "Marşrut rəngi", route.color) { c ->
+            route.color = c
+            refreshWorkspaceAndMap()
+        }
     }
 
     override fun onDeleteRoute(routeId: String) {

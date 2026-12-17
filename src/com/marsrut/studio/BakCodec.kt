@@ -45,7 +45,8 @@ object BakCodec {
             startPoint = r.startPoint.copy(),
             endPoint = r.endPoint.copy(),
             points = pts,
-            waypoints = wps
+            waypoints = wps,
+            color = r.color
         )
     }
 
@@ -638,7 +639,8 @@ object BakCodec {
             startPoint = startPoint,
             endPoint = endPoint,
             points = pts,
-            waypoints = wps
+            waypoints = wps,
+            color = o.optInt("_color", 0)
         )
     }
 
@@ -666,6 +668,7 @@ object BakCodec {
             }
             out.put("_waypoints", wpsArr)
         }
+        if (includeInternalWaypoints && route.color != 0) out.put("_color", route.color)
         return out
     }
 

@@ -39,6 +39,7 @@ enum class RouteCardMenuAction {
     UNDO,
     RENAME,
     DUPLICATE,
+    COLOR,
     DELETE
 }
 
@@ -598,6 +599,9 @@ object DialogViews {
         })
         box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.COPY, "Dublikat Yarat", "", "", palette.textMuted) {
             dlg.dismiss(); onAction(RouteCardMenuAction.DUPLICATE)
+        })
+        box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.SPARKLES, "Rəngi Dəyiş", "Siyahıda və xəritədə marşrut rəngi", "", palette.purple) {
+            dlg.dismiss(); onAction(RouteCardMenuAction.COLOR)
         })
         box.addView(UiKit.makeSettingsRow(ctx, palette, AppIcon.TRASH, "Marşrutu Sil", "", "", palette.danger, false) {
             dlg.dismiss(); onAction(RouteCardMenuAction.DELETE)

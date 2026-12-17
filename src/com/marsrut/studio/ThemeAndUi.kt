@@ -1221,6 +1221,68 @@ object UiKit {
         }
     }
 
+    /** Route tag colors; 0 means "theme accent". */
+    val ROUTE_COLORS: List<Pair<Int, String>> = listOf(
+        0 to "Standart",
+        0xFF3B82F6.toInt() to "Mavi",
+        0xFF8B5CF6.toInt() to "Bənövşəyi",
+        0xFFEC4899.toInt() to "Çəhrayı",
+        0xFFF97316.toInt() to "Narıncı",
+        0xFFEAB308.toInt() to "Sarı",
+        0xFF14B8A6.toInt() to "Firuzəyi",
+        0xFFEF4444.toInt() to "Qırmızı"
+    )
+
+    /** Bottom sheet with a 4x2 grid of color swatches; the current one is ringed and checked. */
+    fun showColorPicker(ctx: Context, palette: ThemePalette, title: String, current: Int, onPick: (Int) -> Unit) {
+        lateinit var dlg: Dialog
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(makeDialogTitle(ctx, palette, AppIcon.SPARKLES, palette.purple, title))
+        val grid = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(ctx, 16f), 0, dp(ctx, 4f)) }
+        ROUTE_COLORS.chunked(4).forEach { rowItems ->
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            rowItems.forEach { (c, name) ->
+                val color = if (c == 0) palette.accent else c
+                val sel = c == current
+                val cell = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = name + if (sel) ", seçilib" else ""
+                    background = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, roundBox(ctx, WHITE, RADIUS_MD))
+                    setPadding(0, dp(ctx, 8f), 0, dp(ctx, 8f))
+                    addView(FrameLayout(ctx).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            colors = intArrayOf(shade(color, 0.15f), shade(color, -0.08f))
+                            if (sel) setStroke(dp(ctx, 3f), palette.text)
+                        }
+                        if (sel) addView(ImageView(ctx).apply {
+                            setImageDrawable(VectorIconDrawable(AppIcon.CHECK, WHITE, 3f))
+                        }, FrameLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f), Gravity.CENTER))
+                    }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)))
+                    addView(TextView(ctx).apply {
+                        text = name
+                        setTextColor(if (sel) palette.text else palette.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setPadding(0, dp(ctx, 5f), 0, 0)
+                    })
+                    setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        dlg.dismiss()
+                        onPick(c)
+                    }
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            grid.addView(row)
+        }
+        box.addView(grid)
+        dlg = createBottomSheet(ctx, palette, box)
+        dlg.show()
+    }
+
     /** One entry of [showActionSheet]. */
     data class SheetAction(
         val icon: AppIcon,
