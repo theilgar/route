@@ -1,0 +1,46 @@
+# Marşrut Studiyası: notes for Claude
+
+Android app `com.marsrut.studio` built from native Kotlin views (no XML layouts, no WebView). `build.sh` drives aapt2, kotlinc, javac and d8 directly; there is no Gradle.
+
+## Scope
+
+Claude works on the route editor: the workspace UI, the map and its bottom dock, dialogs, the routing/search/Gemini clients, and the route file codecs. The maintainer owns the simulation engine and edits it in this same working tree, often while Claude works:
+
+- `src/com/marsrut/studio/{hook,ipc,service,engine,model}/` and `native/`
+- `SimEngineDialogs.kt`
+- `MainActivity.kt` from the section "Root & LSPosed Simulation Engine Controls" to the end
+- the engine groups of the Ayarlar tab (`buildSettingsSegment` in `WorkspaceScreens.kt`)
+- `build.sh`, `AndroidManifest.xml`, `MarsrutStudiyasi.apk`
+
+Leave those files byte-for-byte as they are, renames included. When UI code moves, keep a `@Deprecated` forwarder for the engine caller, like the three at the end of `BakCodec.kt`.
+
+## Where things live
+
+UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engine.
+
+- `MainActivity.kt`: the map overlay and its bottom dock modes (route card, optimal preview, A→B planner, 3-mode editor), undo, file import/export, every `WorkspaceCallbacks` handler.
+- `WorkspaceScreens.kt`: top bar, drawer, FAB, `render()`, Ayarlar tab. The other tabs are `LocationsTab`, `RoutesTab` and `FileTab`; they share builders from `WorkspaceKit` and the `LiveControlCard`.
+- Route helpers: `RouteOps`, `RouteGeometry`, `RouteFormat`, `InputParsers`. File formats: `BakCodec` (.bak), `GpxGeoJsonCodec`, `AppStateJson`. `WorkspaceStore` saves `workspace.json`.
+
+## How the UI updates
+
+- After changing workspace data, call `refreshWorkspaceAndMap()`. It schedules the save (`WorkspaceStore.markDirty`, 400 ms debounce), syncs the engine, and marks what is on screen for one redraw after the current event. The redraw is deferred, so code right after the call still sees the old views.
+- `WorkspaceScreens.render()` returns early while its `structKey` is unchanged, because status broadcasts call it several times a second. Anything new that a tab shows must go into `structKey`, or it appears only when something else changes.
+- While the map is open the workspace list is not redrawn; `closeMapOverlay()` redraws it.
+- Build views from the design system: colours from `ThemePalette.of(theme)`, text sizes from `TextSize`, buttons from `UiKit.makeChipButton`, rows from `makeSettingsRow` / `makeToggleRow`, sheets from `UiKit.Sheet` / `showActionSheet`, sizes through `UiKit.dp`. Each kind of element has one style across all screens.
+- UI text is Azerbaijani; code comments and commit messages are English.
+
+## Checking a change
+
+The APK builds only on the phone (Termux), because `build.sh` links the native libraries against Android system libraries. The maintainer builds and tests there. Off the phone, type-check everything:
+
+```bash
+CP=sdk/android_framework.jar:sdk/android_location.jar:sdk/android_wifi.jar:sdk/android_core.jar:sdk/android.jar  # build.sh's SDK_CP
+kotlinc -jvm-target 11 -nowarn -cp "$CP" -d "$(mktemp -d)" $(find src -name '*.kt') $(find src -name '*.java') 2>&1 | grep 'error:'
+```
+
+The baseline is no output, so any error line is new. A run takes about two minutes. `kotlinc` is not installed in the dev chroot; use the 2.1.0 compiler from https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip.
+
+## Committing
+
+Stage files by explicit path, then confirm with `git diff --cached --name-only` that only your files are staged: the maintainer's engine edits sit uncommitted in the same tree. Push each finished stage to `main` without waiting to be asked. End the report with what was type-checked and what still needs a test on the phone.
