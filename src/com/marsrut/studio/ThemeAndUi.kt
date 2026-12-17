@@ -1701,3 +1701,80 @@ class ToggleSwitchView(ctx: Context, private val palette: ThemePalette, initial:
         }
     }
 }
+
+/**
+ * Miniature of a route's shape for list tiles: the points are fitted into the bounds with
+ * equal-ish x/y scale (longitude shrunk by cos(latitude)), drawn as a gradient polyline with a
+ * start dot and an end ring. Long routes are thinned to at most ~120 vertices.
+ */
+class RouteThumbDrawable(
+    points: List<RoutePoint>,
+    private val lineStart: Int,
+    private val lineEnd: Int,
+    private val endColor: Int,
+    private val density: Float
+) : Drawable() {
+    private val xs: FloatArray
+    private val ys: FloatArray
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 2.2f * density
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+    }
+    private val path = Path()
+
+    init {
+        val step = maxOf(1, points.size / 120)
+        val sample = points.filterIndexed { i, _ -> i % step == 0 || i == points.lastIndex }
+        val midLat = if (sample.isEmpty()) 0.0 else sample.sumOf { it.latitude } / sample.size
+        val k = kotlin.math.cos(Math.toRadians(midLat))
+        xs = FloatArray(sample.size) { (sample[it].longitude * k).toFloat() }
+        ys = FloatArray(sample.size) { (-sample[it].latitude).toFloat() }
+    }
+
+    val isDrawable: Boolean get() = xs.size >= 2 && (xs.max() - xs.min() > 0f || ys.max() - ys.min() > 0f)
+
+    override fun draw(canvas: Canvas) {
+        if (!isDrawable) return
+        val b = bounds
+        val pad = 4.5f * density
+        val minX = xs.min(); val maxX = xs.max(); val minY = ys.min(); val maxY = ys.max()
+        val spanX = maxOf(maxX - minX, 1e-9f)
+        val spanY = maxOf(maxY - minY, 1e-9f)
+        val availW = b.width() - pad * 2
+        val availH = b.height() - pad * 2
+        val scale = minOf(availW / spanX, availH / spanY)
+        val offX = b.left + pad + (availW - spanX * scale) / 2f
+        val offY = b.top + pad + (availH - spanY * scale) / 2f
+        fun px(i: Int) = offX + (xs[i] - minX) * scale
+        fun py(i: Int) = offY + (ys[i] - minY) * scale
+
+        path.reset()
+        path.moveTo(px(0), py(0))
+        for (i in 1 until xs.size) path.lineTo(px(i), py(i))
+        linePaint.shader = LinearGradient(px(0), py(0), px(xs.lastIndex), py(xs.lastIndex), lineStart, lineEnd, Shader.TileMode.CLAMP)
+        canvas.drawPath(path, linePaint)
+
+        dotPaint.color = lineStart
+        canvas.drawCircle(px(0), py(0), 2.6f * density, dotPaint)
+        ringPaint.color = endColor
+        canvas.drawCircle(px(xs.lastIndex), py(xs.lastIndex), 2.6f * density, ringPaint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        linePaint.alpha = alpha; dotPaint.alpha = alpha; ringPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        linePaint.colorFilter = colorFilter; dotPaint.colorFilter = colorFilter; ringPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java", ReplaceWith("PixelFormat.TRANSLUCENT"))
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}

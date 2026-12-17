@@ -1346,6 +1346,7 @@ class WorkspaceScreens(
         isBatchMode: Boolean,
         isBatchChecked: Boolean,
         extraBadgeText: String? = null,
+        thumbPoints: List<RoutePoint>? = null,
         onToggleBatch: () -> Unit,
         onShortTap: () -> Unit,
         onLongSelect: () -> Unit
@@ -1404,11 +1405,22 @@ class WorkspaceScreens(
             val indicator = FrameLayout(ctx).apply {
                 background = if (iconActive) UiKit.gradientBox(ctx, palette.accent, 13f)
                     else UiKit.roundBox(ctx, UiKit.withAlpha(palette.accent, 0x1F), 13f, UiKit.withAlpha(palette.accent, 0x2E), 1f)
-                addView(ImageView(ctx).apply {
-                    setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else palette.accent, 2.0f))
-                }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
+                // Routes show a miniature of their own shape; anything else (or a degenerate route) the icon.
+                val thumb = thumbPoints?.let {
+                    if (iconActive) RouteThumbDrawable(it, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFFFFF.toInt(), ctx.resources.displayMetrics.density)
+                    else RouteThumbDrawable(it, UiKit.shade(palette.accent, 0.25f), palette.accent, palette.danger, ctx.resources.displayMetrics.density)
+                }?.takeIf { it.isDrawable }
+                if (thumb != null) {
+                    addView(ImageView(ctx).apply { setImageDrawable(thumb) },
+                        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                } else {
+                    addView(ImageView(ctx).apply {
+                        setImageDrawable(VectorIconDrawable(icon, if (iconActive) 0xFFFFFFFF.toInt() else palette.accent, 2.0f))
+                    }, FrameLayout.LayoutParams(UiKit.dp(ctx, 20f), UiKit.dp(ctx, 20f), Gravity.CENTER))
+                }
             }
-            card.addView(indicator, LinearLayout.LayoutParams(UiKit.dp(ctx, 42f), UiKit.dp(ctx, 42f)).apply {
+            val tileSz = UiKit.dp(ctx, if (thumbPoints != null) 48f else 42f)
+            card.addView(indicator, LinearLayout.LayoutParams(tileSz, tileSz).apply {
                 marginEnd = UiKit.dp(ctx, 12f)
             })
         }
@@ -1830,6 +1842,7 @@ class WorkspaceScreens(
                 isBatchMode = batchMode,
                 isBatchChecked = batchMode && selectedBatchIds.contains(route.id),
                 extraBadgeText = if (!isSimPlayingThis && !isActive && undoCount > 0) "Geri ($undoCount)" else null,
+                thumbPoints = route.points,
                 onToggleBatch = {
                     if (selectedBatchIds.contains(route.id)) selectedBatchIds.remove(route.id)
                     else selectedBatchIds.add(route.id)
