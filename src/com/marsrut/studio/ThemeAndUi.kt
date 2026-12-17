@@ -1441,34 +1441,98 @@ object UiKit {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val root = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = sheetBox(ctx, palette.surface, 26f, palette.border)
-            setPadding(dp(ctx, 18f), dp(ctx, 10f), dp(ctx, 18f), dp(ctx, 22f))
+        val screenH = ctx.resources.displayMetrics.heightPixels
+        val peekH = (screenH * 0.62f).toInt()
+        val fullH = (screenH * 0.92f).toInt()
 
-            // Drag handle bar
-            val handle = View(ctx).apply {
-                background = roundBox(ctx, withAlpha(palette.textMuted, 0x66), RADIUS_PILL)
+        // Content scrolls inside a height cap: tall sheets open at ~62% and can be dragged up to ~92%.
+        val scroll = object : ScrollView(ctx) {
+            var maxH = peekH
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
             }
-            val hLp = LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 4f)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(ctx, 14f)
-            }
-            addView(handle, hLp)
-            addView(contentView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            translationY = dpF(ctx, 24f)
-            alpha = 0f
-            animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
-        }
-
-        val scroll = ScrollView(ctx).apply {
+        }.apply {
             isFillViewport = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            addView(root)
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 18f), 0, dp(ctx, 18f), dp(ctx, 22f))
+                addView(contentView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            })
         }
 
-        dlg.setContentView(scroll)
-        installFontWalker(scroll)
+        val sheet = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = sheetBox(ctx, palette.surface, 26f, palette.border)
+        }
+
+        // Grab zone: a full-width strip around the handle bar; drag down to close, up to expand.
+        val grab = FrameLayout(ctx).apply {
+            contentDescription = "Pəncərəni bağlamaq üçün aşağı çəkin"
+            addView(View(ctx).apply {
+                background = roundBox(ctx, withAlpha(palette.textMuted, 0x66), RADIUS_PILL)
+            }, FrameLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 4f), Gravity.CENTER))
+        }
+        sheet.addView(grab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 28f)))
+        sheet.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        var downY = 0f
+        var startMax = peekH
+        var vt: android.view.VelocityTracker? = null
+        grab.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.rawY
+                    startMax = scroll.maxH
+                    sheet.animate().cancel()
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(ev)
+                    val dy = ev.rawY - downY
+                    val canGrow = scroll.getChildAt(0).height > scroll.height
+                    if (dy < 0 && (canGrow || scroll.maxH > peekH)) {
+                        // Dragging up enlarges the sheet (only when content is taller than it).
+                        sheet.translationY = 0f
+                        scroll.maxH = (startMax - dy.toInt()).coerceIn(peekH, fullH)
+                        scroll.requestLayout()
+                    } else {
+                        sheet.translationY = maxOf(0f, dy)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(ev)
+                    vt?.computeCurrentVelocity(1000)
+                    val vy = vt?.yVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    val dragged = sheet.translationY
+                    when {
+                        dragged > sheet.height * 0.25f || vy > 1800f -> {
+                            sheet.animate().translationY(sheet.height.toFloat()).setDuration(170L)
+                                .setInterpolator(DecelerateInterpolator()).withEndAction { dlg.dismiss() }.start()
+                        }
+                        dragged > 0f -> sheet.animate().translationY(0f).setDuration(220L)
+                            .setInterpolator(OvershootInterpolator(1.1f)).start()
+                        else -> {
+                            // Snap the height to peek or full, whichever is nearer (fast flicks win).
+                            val target = if (vy < -1200f || scroll.maxH > (peekH + fullH) / 2) fullH else peekH
+                            val anim = ValueAnimator.ofInt(scroll.maxH, target).setDuration(200L)
+                            anim.interpolator = DecelerateInterpolator()
+                            anim.addUpdateListener { scroll.maxH = it.animatedValue as Int; scroll.requestLayout() }
+                            anim.start()
+                        }
+                    }
+                }
+            }
+            true
+        }
+
+        sheet.translationY = dpF(ctx, 24f)
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
+
+        dlg.setContentView(sheet)
+        installFontWalker(sheet)
         dlg.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
