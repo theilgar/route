@@ -65,13 +65,13 @@ object DialogViews {
             isFocusable = true
 
             val iconBox = FrameLayout(ctx).apply {
-                background = UiKit.roundBox(ctx, (accentColor and 0x00FFFFFF) or 0x22000000, 10f)
+                background = UiKit.roundBox(ctx, (accentColor and 0x00FFFFFF) or 0x22000000, 11f)
                 val s = UiKit.dp(ctx, 36f)
                 layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiKit.dp(ctx, 12f) }
                 val iv = ImageView(ctx).apply {
                     setImageDrawable(VectorIconDrawable(icon, accentColor, 2.0f))
                 }
-                addView(iv, FrameLayout.LayoutParams(UiKit.dp(ctx, 19f), UiKit.dp(ctx, 19f), Gravity.CENTER))
+                addView(iv, FrameLayout.LayoutParams(UiKit.dp(ctx, 18f), UiKit.dp(ctx, 18f), Gravity.CENTER))
             }
             addView(iconBox)
 
@@ -383,8 +383,8 @@ object DialogViews {
             dlg.dismiss()
             onDelete()
         }
-        row2.addView(btnCut, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 42f), 1.2f).apply { marginEnd = UiKit.dp(ctx, 8f) })
-        row2.addView(btnDel, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 42f), 1f))
+        row2.addView(btnCut, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.2f).apply { marginEnd = UiKit.dp(ctx, 8f) })
+        row2.addView(btnDel, LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f))
         box.addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 8f) })
 
         dlg = UiKit.createBottomSheet(ctx, palette, box)
@@ -477,7 +477,7 @@ object DialogViews {
 
         val tvStatus = TextView(ctx).apply {
             setTextColor(palette.info)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             visibility = View.GONE
             setPadding(0, UiKit.dp(ctx, 6f), 0, 0)
         }
@@ -673,7 +673,7 @@ object DialogViews {
         })
 
         val tvStatus = TextView(ctx).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             visibility = View.GONE
             setPadding(0, UiKit.dp(ctx, 8f), 0, 0)
         }
@@ -683,8 +683,8 @@ object DialogViews {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, UiKit.dp(ctx, 12f), 0, 0)
         }
-        val lp = LinearLayout.LayoutParams(0, UiKit.dp(ctx, 42f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
-        val lpEnd = LinearLayout.LayoutParams(0, UiKit.dp(ctx, 42f), 1.2f)
+        val lp = LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
+        val lpEnd = LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.2f)
 
         row.addView(UiKit.makeChipButton(ctx, palette, "Göstər / Gizlət", null, palette.cardElevated, palette.textMuted, palette.border) {
             plain = !plain

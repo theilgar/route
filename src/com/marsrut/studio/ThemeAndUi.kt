@@ -781,7 +781,7 @@ object UiKit {
             isClickable = true
             isFocusable = true
 
-            val iconBg = (iconTint and 0x00FFFFFF) or 0x1F000000
+            val iconBg = (iconTint and 0x00FFFFFF) or 0x22000000
             val badge = FrameLayout(ctx).apply {
                 background = roundBox(ctx, iconBg, 11f)
                 addView(ImageView(ctx).apply {
@@ -817,7 +817,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = trailingValue
                     setTextColor(palette.accent)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                     maxLines = 1
                     setPadding(dp(ctx, 6f), 0, dp(ctx, 4f), 0)
@@ -977,7 +977,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = subtitle
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setPadding(0, dp(ctx, 3f), 0, 0)
                 })
             }
@@ -1018,10 +1018,16 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
 
     fun show(message: String, palette: ThemePalette, isError: Boolean = false, durationMs: Long = 2600L) {
         removeCallbacks(hideRunnable)
-        val fill = if (isError) palette.danger else 0xFF0F172A.toInt()
-        val stroke = if (isError) palette.danger else palette.accent
+        // Theme-aware inverse surface so the banner stays clearly visible in BOTH
+        // light and dark mode (previously a near-black fill vanished against the dark bg).
+        val fill = when {
+            isError -> palette.danger
+            palette.isDark -> 0xFF1F2A44.toInt()
+            else -> 0xFF1E293B.toInt()
+        }
+        val stroke = if (isError) palette.danger else 0x33FFFFFF
         label.text = message
-        label.background = UiKit.roundBox(context, fill, 999f, stroke, 1.2f)
+        label.background = UiKit.roundBox(context, fill, 999f, stroke, 1f)
         visibility = VISIBLE
         translationY = -UiKit.dpF(context, 14f)
         animate().alpha(1f).translationY(0f).setInterpolator(DecelerateInterpolator()).setDuration(180).start()
