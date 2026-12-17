@@ -1205,7 +1205,7 @@ class WorkspaceScreens(
     ): EditText {
         var current = initialQuery
         return UiKit.makeEditText(ctx, palette, hint, initialQuery).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             background = android.graphics.drawable.StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_focused),
                     UiKit.roundBox(ctx, palette.card, UiKit.RADIUS_PILL, palette.accent, 1.5f))
@@ -1903,9 +1903,8 @@ class WorkspaceScreens(
     private fun buildSettingsSegment(state: AppState, prof: ProfileWorkspace, palette: ThemePalette, simStatus: SimUiStatus) {
         val statusLabel = when {
             simStatus.hookMode == 2 -> "Native Root Qoşulub"
-            simStatus.rootUidGranted && simStatus.hookActive -> "Root + LSPosed Qoşulub"
-            simStatus.hookActive && simStatus.selfXposed -> "LSPosed + IPC Qoşulub"
-            simStatus.hookActive -> "LSPosed Qoşulub"
+            simStatus.rootUidGranted && simStatus.hookActive -> "Root Hook Qoşulub"
+            simStatus.hookActive -> "Native Hook Qoşulub"
             simStatus.mockDenied -> "İnjeksiya Xətası"
             simStatus.rootUidGranted -> "UID 0 Hazır"
             else -> "Yoxla"
@@ -1916,15 +1915,13 @@ class WorkspaceScreens(
                 val se = if (simStatus.selinuxLabel.isNotBlank()) " · SELinux: ${simStatus.selinuxLabel}" else ""
                 "inj64 + libmarsrut_art.so android & GMS-də qoşuludur$se"
             }
-            simStatus.hookActive && simStatus.rootUidGranted -> "LSPosed android/GMS hookları və Root (UID 0) hazırdır"
+            simStatus.hookActive && simStatus.rootUidGranted -> "Native android/GMS hookları və Root (UID 0) hazırdır"
             simStatus.hookActive -> "android (system_server) & GMS hookları qoşuludur"
-            simStatus.rootUidGranted -> "Root UID 0 hazırdır; startda SELinux Permissive + inj64 qoşulacaq"
-            simStatus.selfXposed -> "Modul qoşuludur; LSPosed Scope-da android & GMS seçin"
-            else -> "Root icazəsi verin (inj64) və ya LSPosed aktivləşdirin"
+            simStatus.rootUidGranted -> "Root UID 0 hazırdır; startda inj64 qoşulacaq"
+            else -> "Root icazəsi verin (inj64)"
         }
         val runModeLabel = when (simStatus.runMode) {
             "root" -> "Root Rejimi"
-            "xposed" -> "LSPosed"
             else -> "Avtomatik"
         }
         val scopeTrailing = if (simStatus.globalMode) "Qlobal" else "${simStatus.targetCount} tətbiq"
@@ -1972,15 +1969,14 @@ class WorkspaceScreens(
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.BOLT,
                 "İş Rejimi",
-                "Native ptrace (inj64) və ya LSPosed keçidi",
+                "Native ptrace (inj64) mühərriki",
                 runModeLabel, palette.accent
             ) {
                 DialogViews.showSingleChoiceSheet(
                     ctx, palette, "Mühərrik İş Rejimi", "",
                     listOf(
-                        Triple("auto", "Avtomatik (Tövsiyə)", "Əvvəl LSPosed Hook, yoxdursa su + SELinux Permissive + inj64"),
-                        Triple("root", "Root Rejimi (inj64 + Permissive)", "Simulyasiya boyu setenforce 0 + system_server & GMS injeksiya (Stopda bərpa)"),
-                        Triple("xposed", "LSPosed Sistem Hook", "Yalnız Zygisk/LSPosed Binder IPC ilə işlə")
+                        Triple("auto", "Avtomatik (Tövsiyə)", "su + inj64 ilə system_server & GMS injeksiya"),
+                        Triple("root", "Root Rejimi", "inj64 + system_server & GMS injeksiya (Stopda bərpa)")
                     ),
                     simStatus.runMode
                 ) { cb.onSelectEngineRunMode(it) }

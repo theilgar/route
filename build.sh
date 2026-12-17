@@ -60,35 +60,27 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
   exit 1
 fi
 
-echo "[3/6] Compiling Xposed stubs, Kotlin & Java sources..."
-javac \
-  -source 11 -target 11 \
-  -Xlint:-options \
-  -cp "$SDK_CP" \
-  -d "$BUILD/stubs" \
-  $(find "$ROOT/stubs" -name "*.java")
-(cd "$BUILD/stubs" && jar cf ../stubs.jar .)
-
+echo "[3/6] Compiling Kotlin & Java sources..."
 JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" -name "*.java")"
 KT_SRCS="$(find "$ROOT/src" -name "*.kt")"
 
 kotlinc \
   -J-Xmx768m \
   -jvm-target 11 \
-  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes" \
+  -cp "$SDK_CP:$BUILD/classes" \
   -d "$BUILD/classes" \
   $KT_SRCS $JAVA_SRCS
 
 javac \
   -source 11 -target 11 \
   -Xlint:-options \
-  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes:$KOTLIN_STDLIB" \
+  -cp "$SDK_CP:$BUILD/classes:$KOTLIN_STDLIB" \
   -d "$BUILD/classes" \
   $JAVA_SRCS
 
 echo "[4/6] Dexing bytecode + kotlin-stdlib with d8..."
 D8_LIBS=(--lib "$SDK_JAR")
-for j in "$ROOT/sdk/android_framework.jar" "$ROOT/sdk/android_location.jar" "$ROOT/sdk/android_wifi.jar" "$ROOT/sdk/android_core.jar" "$BUILD/stubs.jar"; do
+for j in "$ROOT/sdk/android_framework.jar" "$ROOT/sdk/android_location.jar" "$ROOT/sdk/android_wifi.jar" "$ROOT/sdk/android_core.jar"; do
   [ -f "$j" ] && D8_LIBS+=(--lib "$j")
 done
 if [ -n "${JAVA_HOME:-}" ] && [ -d "$JAVA_HOME" ]; then

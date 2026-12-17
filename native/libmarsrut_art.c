@@ -85,6 +85,12 @@ static void probe_native_dummy(JNIEnv* env, jclass cls, jint a, jlong b) {
     (void)env; (void)cls; (void)a; (void)b;
 }
 
+/* Provides the native implementation LSPosed expects for this method on some ROMs. */
+static jint JNICALL phone_get_sim_state(JNIEnv* env, jobject thiz, jint slot) {
+    (void)env; (void)thiz; (void)slot;
+    return 4; /* TelephonyManager.SIM_STATE_READY */
+}
+
 static char classify_java_type(const char* name) {
     if (!name) return 'L';
     if (strcmp(name, "void") == 0) return 'V';
@@ -1341,6 +1347,25 @@ static void* marsrut_worker_thread(void* arg) {
         (*vm)->DetachCurrentThread(vm);
         free(wa);
         return NULL;
+    }
+
+    // LSPosed marks PhoneInterfaceManager.getSimStateForSlotIndex as native
+    // without providing an implementation on some ROMs, which makes
+    // com.android.phone crash-loop. Register a safe implementation when our
+    // bridge is injected into the phone process.
+    if (wa->target_pkg[0] != '\0' && strcmp(wa->target_pkg, "com.android.phone") == 0) {
+        jclass pim = (*env)->FindClass(env, "com/android/phone/PhoneInterfaceManager");
+        if (pim != NULL) {
+            JNINativeMethod simMethod = {
+                    "getSimStateForSlotIndex", "(I)I", (void*)phone_get_sim_state
+            };
+            (*env)->RegisterNatives(env, pim, &simMethod, 1);
+            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+            (*env)->DeleteLocalRef(env, pim);
+            ALOGI("Registered SIM state bridge in com.android.phone");
+        } else if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
     }
 
     jmethodID entryMid = (*env)->GetStaticMethodID(

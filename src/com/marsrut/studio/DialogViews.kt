@@ -414,7 +414,7 @@ object DialogViews {
             text = "Mövcud marşrutları silib əvəz et"
             setTextColor(palette.text)
             buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
         }
         box.addView(cbReplace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = UiKit.dp(ctx, 6f) })
 
@@ -621,7 +621,7 @@ object DialogViews {
         })
 
         val tvStatus = TextView(ctx).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             visibility = View.GONE
             setPadding(0, UiKit.dp(ctx, 8f), 0, 0)
         }

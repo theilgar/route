@@ -34,7 +34,7 @@ public final class PhoneHooks {
         hookPhoneInterfaceManager(cl);
         hookSubscriptionManagerService(cl);
         HookApi.log("Marsrut[phone]: initialized com.android.phone hooks ("
-                + (HookApi.isNativeMode() ? "native" : "xposed") + ")");
+                + "native" + ")");
     }
 
     private static SimState queryCached() {

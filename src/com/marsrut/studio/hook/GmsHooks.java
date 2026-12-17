@@ -59,11 +59,45 @@ public final class GmsHooks {
 
     public static void init(ClassLoader cl) {
         hookLocationMockFlag();
+        hookLocationAvailability(cl);
         if (!tryHookFused(cl)) {
             scanLoadedAppClassLoaders();
         }
         ensureGmsPushTicker();
         HookApi.log("Marsrut[gms]: initialized hooks (fused=" + sFusedHooked + ")");
+    }
+
+    /**
+     * Some clients (e.g. courier apps) refuse to show a fix while GMS reports
+     * location as unavailable. Keep the availability/settings state consistent
+     * with the active simulation instead of leaving real hardware state visible.
+     */
+    private static void hookLocationAvailability(ClassLoader cl) {
+        String[] classes = {
+                "com.google.android.gms.location.LocationAvailability",
+                "com.google.android.gms.location.LocationSettingsStates"
+        };
+        String[] methods = {
+                "isLocationAvailable",
+                "isLocationPresent",
+                "isLocationUsable"
+        };
+        for (String clsName : classes) {
+            try {
+                Class<?> cls = Class.forName(clsName, false, cl);
+                for (String mName : methods) {
+                    try {
+                        HookApi.hookAllMethods(cls, mName, new HookApi.MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                                SimState s = queryCached("");
+                                if (s != null && s.active) param.setResult(true);
+                            }
+                        });
+                    } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+        }
     }
 
     private static void scanLoadedAppClassLoaders() {
@@ -140,7 +174,11 @@ public final class GmsHooks {
                 if (reg == null || rec == null) continue;
                 try {
                     String clientPkg = extractClientPackage(reg);
-                    if (!s.isPackageTargeted(clientPkg)) continue;
+                    // ClientIdentity may not be resolvable on newer GMS builds.
+                    // In global mode such registrations must still be spoofed;
+                    // isPackageTargeted(null) is false and would silently drop them.
+                    if (clientPkg != null && !s.isPackageTargeted(clientPkg)) continue;
+                    if (clientPkg == null && !s.globalMode) continue;
                     Object wrapper = buildFreshWrapper(rec.wrapperCls, s);
                     if (wrapper != null) {
                         rec.method.setAccessible(true);
@@ -223,7 +261,9 @@ public final class GmsHooks {
                                             new RegRecord(m, execOpMethod, wrapperCls, flag));
                                 }
                                 SimState s = queryCached(clientPkg);
-                                if (s == null || !s.isPackageTargeted(clientPkg)) return;
+                                if (s == null) return;
+                                if (clientPkg != null && !s.isPackageTargeted(clientPkg)) return;
+                                if (clientPkg == null && !s.globalMode) return;
                                 Object wrapper = param.args[0];
                                 if (wrapper == null) return;
                                 Object replaced = replaceLocationsInWrapper(wrapperCls, wrapper, s);

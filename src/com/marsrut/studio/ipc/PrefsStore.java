@@ -9,7 +9,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Shared simulation preferences (world-readable when LSPosed xposedsharedprefs is active)
+ * Shared simulation preferences (world-readable for the native hook engine)
  * storing live engine settings, active route queue, Wi-Fi/Cell/Step presets, and Rocker preferences.
  */
 public final class PrefsStore {

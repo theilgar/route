@@ -106,8 +106,9 @@ public final class NativeHookBridge implements HookApi.Backend {
                 SystemServerHooks.init(cl);
                 safeLogInfo("SystemServerHooks active via native ptrace ART engine");
             } else if ("com.android.phone".equals(targetPkg)) {
-                PhoneHooks.init(cl);
-                safeLogInfo("PhoneHooks active via native ptrace ART engine");
+                // Disabled: LSPosed hooks this process on some ROMs and native
+                // hooks on top cause a fatal double-hook crash loop.
+                safeLogInfo("Skipping native phone hooks (LSPosed conflict)");
             } else if (HookApi.GMS_PKG.equals(targetPkg)
                     || "com.google.android.gms.persistent".equals(targetPkg)) {
                 GmsHooks.init(cl);

@@ -112,8 +112,8 @@ data class ThemePalette(
                 ThemePalette(
                     isDark = false,
                     bg = 0xFFF4F6FA.toInt(),
-                    surface = 0xFFFFFFFF.toInt(),
-                    card = 0xFFFFFFFF.toInt(),
+                    surface = UiKit.WHITE,
+                    card = UiKit.WHITE,
                     cardElevated = 0xFFEEF2F7.toInt(),
                     border = 0xFFE2E8F0.toInt(),
                     text = 0xFF0F172A.toInt(),
@@ -1007,7 +1007,7 @@ object UiKit {
             setText(initial)
             setTextColor(palette.text)
             setHintTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isSingleLine = singleLine
             inputType = inputTypeFlags
             // Accent outline while focused so the active field is obvious.
@@ -1510,7 +1510,7 @@ object UiKit {
             }
             val tv = TextView(ctx).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) TextSize.CAPTION.sp else TextSize.SMALL.sp)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -1772,7 +1772,7 @@ object UiKit {
                 addView(TextView(ctx).apply {
                     text = title
                     setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); letterSpacing = -0.01f
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.HEADLINE.sp); letterSpacing = -0.01f
                     typeface = UiKit.font(Typeface.BOLD)
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
@@ -1819,7 +1819,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
             marginEnd = UiKit.dp(ctx, 8f)
         })
         label.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             typeface = UiKit.font(Typeface.NORMAL)
             setTextColor(UiKit.WHITE)
             maxLines = 2
@@ -1829,7 +1829,7 @@ class ToastOverlay(ctx: Context) : FrameLayout(ctx) {
             weight = 1f
         })
         action.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             typeface = UiKit.font(Typeface.BOLD)
             letterSpacing = 0.02f
             setPadding(UiKit.dp(ctx, 14f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f))

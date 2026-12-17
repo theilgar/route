@@ -81,7 +81,7 @@ public final class SystemServerHooks {
             sensorNative = NativeHookBridge.initSensorHook();
         }
         HookApi.log("Marsrut[system]: initialized hooks ("
-                + (HookApi.isNativeMode() ? "native" : "xposed")
+                + "native"
                 + ", sensorCxx=" + sensorNative + ")");
     }
 

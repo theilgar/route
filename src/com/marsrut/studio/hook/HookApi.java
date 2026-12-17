@@ -8,10 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Unified runtime hooking facade shared between LSPosed (XposedBackend)
- * and Native Root ptrace injection (NativeHookBridge + libmarsrut_art.so).
- * Contains zero references to de.robv.android.xposed.* so it verifies cleanly
- * inside un-hooked system_server / GMS processes.
+ * Unified runtime hooking facade for Native Root ptrace injection
+ * (NativeHookBridge + libmarsrut_art.so).
  */
 public final class HookApi {
     public static final String SELF_PKG = "com.marsrut.studio";

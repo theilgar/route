@@ -289,7 +289,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
-            reinjectGmsIfNeeded();
+            reinjectHookedProcessesIfNeeded();
             restartTicker();
         } else if (ACTION_START_ROUTE.equals(action)) {
             sRouteRepeatOverride = (intent != null && intent.hasExtra(EXTRA_REPEAT_OVERRIDE))
@@ -327,7 +327,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             if (prefs != null) prefs.saveState(sLiveState);
             ensureFallbackReadyIfNeeded();
             pushNow(true);
-            reinjectGmsIfNeeded();
+            reinjectHookedProcessesIfNeeded();
             restartTicker();
         } else if (ACTION_PAUSE_RESUME.equals(action)) {
             if (sRoutePlaying) {
@@ -437,24 +437,25 @@ public class SimForegroundService extends Service implements SensorEventListener
     private volatile boolean rootWasUsedForMock = false;
 
     /** GMS may have restarted since injection; restore its native hooks for FusedLocationProvider. */
-    private void reinjectGmsIfNeeded() {
-        if (SystemBridge.getHookBackendMode() != SystemBridge.HOOK_MODE_NATIVE) return;
+    private void reinjectHookedProcessesIfNeeded() {
+        // Do not gate on getHookBackendMode(): the first native injection is
+        // still in flight when this runs, so the mode can still be NONE here.
         final Context appCtx = getApplicationContext();
         new Thread(() -> {
             try {
-                RootHelper.reinjectGms(appCtx);
+                RootHelper.reinjectHookedProcesses(appCtx);
+                // Permissive SELinux is readable by every app and is a strong
+                // spoofing signal. Injection is complete, so restore enforcing.
+                RootHelper.restoreSelinuxIfNeeded(appCtx);
+                handler.post(this::broadcastState);
             } catch (Throwable ignored) {}
         }, "MarsrutGmsReinject").start();
     }
 
     private void ensureFallbackReadyIfNeeded() {
-        String runMode = prefs.getRunMode();
         int curMode = SystemBridge.getHookBackendMode();
         sHookMode = curMode;
         lastHookPingMs = System.currentTimeMillis();
-        if ("xposed".equals(runMode)) {
-            return;
-        }
         if (curMode != SystemBridge.HOOK_MODE_NONE) {
             sMockSecurityDenied = false;
             sLastInjectError = "";

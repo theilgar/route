@@ -73,13 +73,13 @@ object SimEngineDialogs {
             addView(TextView(ctx).apply {
                 text = "Qlobal Rejim (Bütün tətbiqlər)"
                 setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             })
             addView(TextView(ctx).apply {
                 text = "Yalnız com.marsrut.studio real qalır"
                 setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             })
         }
         val swGlobal = Switch(ctx).apply {
@@ -150,14 +150,14 @@ object SimEngineDialogs {
                     addView(TextView(ctx).apply {
                         text = entry.label
                         setTextColor(palette.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
                     addView(TextView(ctx).apply {
                         text = entry.pkg + if (entry.isSystem) " · Sistem" else ""
                         setTextColor(palette.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.MICRO.sp)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
@@ -231,7 +231,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 dlg.dismiss()
                 onSave(isGlobal, selected.toSet())
             },
@@ -274,7 +274,7 @@ object SimEngineDialogs {
         spdHdr.addView(TextView(ctx).apply {
             text = "Hərəkət sürəti"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -354,7 +354,7 @@ object SimEngineDialogs {
                     if (sel) 0 else palette.border,
                     1f
                 )
-                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) UiKit.WHITE else palette.text)
             }
             val notFixed = draft.speedProfile != "fixed"
             swCorner.isEnabled = notFixed
@@ -432,7 +432,7 @@ object SimEngineDialogs {
                     if (sel) 0 else palette.border,
                     1f
                 )
-                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) UiKit.WHITE else palette.text)
             }
         }
         rampItems.forEachIndexed { idx, (code, label) ->
@@ -460,7 +460,7 @@ object SimEngineDialogs {
         swCorner = Switch(ctx).apply {
             text = "Döngələrdə yavaşla"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, chk ->
                 if (suppress) return@setOnCheckedChangeListener
@@ -497,7 +497,7 @@ object SimEngineDialogs {
         swBoost = Switch(ctx).apply {
             text = "Düz yolda sürətlən"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, chk ->
                 if (suppress) return@setOnCheckedChangeListener
@@ -534,7 +534,7 @@ object SimEngineDialogs {
         wRow.addView(TextView(ctx).apply {
             text = "Təbii sürət dalğalanması"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         tvWavePct = UiKit.makeBadge(ctx, "±${draft.naturalWavePct}%", palette.accentSoft, palette.accent, 99f)
@@ -569,7 +569,7 @@ object SimEngineDialogs {
         swRepeatLoop = Switch(ctx).apply {
             text = "Marşrutu təkrarla (Dövr)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             isChecked = draft.mockRepeatCount != 1
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -616,7 +616,7 @@ object SimEngineDialogs {
             for ((cnt, chip) in repChipViews) {
                 val sel = draft.mockRepeatCount == cnt
                 chip.background = UiKit.rippleBox(ctx, if (sel) palette.accent else palette.cardElevated, palette.ripple, 10f, if (sel) 0 else palette.border, 1f)
-                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) 0xFFFFFFFF.toInt() else palette.text)
+                (chip.getChildAt(0) as? TextView)?.setTextColor(if (sel) UiKit.WHITE else palette.text)
             }
         }
         swRepeatLoop.setOnCheckedChangeListener { _, chk ->
@@ -652,7 +652,7 @@ object SimEngineDialogs {
         ivRow.addView(TextView(ctx).apply {
             text = "Dövrlər arası gözləmə"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val tvIvVal = UiKit.makeBadge(ctx, "${draft.mockRepeatInterval} san", palette.infoSoft, palette.info, 99f)
@@ -673,7 +673,7 @@ object SimEngineDialogs {
 
         lateinit var dlg: Dialog
         box.addView(
-            UiKit.makeChipButton(ctx, palette, "Hazır · Bağla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 12f, 14f, 10f, 13.5f) {
+            UiKit.makeChipButton(ctx, palette, "Hazır · Bağla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 12f, 14f, 10f, 13.5f) {
                 dlg.dismiss()
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -702,7 +702,7 @@ object SimEngineDialogs {
         val swJitter = Switch(ctx).apply {
             text = "Mikro-titrəyiş (Real GPS davranışlı Jitter)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = simState.jitterEnabled
             setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 8f))
         }
@@ -766,7 +766,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 val r = (etRadius.text.toString().toFloatOrNull() ?: simState.jitterRadiusMeters).coerceIn(0f, 50f)
                 val acc = (etAcc.text.toString().toFloatOrNull() ?: simState.accuracy).coerceIn(1f, 200f)
                 val alt = etAlt.text.toString().toDoubleOrNull() ?: simState.alt
@@ -798,7 +798,7 @@ object SimEngineDialogs {
         val swStep = Switch(ctx).apply {
             text = "Addım simulyasiyasını aktivləşdir (is_mock_step)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = settings.isMockStep || simState.stepEnabled
             setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 8f))
         }
@@ -822,7 +822,7 @@ object SimEngineDialogs {
         val tvCount = TextView(ctx).apply {
             text = "Sayılan addım: ${simState.stepTotal}"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         infoRow.addView(tvCount)
@@ -842,7 +842,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 val hz = (etHz.text.toString().toFloatOrNull() ?: 2.5f).coerceIn(0.5f, 8.0f)
                 dlg.dismiss()
                 onSave(swStep.isChecked, hz, resetCounter)
@@ -886,7 +886,7 @@ object SimEngineDialogs {
             val tv = TextView(ctx).apply {
                 text = label
                 setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
                 setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 12f))
                 background = UiKit.roundBox(ctx, palette.cardElevated, 10f, palette.border, 1f)
                 setOnClickListener {
@@ -923,7 +923,7 @@ object SimEngineDialogs {
         val swWifi = Switch(ctx).apply {
             text = "Wi-Fi Spoof Aktiv (SSID / BSSID / Scan)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = simState.wifiEnabled
             setPadding(0, UiKit.dp(ctx, 10f), 0, UiKit.dp(ctx, 6f))
         }
@@ -1024,7 +1024,7 @@ object SimEngineDialogs {
         val swCell = Switch(ctx).apply {
             text = "Mobil Qüllə Spoof (LTE CellInfo / GSM)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = simState.cellEnabled
             setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 6f))
         }
@@ -1172,7 +1172,7 @@ object SimEngineDialogs {
         val swMockSim = Switch(ctx).apply {
             text = "Mock SIM (Operator & SIM State Spoof)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = simState.mockSimEnabled
             setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 4f))
         }
@@ -1180,7 +1180,7 @@ object SimEngineDialogs {
         box.addView(TextView(ctx).apply {
             text = "SIM kart olmasa belə com.android.phone üzərindən SIM_STATE_READY və seçilmiş MCC/MNC operatoru təqdim edər."
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
         })
 
         lateinit var dlg: Dialog
@@ -1193,7 +1193,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Saxla & Tətbiq et", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Saxla & Tətbiq et", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 dlg.dismiss()
                 onSave(
                     swWifi.isChecked,
@@ -1234,7 +1234,7 @@ object SimEngineDialogs {
         val swApi = Switch(ctx).apply {
             text = "Xarici Intent API Aktiv (ExternalApiReceiver)"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = enabled
             setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 8f))
         }
@@ -1249,7 +1249,7 @@ object SimEngineDialogs {
         box.addView(TextView(ctx).apply {
             text = "Konum vermək üçün:\n$sampleSetCmd\n\nDayandırmaq üçün:\n$sampleStopCmd"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 10f))
             background = UiKit.roundBox(ctx, palette.cardElevated, 10f, palette.border, 1f)
         })
@@ -1268,7 +1268,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1.1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 dlg.dismiss()
                 onToggle(swApi.isChecked)
             },
@@ -1339,7 +1339,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Sabit Teleport", AppIcon.SHIELD, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Sabit Teleport", AppIcon.SHIELD, palette.accent, UiKit.WHITE, 0) {
                 val (nLat, nLon, nLbl) = readCoords()
                 dlg.dismiss()
                 onTeleportStart(nLat, nLon, nLbl)
@@ -1460,7 +1460,7 @@ object SimEngineDialogs {
             marginEnd = UiKit.dp(ctx, 8f)
         })
         coordRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Seç", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 12f, 9f, 12.5f) {
+            UiKit.makeChipButton(ctx, palette, "Seç", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 10f, 12f, 9f, 12.5f) {
                 val parsed = BakCodec.parseCoordInput(etCoord.text.toString())
                 if (parsed == null) {
                     Toast.makeText(ctx, "Etibarlı koordinat yazın (məs: 40.4093, 49.8671)", Toast.LENGTH_SHORT).show()
@@ -1477,7 +1477,7 @@ object SimEngineDialogs {
             box.addView(TextView(ctx).apply {
                 text = "Hələ saxlanmış/son seçilmiş məkan yoxdur"
                 setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
                 setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 10f))
             })
         } else {
@@ -1499,7 +1499,7 @@ object SimEngineDialogs {
                 row.addView(TextView(ctx).apply {
                     text = name
                     setTextColor(palette.text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
                     typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -1507,7 +1507,7 @@ object SimEngineDialogs {
                 row.addView(TextView(ctx).apply {
                     text = sub
                     setTextColor(palette.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                 })
                 listCol.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = UiKit.dp(ctx, 6f)
@@ -1562,7 +1562,7 @@ object SimEngineDialogs {
             resultsHost.addView(TextView(ctx).apply {
                 text = "Axtarılır..."
                 setTextColor(palette.info)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                 setPadding(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), 0, UiKit.dp(ctx, 4f))
             })
             thread {
@@ -1573,7 +1573,7 @@ object SimEngineDialogs {
                         resultsHost.addView(TextView(ctx).apply {
                             text = "Ünvan tapılmadı"
                             setTextColor(palette.danger)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                             setPadding(UiKit.dp(ctx, 4f), UiKit.dp(ctx, 4f), 0, UiKit.dp(ctx, 4f))
                         })
                         return@post
@@ -1594,7 +1594,7 @@ object SimEngineDialogs {
                         itemRow.addView(TextView(ctx).apply {
                             text = sr.shortName
                             setTextColor(palette.text)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
                             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
@@ -1602,7 +1602,7 @@ object SimEngineDialogs {
                         itemRow.addView(TextView(ctx).apply {
                             text = sr.title
                             setTextColor(palette.textMuted)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.MICRO.sp)
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
                         })
@@ -1623,7 +1623,7 @@ object SimEngineDialogs {
         row.addView(etQuery, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = UiKit.dp(ctx, 6f)
         })
-        row.addView(UiKit.makeChipButton(ctx, palette, "Axtar", AppIcon.SEARCH, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 11f, 8.5f, 12f) {
+        row.addView(UiKit.makeChipButton(ctx, palette, "Axtar", AppIcon.SEARCH, palette.accent, UiKit.WHITE, 0, 10f, 11f, 8.5f, 12f) {
             runSearch()
         })
         wrap.addView(row)
@@ -1682,7 +1682,7 @@ object SimEngineDialogs {
         val swStartNow = Switch(ctx).apply {
             text = "Təyin edən kimi A nöqtəsində sabit başla"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = false
             setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 8f))
         }
@@ -1703,7 +1703,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Sabit A Saxla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "Sabit A Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 val nLat = (etLat.text.toString().toDoubleOrNull() ?: initLat).coerceIn(-89.9, 89.9)
                 val nLon = (etLon.text.toString().toDoubleOrNull() ?: initLon).coerceIn(-180.0, 180.0)
                 val nLbl = etName.text.toString().trim().ifBlank { "%.5f, %.5f".format(java.util.Locale.US, nLat, nLon) }
@@ -1741,13 +1741,13 @@ object SimEngineDialogs {
             background = UiKit.roundBox(ctx, palette.accentSoft, 12f, palette.accent, 0.8f)
             setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f))
         }
-        aPill.addView(UiKit.makeBadge(ctx, "A", palette.accent, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        aPill.addView(UiKit.makeBadge(ctx, "A", palette.accent, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = UiKit.dp(ctx, 8f)
         })
         aPill.addView(TextView(ctx).apply {
             text = "${pointALabel.ifBlank { "Sabit A" }} · %.5f, %.5f".format(java.util.Locale.US, pointALat, pointALon)
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1767,12 +1767,12 @@ object SimEngineDialogs {
             background = UiKit.roundBox(ctx, palette.dangerSoft, 12f, palette.danger, 0.8f)
             setPadding(UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 10f), UiKit.dp(ctx, 8f))
         }
-        bPreviewCard.addView(UiKit.makeBadge(ctx, "B", palette.danger, 0xFFFFFFFF.toInt(), 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        bPreviewCard.addView(UiKit.makeBadge(ctx, "B", palette.danger, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = UiKit.dp(ctx, 8f)
         })
         val tvBPreview = TextView(ctx).apply {
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1840,7 +1840,7 @@ object SimEngineDialogs {
         fun refreshProfiles() {
             for ((p, ico, v) in tViews) {
                 val sel = p == chosenProfile
-                val fg = if (sel) 0xFFFFFFFF.toInt() else palette.text
+                val fg = if (sel) UiKit.WHITE else palette.text
                 v.background = UiKit.rippleBox(ctx, if (sel) palette.accent else palette.cardElevated, palette.ripple, 10f, if (sel) 0 else palette.border, 1f)
                 (v.getChildAt(0) as? ImageView)?.setImageDrawable(VectorIconDrawable(ico, fg, 2.0f))
                 (v.getChildAt(1) as? TextView)?.setTextColor(fg)
@@ -1874,7 +1874,7 @@ object SimEngineDialogs {
             LinearLayout.LayoutParams(0, UiKit.dp(ctx, 44f), 1f).apply { marginEnd = UiKit.dp(ctx, 8f) }
         )
         btnRow.addView(
-            UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.PLAY, palette.accent, 0xFFFFFFFF.toInt(), 0) {
+            UiKit.makeChipButton(ctx, palette, "B-yə Get", AppIcon.PLAY, palette.accent, UiKit.WHITE, 0) {
                 val rawCoord = BakCodec.parseCoordInput(etSearch.text.toString())
                 val finalB = chosenB ?: rawCoord?.let {
                     Triple(it.latitude, it.longitude, "Koordinat: %.5f, %.5f".format(java.util.Locale.US, it.latitude, it.longitude))
@@ -1924,14 +1924,14 @@ object SimEngineDialogs {
             warnCard.addView(TextView(ctx).apply {
                 text = "Bildiriş icazəsi sönülüdür — bildiriş pəncərəsi görünməyə bilər"
                 setTextColor(palette.danger)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = UiKit.dp(ctx, 8f)
                 }
             })
             warnCard.addView(UiKit.makeChipButton(
                 ctx, palette, "İcazə Ver", AppIcon.SHIELD,
-                palette.danger, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6f, 11.5f
+                palette.danger, UiKit.WHITE, 0, 10f, 10f, 6f, 11.5f
             ) {
                 onRequestNotificationPermission()
             })
@@ -1946,7 +1946,7 @@ object SimEngineDialogs {
             val ringerHint = TextView(ctx).apply {
                 text = "Telefon hazırda $modeLbl rejimindədir (bildiriş səsi yalnız Normal rejimdə çalar)."
                 setTextColor(palette.warning)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                 setPadding(UiKit.dp(ctx, 12f), UiKit.dp(ctx, 8f), UiKit.dp(ctx, 12f), UiKit.dp(ctx, 8f))
                 background = UiKit.roundBox(ctx, palette.warningSoft, 10f)
             }
@@ -1963,7 +1963,7 @@ object SimEngineDialogs {
         val swAlert = Switch(ctx).apply {
             text = "Tamamlanma bildirişini aktiv et"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             isChecked = prefs.isRouteCompleteAlertEnabled()
             setPadding(0, UiKit.dp(ctx, 12f), 0, UiKit.dp(ctx, 8f))
@@ -1988,7 +1988,7 @@ object SimEngineDialogs {
         soundHdr.addView(TextView(ctx).apply {
             text = "Seçilmiş Sistem Bildiriş Səsi"
             setTextColor(palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val tvTypeBadge = UiKit.makeBadge(ctx, "Standart", palette.accentSoft, palette.accent, 99f)
@@ -1997,7 +1997,7 @@ object SimEngineDialogs {
 
         val tvSoundTitle = TextView(ctx).apply {
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.LARGE.sp)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             setPadding(0, UiKit.dp(ctx, 4f), 0, UiKit.dp(ctx, 10f))
         }
@@ -2036,7 +2036,7 @@ object SimEngineDialogs {
         volHdr.addView(TextView(ctx).apply {
             text = "Bildiriş Səs Səviyyəsi"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val tvVolVal = UiKit.makeBadge(ctx, "${prefs.getRouteCompleteVolumePct()}%", palette.accentSoft, palette.accent, 99f)
@@ -2058,7 +2058,7 @@ object SimEngineDialogs {
         soundBtns.addView(
             UiKit.makeChipButton(
                 ctx, palette, "Sistem Səsi Seç", AppIcon.BELL,
-                palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 10f, 9f, 12.5f
+                palette.accent, UiKit.WHITE, 0, 11f, 10f, 9f, 12.5f
             ) {
                 onPickSystemSound { newUri, newTitle ->
                     refreshSoundCard(newUri, newTitle)
@@ -2093,7 +2093,7 @@ object SimEngineDialogs {
         val swVibrate = Switch(ctx).apply {
             text = "Tamamlananda Vibrasiya et"
             setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             isChecked = prefs.isRouteCompleteVibrateEnabled()
             setPadding(0, UiKit.dp(ctx, 10f), 0, UiKit.dp(ctx, 6f))
             setOnCheckedChangeListener { _, chk ->
@@ -2136,7 +2136,7 @@ object SimEngineDialogs {
 
         lateinit var dlg: Dialog
         box.addView(
-            UiKit.makeChipButton(ctx, palette, "Hazır · Bağla", AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 12f, 14f, 10f, 13.5f) {
+            UiKit.makeChipButton(ctx, palette, "Hazır · Bağla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 12f, 14f, 10f, 13.5f) {
                 dlg.dismiss()
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2200,7 +2200,7 @@ object SimEngineDialogs {
             hdr.addView(TextView(ctx).apply {
                 text = title
                 setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -2217,13 +2217,13 @@ object SimEngineDialogs {
             col.addView(TextView(ctx).apply {
                 text = desc
                 setTextColor(palette.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
                 setPadding(0, UiKit.dp(ctx, 3f), 0, 0)
             })
             row.addView(col)
             if (!granted) {
                 row.addView(
-                    UiKit.makeChipButton(ctx, palette, btnText, AppIcon.CHECK, palette.accent, 0xFFFFFFFF.toInt(), 0, 10f, 10f, 6f, 11.8f) {
+                    UiKit.makeChipButton(ctx, palette, btnText, AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 10f, 10f, 6f, 11.8f) {
                         dlg.dismiss()
                         onAct()
                     }
@@ -2268,7 +2268,7 @@ object SimEngineDialogs {
             setPadding(0, UiKit.dp(ctx, 4f), 0, 0)
         }
         actRow.addView(
-            UiKit.makeChipButton(ctx, palette, "Root ilə Hamısını Aç", AppIcon.SHIELD, palette.accent, 0xFFFFFFFF.toInt(), 0, 11f, 10f, 9f, 12.2f) {
+            UiKit.makeChipButton(ctx, palette, "Root ilə Hamısını Aç", AppIcon.SHIELD, palette.accent, UiKit.WHITE, 0, 11f, 10f, 9f, 12.2f) {
                 dlg.dismiss()
                 onGrantAllViaRoot()
             },

@@ -70,8 +70,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         private const val STATE_FILE_NAME = "workspace.json"
         private const val CRASH_FILE_NAME = "last_crash.txt"
 
-        @JvmStatic
-        fun isModuleLoadedByXposed(): Boolean = false
     }
 
     private lateinit var state: AppState
@@ -500,7 +498,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             hint = "Axtar və ya koordinat..."
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
             setPadding(dp(6f), dp(8f), dp(6f), dp(8f))
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -1805,7 +1803,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         })
 
         val etName = UiKit.makeEditText(this, palette, "Məkan adı (məs: Ev, İş, Metro)", navPlan.pendingAddLabel).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
             setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1952,7 +1950,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "${a.name.ifBlank { "Sabit A" }} · %.4f, %.4f".format(Locale.US, a.latitude, a.longitude)
             } else "Sabit A nöqtəsini seçin..."
             setTextColor(if (a != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2024,7 +2022,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 "${b.name.ifBlank { "Hədəf B" }} · %.4f, %.4f".format(Locale.US, b.latitude, b.longitude)
             } else "Ünvan axtarın və ya xəritədən B seçin..."
             setTextColor(if (b != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
             typeface = UiKit.font(Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -4158,7 +4156,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             hookMode = hookModeCached,
             selinuxPermissive = selinuxPermissive,
             selinuxLabel = selinuxLabel,
-            selfXposed = isModuleLoadedByXposed(),
             rootUidGranted = RootHelper.sRootUidGranted,
             mockDenied = mockDenied,
             injectError = injectError,
@@ -4779,7 +4776,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         thread {
             val mode = SystemBridge.getHookBackendMode()
             val hookOk = mode != SystemBridge.HOOK_MODE_NONE
-            val selfXp = isModuleLoadedByXposed()
             if (prefsStore.getRunMode() == "root") {
                 RootHelper.requestRootAndGrantPermissions(this)
             }
@@ -4791,12 +4787,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val seInfo = if (RootHelper.sSelinuxModeLabel.isNotBlank()) " [SELinux: ${RootHelper.sSelinuxModeLabel}]" else ""
                 val msg = when {
                     mode == SystemBridge.HOOK_MODE_NATIVE -> "Native Root ptrace (inj64) & ART hook aktivdir$seInfo"
-                    hookOk && RootHelper.sRootUidGranted -> "LSPosed sistem hooku & Root (UID 0) tam aktivdir!"
-                    hookOk -> "LSPosed sistem hooku & Binder IPC aktivdir!"
-                    RootHelper.sRootUidGranted -> "Root (UID 0) hazırdır; Başladanda inj64 + SELinux Permissive qoşulacaq$seInfo"
-                    selfXp -> "Modul LSPosed-da aktivdir, amma 'android' (Sistem Çərçivəsi) Scope-da işarələyin"
+                    hookOk && RootHelper.sRootUidGranted -> "Native sistem hooku & Root (UID 0) tam aktivdir!"
+                    hookOk -> "Binder IPC hook aktivdir!"
+                    RootHelper.sRootUidGranted -> "Root (UID 0) hazırdır; Başladanda inj64 qoşulacaq$seInfo"
                     SimForegroundService.sLastInjectError.isNotBlank() -> SimForegroundService.sLastInjectError
-                    else -> "LSPosed-da modulu aktivləşdirin və ya 'Root İcazəsi'nə toxunun"
+                    else -> "'Root İcazəsi'nə toxunun"
                 }
                 showToast(msg, isError = !hookOk && !RootHelper.sRootUidGranted)
             }

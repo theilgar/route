@@ -90,8 +90,10 @@ public final class GeoMath {
 
     public static synchronized long nextMonotonicElapsedNs() {
         long now = SystemClock.elapsedRealtimeNanos();
+        // 1 ns is enough to stay strictly monotonic; adding 1 ms per call made
+        // simulated fixes drift ahead of the real clock during long sessions.
         if (now <= sLastElapsedNs) {
-            now = sLastElapsedNs + 1_000_000L;
+            now = sLastElapsedNs + 1L;
         }
         sLastElapsedNs = now;
         return now;
@@ -197,9 +199,13 @@ public final class GeoMath {
         loc.setElapsedRealtimeNanos(nextMonotonicElapsedNs());
         clearMockFlag(loc);
 
-        Bundle extras = new Bundle();
-        extras.putInt("satellites", satCount);
-        loc.setExtras(extras);
+        // Real network/fused/passive fixes do not carry a satellite count.
+        // Adding it to every spoofed provider is a trivial detection signal.
+        if ("gps".equals(prov)) {
+            Bundle extras = new Bundle();
+            extras.putInt("satellites", satCount);
+            loc.setExtras(extras);
+        }
         return loc;
     }
 

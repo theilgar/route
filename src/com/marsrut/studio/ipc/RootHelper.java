@@ -39,12 +39,12 @@ public final class RootHelper {
     }
 
     /**
-     * Re-installs the native ART hooks inside running GMS processes. GMS restarts
-     * independently of the simulation service, which drops the ptrace hooks and
-     * leaves FusedLocationProvider (used by apps like Wolt Partner) unspoofed.
+     * Re-installs the native ART hooks inside running GMS and phone processes.
+     * They restart independently of the simulation service, which drops the
+     * ptrace hooks and leaves FusedLocationProvider / SIM mock unspoofed.
      * Already-injected PIDs are remembered so a process is never hooked twice.
      */
-    public static synchronized RootResult reinjectGms(Context ctx) {
+    public static synchronized RootResult reinjectHookedProcesses(Context ctx) {
         if (ctx == null) return new RootResult(false, -1, "", "Context null");
         ApplicationInfo ai = ctx.getApplicationInfo();
         String nativeDir = ai != null ? ai.nativeLibraryDir : null;
@@ -65,6 +65,7 @@ public final class RootHelper {
         sb.append("cp -f ").append(shQuote(apkSrc)).append(" \"$RT/mod.apk\" && chmod 0444 \"$RT/mod.apk\"\n");
         sb.append("chcon u:object_r:apk_data_file:s0 \"$RT/libmarsrut_art.so\" \"$RT/mod.apk\" 2>/dev/null || true\n");
         sb.append("STAT=\"$RT/gms_pids\"\n: > \"$STAT.new\"\n");
+        sb.append("setenforce 0 2>/dev/null || printf '0' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
         sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
         sb.append("  for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
         sb.append("    if grep -qw \"$GPID\" \"$STAT\" 2>/dev/null; then echo \"$GPID\" >> \"$STAT.new\"; continue; fi\n");
@@ -74,7 +75,34 @@ public final class RootHelper {
         sb.append("    if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT.new\"; fi\n");
         sb.append("  done\n");
         sb.append("done\n");
+        sb.append("setenforce 1 2>/dev/null || printf '1' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
         sb.append("mv -f \"$STAT.new\" \"$STAT\"\n");
+        // Long-lived root monitor: GMS and com.android.phone restart on their
+        // own. Without this their native bridges are lost. The phone bridge only
+        // registers a missing JNI method; it does not install Xposed hooks.
+        sb.append("MON=\"$RT/mon.pid\"\n");
+        sb.append("if [ -f \"$MON\" ] && kill -0 \"$(cat \"$MON\" 2>/dev/null)\" 2>/dev/null; then\n");
+        sb.append("  echo MONITOR_ALREADY_RUNNING\n");
+        sb.append("else\n");
+        sb.append("  (\n");
+        sb.append("    while true; do\n");
+        sb.append("      for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
+        sb.append("        for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
+        sb.append("          grep -qw \"$GPID\" \"$STAT\" 2>/dev/null && continue\n");
+        sb.append("          setenforce 0 2>/dev/null || printf '0' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
+        sb.append("          OUT=\"$($RT/inj64 \"$GPID\" \"$RT/libmarsrut_art.so\" marsrut_inject_entry \"$GPROC|$RT/mod.apk\" 2>&1)\"\n");
+        sb.append("          RC=$?\n");
+        sb.append("          setenforce 1 2>/dev/null || printf '1' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
+        sb.append("          echo \"[$GPROC#$GPID] rc=$RC $OUT\"\n");
+        sb.append("          if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT\"; fi\n");
+        sb.append("        done\n");
+        sb.append("      done\n");
+        sb.append("      sleep 2\n");
+        sb.append("    done\n");
+        sb.append("  ) > \"$RT/monitor.log\" 2>&1 &\n");
+        sb.append("  echo $! > \"$MON\"\n");
+        sb.append("  echo MONITOR_STARTED=$!\n");
+        sb.append("fi\n");
         sb.append("exit 0\n");
         return runSu(sb.toString(), 20L);
     }
@@ -394,7 +422,7 @@ public final class RootHelper {
         sb.append("printf '%s' ").append(shQuote(apkSrc)).append(" >> \"$RT/engine_stamp.txt\"\n");
         sb.append("chmod 0644 \"$RT/engine_stamp.txt\"\n");
         sb.append("echo \"SYS=$SYS_OUT\"\n");
-        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms com.android.phone; do\n");
+        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
         sb.append("  GPIDS=\"$(pidof \"$GPROC\" 2>/dev/null || true)\"\n");
         sb.append("  for GPID in $GPIDS; do\n");
         sb.append("    GOUT=\"$($RT/inj64 \"$GPID\" \"$ART_SO\" marsrut_inject_entry \"$GPROC|$MOD_APK\" 2>&1)\"\n");
