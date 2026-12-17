@@ -27,6 +27,7 @@ UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engi
 - After changing workspace data, call `refreshWorkspaceAndMap()`. It schedules the save (`WorkspaceStore.markDirty`, 400 ms debounce), syncs the engine, and marks what is on screen for one redraw after the current event. The redraw is deferred, so code right after the call still sees the old views.
 - `WorkspaceScreens.render()` returns early while its `structKey` is unchanged, because status broadcasts call it several times a second. Anything new that a tab shows must go into `structKey`, or it appears only when something else changes.
 - While the map is open the workspace list is not redrawn; `closeMapOverlay()` redraws it.
+- Network and other slow work runs on a `LatestTask` channel, one per kind of request (fields in `MainActivity`). Launching again drops the older result. `cancel()` drops the result when the screen state moves on without a new request. Results arrive on the main thread. Read `state` and other screen fields before `launch`, never inside the work lambda.
 - Build views from the design system: colours from `ThemePalette.of(theme)`, text sizes from `TextSize`, buttons from `UiKit.makeChipButton`, rows from `makeSettingsRow` / `makeToggleRow`, sheets from `UiKit.Sheet` / `showActionSheet`, sizes through `UiKit.dp`. Each kind of element has one style across all screens.
 - UI text is Azerbaijani; code comments and commit messages are English.
 

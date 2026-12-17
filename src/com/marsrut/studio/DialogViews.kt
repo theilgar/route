@@ -7,7 +7,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
-import kotlin.concurrent.thread
 
 /** Action targets returned by [DialogViews.showRouteToolsDialog]. */
 enum class RouteToolAction {
@@ -349,6 +348,8 @@ object DialogViews {
     ) {
         val sheet = UiKit.Sheet(ctx, palette)
         val box = sheet.box
+        // Pressing "generate" again replaces the request in flight instead of adding its routes twice.
+        val planTask = LatestTask { (ctx as? android.app.Activity)?.isDestroyed == false }
         box.addView(UiKit.makeModalHeader(ctx, palette, "AI Marşrut Planlayıcısı", "Gemini AI ilə A → B və çoxlu ssenarili marşrutlar yaradın", AppIcon.SPARKLES, palette.purple))
 
         var activeKey = InputParsers.sanitizeApiKey(currentGeminiKey)
@@ -455,19 +456,16 @@ object DialogViews {
 
             val replaceMode = cbReplace.isChecked
             val targetCount = routeCount
-            thread {
-                try {
-                    val result = GeminiClient.planRoutesWithGemini(cleanKey, preferredModel, promptText, targetCount, baseLat, baseLon)
-                    (ctx as? android.app.Activity)?.runOnUiThread {
-                        if (sheet.isShowing) sheet.dismiss()
-                        onRoutesReady(result, replaceMode)
-                    }
-                } catch (e: Exception) {
-                    (ctx as? android.app.Activity)?.runOnUiThread {
-                        tvStatus.text = e.message ?: "AI xətası baş verdi"
-                        tvStatus.setTextColor(palette.danger)
-                        tvStatus.visibility = View.VISIBLE
-                    }
+            planTask.launch<Result<AiPlanResult>>({
+                Result.success(GeminiClient.planRoutesWithGemini(cleanKey, preferredModel, promptText, targetCount, baseLat, baseLon))
+            }, recover = { e -> Result.failure(e) }) { outcome ->
+                outcome.onSuccess { result ->
+                    if (sheet.isShowing) sheet.dismiss()
+                    onRoutesReady(result, replaceMode)
+                }.onFailure { e ->
+                    tvStatus.text = e.message ?: "AI xətası baş verdi"
+                    tvStatus.setTextColor(palette.danger)
+                    tvStatus.visibility = View.VISIBLE
                 }
             }
         }

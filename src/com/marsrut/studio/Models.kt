@@ -271,8 +271,7 @@ data class ShortcutState(
     var candidates: List<RouteCandidate> = emptyList(),
     var selectedIdx: Int = 0,
     var computedSpanKey: String = "",
-    var loading: Boolean = false,
-    var reqSeq: Int = 0
+    var loading: Boolean = false
 )
 
 /** Mutable session state for whole-route Optimal / Alternative route preview. */
@@ -283,8 +282,7 @@ data class OptPreviewState(
     var waypoints: List<RouteWaypoint> = emptyList(),
     var candidates: List<RouteCandidate> = emptyList(),
     var selectedIdx: Int = 0,
-    var loading: Boolean = false,
-    var reqSeq: Int = 0
+    var loading: Boolean = false
 )
 
 /** Which endpoint a map tap or search selection targets inside A -> B Navigation Planner. */
@@ -301,7 +299,6 @@ data class NavPlanState(
     var candidates: List<RouteCandidate> = emptyList(),
     var selectedIdx: Int = 0,
     var loading: Boolean = false,
-    var reqSeq: Int = 0,
     var holdAtA: Boolean = true,
     var stayAtB: Boolean = true,
     var pendingAddPoint: RouteWaypoint? = null,

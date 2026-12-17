@@ -80,6 +80,16 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     /** Parts marked stale by [invalidateUi] and not yet redrawn; [flushUi] is posted while this is non-zero. */
     private var staleUi = 0
     private val uiFlushRunnable = Runnable { flushUi() }
+
+    // Background requests, one channel per kind: a newer request drops the older one's result.
+    private val searchTask = LatestTask { !isDestroyed }
+    private val optPreviewTask = LatestTask { !isDestroyed }
+    private val navPlanTask = LatestTask { !isDestroyed }
+    private val moveAToBTask = LatestTask { !isDestroyed }
+    private val routeRebuildTask = LatestTask { !isDestroyed }
+    /** Shared by the Qısalt "draw" preview and its "alternative" search: either one replaces the other. */
+    private val shortcutTask = LatestTask { !isDestroyed }
+    private val geminiVerifyTask = LatestTask { !isDestroyed }
     private val undoStacks = mutableMapOf<String, MutableList<UndoEntry>>()
     private var undoSequence = AtomicInteger(0)
 
@@ -207,7 +217,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var routeTransport = TransportProfile.CAR
     private var routeWaypoints = mutableListOf<RouteWaypoint>()
     private var selectedVertexIdx = -1
-    private val routingOpSeq = AtomicInteger(0)
     private var lastLiveDragMs = 0L
 
     private var shortcut = ShortcutState()
@@ -721,51 +730,48 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
         showToast("Axtarılır...")
-        thread {
-            val items = NetworkEngines.searchPlaces(trimmed, limit = 6)
-            runOnUiThread {
-                searchDropdown.removeAllViews()
-                searchDropdown.background = UiKit.roundBox(this, palette.surface, 14f, palette.border, 1f)
-                searchDropdown.setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
-                if (items.isEmpty()) {
-                    searchDropdown.visibility = View.GONE
-                    showToast("Heç nə tapılmadı", isError = true)
-                    return@runOnUiThread
-                }
-                for (item in items) {
-                    val row = buildSearchResultRow(palette, item) {
-                        searchDropdown.visibility = View.GONE
-                        if (navPlan.active) {
-                            searchPin = null
-                            when (navPlan.pickTarget) {
-                                MapPickTarget.SIMPLE_ADD_A -> {
-                                    navPlan.pendingAddLabel = item.shortName
-                                    navPlan.pendingAddPoint = RouteWaypoint(item.latitude, item.longitude, item.shortName)
-                                    mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.6))
-                                    renderBottomDock()
-                                    syncMapOverlays()
-                                }
-                                MapPickTarget.PICK_A -> {
-                                    setNavPointA(item.latitude, item.longitude, item.shortName)
-                                    mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
-                                }
-                                else -> {
-                                    setNavPointB(item.latitude, item.longitude, item.shortName)
-                                    mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
-                                }
-                            }
-                        } else {
-                            searchPin = item
-                            mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.5))
-                            syncMapOverlays()
-                        }
-                    }
-                    searchDropdown.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(2f)
-                    })
-                }
-                searchDropdown.visibility = View.VISIBLE
+        searchTask.launch({ NetworkEngines.searchPlaces(trimmed, limit = 6) }, recover = { emptyList() }) { items ->
+            searchDropdown.removeAllViews()
+            searchDropdown.background = UiKit.roundBox(this, palette.surface, 14f, palette.border, 1f)
+            searchDropdown.setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
+            if (items.isEmpty()) {
+                searchDropdown.visibility = View.GONE
+                showToast("Heç nə tapılmadı", isError = true)
+                return@launch
             }
+            for (item in items) {
+                val row = buildSearchResultRow(palette, item) {
+                    searchDropdown.visibility = View.GONE
+                    if (navPlan.active) {
+                        searchPin = null
+                        when (navPlan.pickTarget) {
+                            MapPickTarget.SIMPLE_ADD_A -> {
+                                navPlan.pendingAddLabel = item.shortName
+                                navPlan.pendingAddPoint = RouteWaypoint(item.latitude, item.longitude, item.shortName)
+                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.6))
+                                renderBottomDock()
+                                syncMapOverlays()
+                            }
+                            MapPickTarget.PICK_A -> {
+                                setNavPointA(item.latitude, item.longitude, item.shortName)
+                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
+                            }
+                            else -> {
+                                setNavPointB(item.latitude, item.longitude, item.shortName)
+                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
+                            }
+                        }
+                    } else {
+                        searchPin = item
+                        mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.5))
+                        syncMapOverlays()
+                    }
+                }
+                searchDropdown.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(2f)
+                })
+            }
+            searchDropdown.visibility = View.VISIBLE
         }
     }
 
@@ -1185,26 +1191,26 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val wps = optPreview.waypoints
         val strat = optPreview.strategy
         val prof = routeTransport
-        val seq = ++optPreview.reqSeq
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
         optPreview.loading = true
         renderBottomDock()
 
-        thread {
-            val cands = NetworkEngines.computeOptimalCandidates(
+        optPreviewTask.launch({
+            NetworkEngines.computeOptimalCandidates(
                 waypoints = wps,
                 profile = prof,
                 strategy = strat,
-                googleKey = state.ui.googleRoutesKey,
-                routeEngine = state.ui.routeEngine
+                googleKey = googleKey,
+                routeEngine = engine
             )
-            runOnUiThread {
-                if (!optPreview.active || optPreview.reqSeq != seq || optPreview.routeId != route.id) return@runOnUiThread
-                optPreview.loading = false
-                optPreview.candidates = cands
-                optPreview.selectedIdx = 0
-                renderBottomDock()
-                syncMapOverlays()
-            }
+        }, recover = { emptyList() }) { cands ->
+            if (!optPreview.active || optPreview.routeId != route.id) return@launch
+            optPreview.loading = false
+            optPreview.candidates = cands
+            optPreview.selectedIdx = 0
+            renderBottomDock()
+            syncMapOverlays()
         }
     }
 
@@ -1388,7 +1394,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun clearNavPointB() {
-        navPlan.reqSeq++
+        navPlanTask.cancel()
         navPlan.loading = false
         navPlan.pointB = null
         navPlan.candidates = emptyList()
@@ -1457,8 +1463,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val a = navPlan.pointA ?: return
         val b = navPlan.pointB ?: return
         val prof = navPlan.profile
-        val seq = ++navPlan.reqSeq
         if (prof == TransportProfile.STRAIGHT) {
+            navPlanTask.cancel()
             val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
             navPlan.loading = false
             navPlan.candidates = listOf(
@@ -1475,27 +1481,28 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         renderBottomDock()
         syncMapOverlays()
 
-        thread {
-            val cands = NetworkEngines.computeOptimalCandidates(
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
+        navPlanTask.launch({
+            NetworkEngines.computeOptimalCandidates(
                 waypoints = listOf(a, b),
                 profile = prof,
                 strategy = RouteStrategy.FASTEST,
-                googleKey = state.ui.googleRoutesKey,
-                routeEngine = state.ui.routeEngine
+                googleKey = googleKey,
+                routeEngine = engine
             )
+        }, recover = { emptyList() }) { cands ->
+            if (!navPlan.active) return@launch
             val resolved = if (cands.isNotEmpty()) cands else {
                 val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
                 listOf(RouteCandidate("Birbaşa yol", prof.labelAz, d, d / 10.0, listOf(a, b)))
             }
-            runOnUiThread {
-                if (!navPlan.active || navPlan.reqSeq != seq) return@runOnUiThread
-                navPlan.loading = false
-                navPlan.candidates = resolved
-                navPlan.selectedIdx = 0
-                renderBottomDock()
-                syncMapOverlays()
-                mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
-            }
+            navPlan.loading = false
+            navPlan.candidates = resolved
+            navPlan.selectedIdx = 0
+            renderBottomDock()
+            syncMapOverlays()
+            mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
         }
     }
 
@@ -1600,21 +1607,23 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         reloadSavedLocationsCache()
 
         if (profile == TransportProfile.STRAIGHT) {
+            moveAToBTask.cancel()
             startNavPlanPlaybackWithCoords(wpA, wpB, listOf(wpA, wpB))
             return
         }
         showToast("Yol hesablanır: $aLabel → $bLabel...")
-        thread {
-            val coords = NetworkEngines.computeQuickRoute(
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
+        moveAToBTask.launch({
+            NetworkEngines.computeQuickRoute(
                 waypoints = listOf(wpA, wpB),
                 profile = profile,
-                googleKey = state.ui.googleRoutesKey,
-                routeEngine = state.ui.routeEngine
+                googleKey = googleKey,
+                routeEngine = engine
             )
-            runOnUiThread {
-                val resolved = if (coords.size >= 2) coords else listOf(wpA, wpB)
-                startNavPlanPlaybackWithCoords(wpA, wpB, resolved)
-            }
+        }, recover = { emptyList() }) { coords ->
+            val resolved = if (coords.size >= 2) coords else listOf(wpA, wpB)
+            startNavPlanPlaybackWithCoords(wpA, wpB, resolved)
         }
     }
 
@@ -2418,6 +2427,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun rebuildRouteFromWaypoints(route: RouteModel) {
+        // A shorter list is applied right away; a request still in flight must not overwrite it.
+        if (routeWaypoints.size <= 1) routeRebuildTask.cancel()
         if (routeWaypoints.isEmpty()) {
             route.points.clear()
             route.waypoints = mutableListOf()
@@ -2436,20 +2447,18 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         val snapshotWps = routeWaypoints.map { it.copy() }
         val profile = routeTransport
-        val seq = routingOpSeq.incrementAndGet()
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
         showToast("Yol hesablanır...")
 
-        thread {
-            val coords = NetworkEngines.computeQuickRoute(snapshotWps, profile, state.ui.googleRoutesKey, state.ui.routeEngine)
-            runOnUiThread {
-                if (routingOpSeq.get() != seq) return@runOnUiThread
-                route.points = coords.mapIndexed { idx, c ->
-                    RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(idx), name = c.name)
-                }.toMutableList()
-                route.waypoints = snapshotWps.toMutableList()
-                RouteOps.syncRouteEndpoints(route)
-                refreshWorkspaceAndMap()
-            }
+        // recover: straight segments, the same fallback computeQuickRoute uses when no router answers.
+        routeRebuildTask.launch({ NetworkEngines.computeQuickRoute(snapshotWps, profile, googleKey, engine) }, recover = { snapshotWps }) { coords ->
+            route.points = coords.mapIndexed { idx, c ->
+                RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(idx), name = c.name)
+            }.toMutableList()
+            route.waypoints = snapshotWps.toMutableList()
+            RouteOps.syncRouteEndpoints(route)
+            refreshWorkspaceAndMap()
         }
     }
 
@@ -2461,24 +2470,22 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         pts.add(RouteWaypoint(p2.latitude, p2.longitude))
 
         val profile = shortcut.profile
-        val seq = ++shortcut.reqSeq
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
         shortcut.loading = true
         renderBottomDock()
         syncMapOverlays()
 
-        thread {
-            val coords = NetworkEngines.computeQuickRoute(pts, profile, state.ui.googleRoutesKey, state.ui.routeEngine)
-            runOnUiThread {
-                if (shortcut.reqSeq != seq || shortcut.routeId != route.id) return@runOnUiThread
-                shortcut.loading = false
-                val dist = RouteGeometry.coordsDistanceMeters(coords)
-                shortcut.candidates = listOf(
-                    RouteCandidate("Əl ilə çəkilmiş", profile.labelAz, dist, dist / 10.0, coords)
-                )
-                shortcut.selectedIdx = 0
-                renderBottomDock()
-                syncMapOverlays()
-            }
+        shortcutTask.launch({ NetworkEngines.computeQuickRoute(pts, profile, googleKey, engine) }, recover = { pts }) { coords ->
+            if (shortcut.routeId != route.id) return@launch
+            shortcut.loading = false
+            val dist = RouteGeometry.coordsDistanceMeters(coords)
+            shortcut.candidates = listOf(
+                RouteCandidate("Əl ilə çəkilmiş", profile.labelAz, dist, dist / 10.0, coords)
+            )
+            shortcut.selectedIdx = 0
+            renderBottomDock()
+            syncMapOverlays()
         }
     }
 
@@ -2487,29 +2494,32 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val p2 = route.points.getOrNull(shortcut.endIdx) ?: return
         val wps = listOf(RouteWaypoint(p1.latitude, p1.longitude), RouteWaypoint(p2.latitude, p2.longitude))
         val spanKey = "${shortcut.startIdx}:${shortcut.endIdx}:${shortcut.profile.id}:${shortcut.strategy.id}"
-        val seq = ++shortcut.reqSeq
+        // Read on the main thread: the user can switch profile or strategy while the request runs.
+        val profile = shortcut.profile
+        val strategy = shortcut.strategy
+        val googleKey = state.ui.googleRoutesKey
+        val engine = state.ui.routeEngine
         shortcut.loading = true
         shortcut.candidates = emptyList()
         renderBottomDock()
         syncMapOverlays()
 
-        thread {
-            val cands = NetworkEngines.computeOptimalCandidates(
+        shortcutTask.launch({
+            NetworkEngines.computeOptimalCandidates(
                 waypoints = wps,
-                profile = shortcut.profile,
-                strategy = shortcut.strategy,
-                googleKey = state.ui.googleRoutesKey,
-                routeEngine = state.ui.routeEngine
+                profile = profile,
+                strategy = strategy,
+                googleKey = googleKey,
+                routeEngine = engine
             )
-            runOnUiThread {
-                if (shortcut.reqSeq != seq || shortcut.routeId != route.id) return@runOnUiThread
-                shortcut.loading = false
-                shortcut.computedSpanKey = spanKey
-                shortcut.candidates = cands
-                shortcut.selectedIdx = 0
-                renderBottomDock()
-                syncMapOverlays()
-            }
+        }, recover = { emptyList() }) { cands ->
+            if (shortcut.routeId != route.id) return@launch
+            shortcut.loading = false
+            shortcut.computedSpanKey = spanKey
+            shortcut.candidates = cands
+            shortcut.selectedIdx = 0
+            renderBottomDock()
+            syncMapOverlays()
         }
     }
 
@@ -3566,10 +3576,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onVerifyGeminiKey(key: String, callback: (GeminiVerifyResult) -> Unit) {
         val clean = InputParsers.sanitizeApiKey(key)
-        thread {
-            val res = GeminiClient.verifyGeminiKey(clean)
-            runOnUiThread { callback(res) }
-        }
+        geminiVerifyTask.launch({ GeminiClient.verifyGeminiKey(clean) }, recover = { e ->
+            GeminiVerifyResult(ok = false, messageAz = e.message ?: "Gemini açarı yoxlanıla bilmədi.")
+        }) { res -> callback(res) }
     }
 
     override fun onSelectGeminiModel(model: String) {
