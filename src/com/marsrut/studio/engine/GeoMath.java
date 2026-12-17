@@ -46,6 +46,15 @@ public final class GeoMath {
     private static long sLastElapsedNs = 0L;
     private static volatile int sLastSatCount = 11;
     private static volatile float sLastHdop = 0.9f;
+    private static final Object DRIFT_LOCK = new Object();
+    private static long sDriftLastMs = 0L;
+    private static long sDriftNextGoalMs = 0L;
+    private static double sDriftEastM = 0.0;
+    private static double sDriftNorthM = 0.0;
+    private static double sDriftGoalEastM = 0.0;
+    private static double sDriftGoalNorthM = 0.0;
+    private static double sDriftAltM = 0.0;
+    private static float sDriftAccOffset = 0.0f;
 
     private GeoMath() {}
 
@@ -88,26 +97,75 @@ public final class GeoMath {
         return now;
     }
 
+    private static void updateCoherentDrift(SimState s, double[] outOffset) {
+        long now = SystemClock.elapsedRealtime();
+        synchronized (DRIFT_LOCK) {
+            if (sDriftLastMs == 0L) {
+                sDriftLastMs = now;
+                sDriftNextGoalMs = now + 3500L;
+            }
+            long dtMs = now - sDriftLastMs;
+            if (dtMs >= 120L) {
+                double dtSec = Math.min(1.0, dtMs / 1000.0);
+                sDriftLastMs = now;
+                boolean moving = s.speed > 0.35f;
+                if (moving || !s.jitterEnabled || s.jitterRadiusMeters <= 0.05f) {
+                    double decay = Math.exp(-dtSec * 4.5);
+                    sDriftEastM *= decay;
+                    sDriftNorthM *= decay;
+                    sDriftAltM *= decay;
+                    sDriftAccOffset *= (float) decay;
+                } else {
+                    ThreadLocalRandom rnd = ThreadLocalRandom.current();
+                    double wanderCap = Math.min(s.jitterRadiusMeters, Math.max(0.20, s.jitterRadiusMeters * 0.45));
+                    if (now >= sDriftNextGoalMs) {
+                        sDriftNextGoalMs = now + 3200L + rnd.nextLong(2200L);
+                        double a = rnd.nextDouble(0.0, Math.PI * 2.0);
+                        double r = Math.sqrt(rnd.nextDouble()) * wanderCap;
+                        sDriftGoalEastM = r * Math.cos(a);
+                        sDriftGoalNorthM = r * Math.sin(a);
+                    }
+                    double de = sDriftGoalEastM - sDriftEastM;
+                    double dn = sDriftGoalNorthM - sDriftNorthM;
+                    double dist = Math.hypot(de, dn);
+                    double maxStep = 0.16 * dtSec; // <= 0.16 m/s ultra-smooth stationary breath
+                    if (dist > 1e-4) {
+                        double step = Math.min(dist, maxStep);
+                        sDriftEastM += (de / dist) * step;
+                        sDriftNorthM += (dn / dist) * step;
+                    }
+                    sDriftAltM = sDriftAltM * 0.92 + rnd.nextDouble(-0.22, 0.22) * 0.08;
+                    sDriftAccOffset = (float) (sDriftAccOffset * 0.90 + rnd.nextDouble(-0.35, 0.55) * 0.10);
+                }
+            }
+            outOffset[0] = sDriftEastM;
+            outOffset[1] = sDriftNorthM;
+            outOffset[2] = sDriftAltM;
+            outOffset[3] = sDriftAccOffset;
+        }
+    }
+
     public static Location buildSpoofedLocation(String provider, SimState s, Location template) {
         String prov = (provider != null && !provider.isEmpty()) ? provider
                 : (template != null && template.getProvider() != null ? template.getProvider() : "gps");
         Location loc = new Location(prov);
 
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        double[] drift = new double[4];
+        updateCoherentDrift(s, drift);
+
         double outLat = s.lat;
         double outLon = s.lon;
-        float outAcc = Math.max(1.5f, s.accuracy);
-        double outAlt = s.alt;
-
-        if (s.jitterEnabled && s.jitterRadiusMeters > 0.05f) {
-            double angle = rnd.nextDouble(0.0, Math.PI * 2.0);
-            double r = Math.sqrt(rnd.nextDouble()) * s.jitterRadiusMeters;
-            double[] moved = moveByMeters(outLat, outLon, r * Math.cos(angle), r * Math.sin(angle));
+        if (Math.abs(drift[0]) > 1e-4 || Math.abs(drift[1]) > 1e-4) {
+            double[] moved = moveByMeters(outLat, outLon, drift[0], drift[1]);
             outLat = moved[0];
             outLon = moved[1];
-            outAcc = Math.max(2.0f, s.accuracy + (float) rnd.nextDouble(-0.8, 1.5));
-            outAlt += rnd.nextDouble(-0.45, 0.45);
         }
+        float outAcc = Math.max(1.5f, s.accuracy + (float) drift[3]);
+        if ("network".equals(prov)) {
+            outAcc = Math.max(12.0f, outAcc * 2.4f);
+        }
+        double outAlt = s.alt + drift[2];
 
         loc.setLatitude(outLat);
         loc.setLongitude(outLon);

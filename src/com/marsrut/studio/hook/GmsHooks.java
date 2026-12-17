@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GmsHooks {
     private static final ConcurrentHashMap<String, CachedEntry> sCache = new ConcurrentHashMap<>();
-    private static final long CACHE_TTL_MS = 40L;
+    private static final long CACHE_TTL_MS = 20L;
     private static final Map<Object, RegRecord> sTrackedRegs = Collections.synchronizedMap(new WeakHashMap<>());
     private static final ThreadLocal<Boolean> sInSelfPush = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static volatile Handler sGmsPushHandler;
@@ -45,11 +45,13 @@ public final class GmsHooks {
 
     private static final class RegRecord {
         final Method method;
+        final Method execMethod;
         final Class<?> wrapperCls;
         volatile boolean lastFlag;
 
-        RegRecord(Method method, Class<?> wrapperCls, boolean lastFlag) {
+        RegRecord(Method method, Method execMethod, Class<?> wrapperCls, boolean lastFlag) {
             this.method = method;
+            this.execMethod = execMethod;
             this.wrapperCls = wrapperCls;
             this.lastFlag = lastFlag;
         }
@@ -103,13 +105,13 @@ public final class GmsHooks {
                         if (!sTrackedRegs.isEmpty()) {
                             SimState s = queryFresh("");
                             if (s != null && s.active) {
-                                nextDelay = 200L;
+                                nextDelay = (s.speed > 0.25f) ? 100L : 180L;
                                 if (s.seq != sLastPushedSeq || s.speed > 0.1f) {
                                     sLastPushedSeq = s.seq;
                                     pushToTrackedGmsRegs(s);
                                 }
                             } else {
-                                nextDelay = 600L;
+                                nextDelay = 500L;
                             }
                         }
                     } catch (Throwable t) {
@@ -142,7 +144,11 @@ public final class GmsHooks {
                     Object wrapper = buildFreshWrapper(rec.wrapperCls, s);
                     if (wrapper != null) {
                         rec.method.setAccessible(true);
-                        rec.method.invoke(reg, wrapper, rec.lastFlag);
+                        Object op = rec.method.invoke(reg, wrapper, rec.lastFlag);
+                        if (op != null && rec.execMethod != null) {
+                            rec.execMethod.setAccessible(true);
+                            rec.execMethod.invoke(reg, op);
+                        }
                     }
                 } catch (Throwable ignored) {}
             }
@@ -191,6 +197,18 @@ public final class GmsHooks {
                 Class<?>[] pts = m.getParameterTypes();
                 if (pts.length == 2 && pts[1] == boolean.class && !pts[0].isPrimitive()) {
                     final Class<?> wrapperCls = pts[0];
+                    final Method execOpMethod = findExecuteOpMethod(cls, m.getReturnType());
+                    if (isContinuous) {
+                        HookApi.hookAllConstructors(cls, new HookApi.MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(HookApi.MethodHookParam param) {
+                                if (param.thisObject != null) {
+                                    sTrackedRegs.put(param.thisObject,
+                                            new RegRecord(m, execOpMethod, wrapperCls, true));
+                                }
+                            }
+                        });
+                    }
                     HookApi.hookMethod(m, new HookApi.MethodHook() {
                         @Override
                         protected void beforeHookedMethod(HookApi.MethodHookParam param) {
@@ -200,8 +218,9 @@ public final class GmsHooks {
                                 if (isContinuous && param.thisObject != null) {
                                     boolean flag = (param.args.length >= 2 && param.args[1] instanceof Boolean)
                                             ? (Boolean) param.args[1]
-                                            : false;
-                                    sTrackedRegs.put(param.thisObject, new RegRecord(m, wrapperCls, flag));
+                                            : true;
+                                    sTrackedRegs.put(param.thisObject,
+                                            new RegRecord(m, execOpMethod, wrapperCls, flag));
                                 }
                                 SimState s = queryCached(clientPkg);
                                 if (s == null || !s.isPackageTargeted(clientPkg)) return;
@@ -245,6 +264,22 @@ public final class GmsHooks {
         }
         sFusedHooked = true;
         return true;
+    }
+
+    private static Method findExecuteOpMethod(Class<?> regCls, Class<?> opType) {
+        if (regCls == null || opType == null || opType == void.class) return null;
+        Class<?> cur = regCls;
+        while (cur != null && cur != Object.class) {
+            for (Method m : cur.getDeclaredMethods()) {
+                Class<?>[] pts = m.getParameterTypes();
+                if (pts.length == 1 && pts[0].equals(opType) && m.getReturnType() == void.class) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+            cur = cur.getSuperclass();
+        }
+        return null;
     }
 
     private static Class<?> findOuterManagerClass(Class<?> locReg, Class<?> regBase) {

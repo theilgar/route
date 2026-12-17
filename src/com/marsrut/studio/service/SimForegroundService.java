@@ -91,7 +91,7 @@ public class SimForegroundService extends Service implements SensorEventListener
     private static MediaPlayer sActiveMediaPlayer = null;
     private static Ringtone sActiveRingtone = null;
     private static int sAudioGen = 0;
-    private static final long TICK_MS = 150L;
+    private static final long TICK_MS = 100L;
 
     public static volatile SimState sLiveState = new SimState();
     public static volatile boolean sJoystickVisible = false;
@@ -161,6 +161,7 @@ public class SimForegroundService extends Service implements SensorEventListener
     private double speedWavePhase = 0.0;
     private double speedWaveDrift = 0.0;
     private long lastBroadcastMs = 0L;
+    private long lastNotifMs = 0L;
     private long lastSaveMs = 0L;
     private long lastStationaryPushMs = 0L;
     private long lastWakeAcquireMs = 0L;
@@ -577,7 +578,8 @@ public class SimForegroundService extends Service implements SensorEventListener
             sLiveState.lat = next[0];
             sLiveState.lon = next[1];
             sLiveState.speed = speedMs;
-            sLiveState.bearing = (float) ((headingDeg + 360.0) % 360.0);
+            float targetHeading = (float) ((headingDeg + 360.0) % 360.0);
+            sLiveState.bearing = smoothBearingDeg(sLiveState.bearing, targetHeading, dtSec);
             sMilesMockedMeters += distM;
             advanceSteps(distM, dtSec);
             moved = true;
@@ -613,9 +615,13 @@ public class SimForegroundService extends Service implements SensorEventListener
             }
         }
 
-        if (now - lastBroadcastMs >= 250L) {
+        long bcPeriod = moved ? 100L : 250L;
+        if (now - lastBroadcastMs >= bcPeriod) {
             lastBroadcastMs = now;
             broadcastState();
+        }
+        if (now - lastNotifMs >= 450L) {
+            lastNotifMs = now;
             updateNotification();
         }
     }
@@ -696,7 +702,8 @@ public class SimForegroundService extends Service implements SensorEventListener
                     sRouteSegProgressM = 0.0;
                     sLiveState.lat = b.lat;
                     sLiveState.lon = b.lon;
-                    sLiveState.bearing = GeoMath.bearingDegrees(a.lat, a.lon, b.lat, b.lon);
+                    float segBear = GeoMath.bearingDegrees(a.lat, a.lon, b.lat, b.lon);
+                    sLiveState.bearing = smoothBearingDeg(sLiveState.bearing, segBear, dtSec);
                     if (b.stickTimeSec > 0) {
                         sRoutePauseUntilMs = now + b.stickTimeSec * 1000L;
                         remainingMove = 0.0;
@@ -712,7 +719,18 @@ public class SimForegroundService extends Service implements SensorEventListener
                     double frac = sRouteSegProgressM / segLen;
                     sLiveState.lat = a.lat + (b.lat - a.lat) * frac;
                     sLiveState.lon = a.lon + (b.lon - a.lon) * frac;
-                    sLiveState.bearing = GeoMath.bearingDegrees(a.lat, a.lon, b.lat, b.lon);
+                    float targetBearing = GeoMath.bearingDegrees(a.lat, a.lon, b.lat, b.lon);
+                    double remToCorner = segLen - sRouteSegProgressM;
+                    if (remToCorner < 6.0 && sRouteSegIdx + 2 < sActiveRoute.size()) {
+                        SimState.GeoPoint c = sActiveRoute.get(sRouteSegIdx + 2);
+                        if (GeoMath.distanceMeters(b.lat, b.lon, c.lat, c.lon) >= 0.5) {
+                            float nextBearing = GeoMath.bearingDegrees(b.lat, b.lon, c.lat, c.lon);
+                            double dAng = (((nextBearing - targetBearing) + 540.0) % 360.0) - 180.0;
+                            double blend = Math.max(0.0, Math.min(0.45, (1.0 - remToCorner / 6.0) * 0.45));
+                            targetBearing = (float) ((targetBearing + dAng * blend + 360.0) % 360.0);
+                        }
+                    }
+                    sLiveState.bearing = smoothBearingDeg(sLiveState.bearing, targetBearing, dtSec);
                     remainingMove = 0.0;
                 }
             }
@@ -720,6 +738,14 @@ public class SimForegroundService extends Service implements SensorEventListener
             advanceSteps(totalMoved, dtSec);
             return totalMoved > 0.0;
         }
+    }
+
+    private static float smoothBearingDeg(float curDeg, float targetDeg, double dtSec) {
+        double delta = (((targetDeg - curDeg) + 540.0) % 360.0) - 180.0;
+        if (Math.abs(delta) < 0.25) return ((targetDeg % 360f) + 360f) % 360f;
+        double maxStep = Math.max(8.0, 180.0 * dtSec); // smooth ~180 deg/sec car steering wheel rate
+        double step = Math.abs(delta) > maxStep ? Math.copySign(maxStep, delta) : delta;
+        return (float) (((curDeg + step) + 360.0) % 360.0);
     }
 
     private static double bearingDiffDeg(float a, float b) {

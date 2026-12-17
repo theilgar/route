@@ -114,6 +114,26 @@ class MapCanvasView(ctx: Context) : View(ctx) {
     private var midpointMarkers: List<MapMarker> = emptyList()
     private var activeRoutePointIndex: Int = -1
 
+    // Smooth 60fps animated live GPS cursor
+    private var liveCursorActive = false
+    private var liveCurFromLat = 0.0
+    private var liveCurFromLon = 0.0
+    private var liveCurFromBearing = 0f
+    private var liveCurTargetLat = 0.0
+    private var liveCurTargetLon = 0.0
+    private var liveCurTargetBearing = 0f
+    private var liveCurSpeedMs = 0f
+    private var liveCurDisplayLat = 0.0
+    private var liveCurDisplayLon = 0.0
+    private var liveCurDisplayBearing = 0f
+    private var liveCurAnimStartMs = 0L
+    private val liveCurAnimDurMs = 115L
+    private val headingConeRect = RectF()
+    private val headingConePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x5510B981
+    }
+
     // Viewport tracking for LIFO cancellation
     @Volatile private var vpLayer: TileLayerId = TileLayerId.CARTO_DARK
     @Volatile private var vpZoom: Int = 13
@@ -386,6 +406,45 @@ class MapCanvasView(ctx: Context) : View(ctx) {
 
         if (animate) animateTo(shiftedLat, midLon, targetZ)
         else setCameraImmediate(shiftedLat, midLon, targetZ)
+    }
+
+    fun setLiveCursorTarget(active: Boolean, lat: Double, lon: Double, bearingDeg: Float, speedMs: Float) {
+        if (!active) {
+            if (liveCursorActive) {
+                liveCursorActive = false
+                invalidate()
+            }
+            return
+        }
+        val normBearing = ((bearingDeg % 360f) + 360f) % 360f
+        liveCurSpeedMs = speedMs
+        val jumpSq = (lat - liveCurTargetLat).let { it * it } + (lon - liveCurTargetLon).let { it * it }
+        if (!liveCursorActive || jumpSq > 1.5e-6) { // snap immediately on activation or > ~120m teleport
+            liveCursorActive = true
+            liveCurFromLat = lat
+            liveCurFromLon = lon
+            liveCurFromBearing = normBearing
+            liveCurTargetLat = lat
+            liveCurTargetLon = lon
+            liveCurTargetBearing = normBearing
+            liveCurDisplayLat = lat
+            liveCurDisplayLon = lon
+            liveCurDisplayBearing = normBearing
+            liveCurAnimStartMs = android.os.SystemClock.uptimeMillis() - liveCurAnimDurMs
+            invalidate()
+            return
+        }
+        if (abs(lat - liveCurTargetLat) < 1e-8 && abs(lon - liveCurTargetLon) < 1e-8 && abs(normBearing - liveCurTargetBearing) < 0.2f) {
+            return
+        }
+        liveCurFromLat = liveCurDisplayLat
+        liveCurFromLon = liveCurDisplayLon
+        liveCurFromBearing = liveCurDisplayBearing
+        liveCurTargetLat = lat
+        liveCurTargetLon = lon
+        liveCurTargetBearing = normBearing
+        liveCurAnimStartMs = android.os.SystemClock.uptimeMillis()
+        postInvalidateOnAnimation()
     }
 
     fun setRouteOverlays(
@@ -749,6 +808,7 @@ class MapCanvasView(ctx: Context) : View(ctx) {
         drawTiles(canvas)
         drawRoutePolylines(canvas)
         drawMarkers(canvas)
+        drawLiveCursor(canvas)
 
         attributionPaint.color = if (darkBackground) 0x99CBD5E1.toInt() else 0x99334155.toInt()
         val attrY = (height - attributionBottomOffsetPx - 10f * density).coerceIn(28f * density, height - 10f * density)
@@ -1063,6 +1123,43 @@ class MapCanvasView(ctx: Context) : View(ctx) {
                     drawPinBadge(canvas, px, py, radiusDp, color, m.label, m.selected || isActivelyDragged)
                 }
             }
+        }
+    }
+
+    private fun drawLiveCursor(canvas: Canvas) {
+        if (!liveCursorActive) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val rawT = ((now - liveCurAnimStartMs).toFloat() / liveCurAnimDurMs.toFloat()).coerceIn(0f, 1f)
+        liveCurDisplayLat = liveCurFromLat + (liveCurTargetLat - liveCurFromLat) * rawT
+        liveCurDisplayLon = liveCurFromLon + (liveCurTargetLon - liveCurFromLon) * rawT
+        val bDiff = (((liveCurTargetBearing - liveCurFromBearing) + 540f) % 360f) - 180f
+        liveCurDisplayBearing = ((liveCurFromBearing + bDiff * rawT) + 360f) % 360f
+
+        val ws = tileDrawPx * 2.0.pow(zoom)
+        val centerWx = lonToNormX(centerLon) * ws
+        val centerWy = latToNormY(centerLat) * ws
+        val px = projScreenX(liveCurDisplayLon, ws, centerWx, width * 0.5)
+        val py = projScreenY(liveCurDisplayLat, ws, centerWy, height * 0.5)
+
+        if (px >= -70 && px <= width + 70 && py >= -70 && py <= height + 70) {
+            if (liveCurSpeedMs > 0.25f || abs(liveCurDisplayBearing) > 0.01f) {
+                val coneR = 32f * density
+                headingConeRect.set(px - coneR, py - coneR, px + coneR, py + coneR)
+                val startAng = liveCurDisplayBearing - 90f - 28f
+                canvas.drawArc(headingConeRect, startAng, 56f, true, headingConePaint)
+            }
+            markerFillPaint.color = 0x4410B981
+            canvas.drawCircle(px, py, 20f * density, markerFillPaint)
+            markerFillPaint.color = 0xFF10B981.toInt()
+            markerStrokePaint.strokeWidth = 2.6f * density
+            canvas.drawCircle(px, py, 10.5f * density, markerFillPaint)
+            canvas.drawCircle(px, py, 10.5f * density, markerStrokePaint)
+            markerFillPaint.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(px, py, 4.0f * density, markerFillPaint)
+        }
+
+        if (rawT < 1f) {
+            postInvalidateOnAnimation()
         }
     }
 

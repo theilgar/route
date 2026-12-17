@@ -403,12 +403,35 @@ public final class SystemServerHooks {
                         HookApi.log(t);
                     } finally {
                         if (sPushHandler != null) {
-                            sPushHandler.postDelayed(this, isAct ? 250L : 1000L);
+                            long nextDelay = isAct ? (sState.speed > 0.25f ? 100L : 200L) : 800L;
+                            sPushHandler.postDelayed(this, nextDelay);
                         }
                     }
                 }
-            }, 250L);
+            }, 150L);
         }
+    }
+
+    private static void updateLpmLastLocation(Object lpm, Location loc) {
+        if (lpm == null || loc == null) return;
+        try {
+            Class<?> cls = lpm.getClass();
+            while (cls != null && cls != Object.class) {
+                for (Method m : cls.getDeclaredMethods()) {
+                    if (!"setLastLocation".equals(m.getName())) continue;
+                    Class<?>[] pts = m.getParameterTypes();
+                    m.setAccessible(true);
+                    if (pts.length == 2 && pts[0] == Location.class && pts[1] == int.class) {
+                        m.invoke(lpm, loc, 0);
+                        return;
+                    } else if (pts.length == 1 && pts[0] == Location.class) {
+                        m.invoke(lpm, loc);
+                        return;
+                    }
+                }
+                cls = cls.getSuperclass();
+            }
+        } catch (Throwable ignored) {}
     }
 
     @SuppressWarnings("unchecked")
@@ -431,10 +454,8 @@ public final class SystemServerHooks {
                 String name = (String) HookApi.getObjectField(lpm, "mName");
                 if ("passive".equals(name)) {
                     if (cur.globalMode) {
-                        try {
-                            Location passiveLoc = GeoMath.buildSpoofedLocation("passive", cur, null);
-                            HookApi.callMethod(lpm, "setLastLocation", passiveLoc);
-                        } catch (Throwable ignored) {}
+                        Location passiveLoc = GeoMath.buildSpoofedLocation("passive", cur, null);
+                        updateLpmLastLocation(lpm, passiveLoc);
                     }
                     continue;
                 }
@@ -444,9 +465,7 @@ public final class SystemServerHooks {
 
                 if (cur.globalMode) {
                     Location spoofed = GeoMath.buildSpoofedLocation(name, cur, null);
-                    try {
-                        HookApi.callMethod(lpm, "setLastLocation", spoofed);
-                    } catch (Throwable ignored) {}
+                    updateLpmLastLocation(lpm, spoofed);
                     boolean reported = false;
                     try {
                         HookApi.callMethod(lpm, "onReportLocation", LocationResult.create(spoofed));

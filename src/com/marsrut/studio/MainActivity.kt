@@ -138,10 +138,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             val bcActive = intent.getBooleanExtra("active", false)
             val bcLat = intent.getDoubleExtra("lat", simState.lat)
             val bcLon = intent.getDoubleExtra("lon", simState.lon)
+            val bcSpeed = intent.getFloatExtra("speed", 0f)
+            val bcBearing = intent.getFloatExtra("bearing", simState.bearing)
             simState.active = bcActive
             if (bcActive) {
                 simState.lat = bcLat
                 simState.lon = bcLon
+                simState.speed = bcSpeed
+                simState.bearing = bcBearing
             }
             if (prevPlaying != intent.getBooleanExtra("routePlaying", false)) {
                 reloadSavedLocationsCache()
@@ -150,7 +154,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 activeOverride = bcActive,
                 latOverride = bcLat,
                 lonOverride = bcLon,
-                speedOverride = intent.getFloatExtra("speed", 0f),
+                speedOverride = bcSpeed,
                 routePlaying = intent.getBooleanExtra("routePlaying", false),
                 routePaused = intent.getBooleanExtra("routePaused", false),
                 activeRouteId = intent.getStringExtra("activeRouteId") ?: "",
@@ -170,11 +174,17 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 lastShownInjectError = ""
             }
             if (mapOpen) {
-                syncMapOverlays()
-                if (prevActive != simStatus.active || prevPlaying != simStatus.routePlaying ||
+                mapCanvas.setLiveCursorTarget(bcActive, bcLat, bcLon, bcBearing, bcSpeed)
+                val stateChanged = (prevActive != simStatus.active || prevPlaying != simStatus.routePlaying ||
                     prevPaused != simStatus.routePaused || prevRouteId != simStatus.activeRouteId ||
-                    prevJoy != simStatus.joystickVisible || simStatus.routePlaying
-                ) {
+                    prevJoy != simStatus.joystickVisible)
+                val nowMs = System.currentTimeMillis()
+                if (stateChanged) {
+                    lastDockProgressRenderMs = nowMs
+                    syncMapOverlays()
+                    renderBottomDock()
+                } else if (simStatus.routePlaying && nowMs - lastDockProgressRenderMs >= 400L) {
+                    lastDockProgressRenderMs = nowMs
                     renderBottomDock()
                 }
             } else {
@@ -196,6 +206,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var optPreview = OptPreviewState()
     private var navPlan = NavPlanState()
     private var cardCollapsed = false
+    private var lastDockProgressRenderMs = 0L
 
     private var pendingExportText: String = ""
     private val viewportSyncRunnable = Runnable {
@@ -2742,9 +2753,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         myLocation?.let { loc ->
             markers.add(MapMarker("my_loc", MapMarkerKind.MY_LOCATION, loc.latitude, loc.longitude))
         }
-        if (simStatus.active) {
-            markers.add(MapMarker("live_sim", MapMarkerKind.LIVE_SIM_CURSOR, simStatus.lat, simStatus.lon))
-        }
+        mapCanvas.setLiveCursorTarget(
+            simStatus.active,
+            simStatus.lat,
+            simStatus.lon,
+            SimForegroundService.sLiveState.bearing,
+            simStatus.speedMs
+        )
         if (!(navPlan.active && navPlan.pointA != null)) {
             teleportPin?.let { (tLat, tLon, tLabel) ->
                 markers.add(MapMarker("teleport_pin", MapMarkerKind.TELEPORT_PIN, tLat, tLon, "TP"))
