@@ -41,7 +41,6 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
-import kotlin.math.max
 
 /**
  * Primary native Android Activity for Marşrut Studiyası v2.0.0.
@@ -80,9 +79,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private val searchTask = LatestTask { !isDestroyed }
     private val navPlanTask = LatestTask { !isDestroyed }
     private val moveAToBTask = LatestTask { !isDestroyed }
-    private val routeRebuildTask = LatestTask { !isDestroyed }
-    /** Shared by the Qısalt "draw" preview and its "alternative" search: either one replaces the other. */
-    private val shortcutTask = LatestTask { !isDestroyed }
     private val geminiVerifyTask = LatestTask { !isDestroyed }
     private val undo = UndoHistory()
     private var undoSequence = AtomicInteger(0)
@@ -212,6 +208,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private val dockKit by lazy { DockKit(this) { palette } }
     private val dockHost = object : DockHost {
         override val activity: Activity get() = this@MainActivity
+        override val palette: ThemePalette get() = this@MainActivity.palette
         override val kit: DockKit get() = dockKit
         override var dock: DockMode
             get() = this@MainActivity.dock
@@ -222,15 +219,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         override fun renderDock() = renderBottomDock()
         override fun syncOverlays() = syncMapOverlays()
         override fun refreshWorkspaceAndMap() = this@MainActivity.refreshWorkspaceAndMap()
+        override fun renderWorkspace() = workspaceScreens.render(state, buildUndoCountsMap())
         override fun showToast(msg: String, isError: Boolean) = this@MainActivity.showToast(msg, isError)
+        override fun showUndoToast(msg: String, routeId: String) = this@MainActivity.showUndoToast(msg, routeId)
+        override fun performStepUndo(routeId: String) = this@MainActivity.performStepUndo(routeId)
     }
     private val optimal = OptimalPreviewController(dockHost)
-    private var routeTransport = TransportProfile.CAR
-    private var routeWaypoints = mutableListOf<RouteWaypoint>()
-    private var selectedVertexIdx = -1
-    private var lastLiveDragMs = 0L
+    private val editor = RouteEditorController(dockHost)
 
-    private var shortcut = ShortcutState()
     // The engine section leaves the editor and the preview with `editActive = false` and
     // `optPreview = OptPreviewState()`. These two keep that working on top of [dock]; UI code sets [dock].
     private var editActive: Boolean
@@ -340,7 +336,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             searchDropdown.visibility == View.VISIBLE -> searchDropdown.visibility = View.GONE
             workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
             dock == DockMode.NavPlanner -> exitNavPlannerMode()
-            dock is DockMode.Editor -> exitEditorMode()
+            dock is DockMode.Editor -> editor.exit()
             dock == DockMode.OptimalPreview -> optimal.cancel()
             mapOpen -> closeMapOverlay()
             workspaceScreens.exitLocationBatchModeIfActive(state) -> {}
@@ -850,7 +846,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val mode = dock
         when {
             mode == DockMode.NavPlanner -> buildNavPlannerDockContent(card, palette)
-            mode is DockMode.Editor && route != null -> buildEditorDockContent(card, palette, route, mode.mode)
+            mode is DockMode.Editor && route != null -> editor.buildDock(card, palette, route, mode.mode)
             mode == DockMode.OptimalPreview && route != null -> optimal.buildDock(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
             else -> {
@@ -1002,7 +998,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             gravity = Gravity.CENTER_VERTICAL
         }
         row2.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, UiKit.WHITE, 0, 12f, 12f, 8f, 13f) {
-            enterEditorMode(EditMode.ROUTE)
+            editor.enter(EditMode.ROUTE)
         }, LinearLayout.LayoutParams(0, dp(UiKit.HEIGHT_LG), 1f).apply { marginEnd = dp(8f) })
         row2.addView(UiKit.makeChipButton(this, palette, "Daha çox", AppIcon.MORE, palette.cardElevated, palette.text, palette.border, 12f, 12f, 8f, 13f) {
             val actions = mutableListOf(
@@ -1926,438 +1922,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     // ---------------------------------------------------------------------
-    // Focused 3-Mode Editor (Yol Çək | Nöqtələr | Qısalt / Alt)
-    // ---------------------------------------------------------------------
-
-    private fun enterEditorMode(mode: EditMode) {
-        val route = selectedRoute() ?: return
-        dock = DockMode.Editor(mode)
-        selectedVertexIdx = -1
-
-        if (mode == EditMode.ROUTE) {
-            routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(route, maxHandles = 12).toMutableList()
-        } else if (mode == EditMode.SHORTCUT) {
-            initShortcutStateForRoute(route, preserveSub = false)
-        }
-        renderBottomDock()
-        syncMapOverlays()
-    }
-
-    private fun exitEditorMode() {
-        dock = DockMode.RouteCard
-        selectedVertexIdx = -1
-        shortcut = ShortcutState()
-        renderBottomDock()
-        syncMapOverlays()
-        workspaceScreens.render(state, buildUndoCountsMap())
-    }
-
-    private fun initShortcutStateForRoute(route: RouteModel, preserveSub: Boolean) {
-        val pts = route.points
-        if (pts.size < 2) {
-            showToast("Qısaltmaq üçün ən az 2 nöqtə lazımdır", isError = true)
-            dock = DockMode.Editor(EditMode.ROUTE)
-            return
-        }
-        val prevSub = if (preserveSub) shortcut.sub else ShortcutSubMode.PICK
-        val sIdx = 0
-        val eIdx = (pts.lastIndex).coerceAtLeast(1)
-        shortcut = ShortcutState(
-            routeId = route.id,
-            sub = prevSub,
-            activeHandle = 1,
-            startIdx = sIdx,
-            endIdx = eIdx,
-            profile = TransportProfile.CAR,
-            strategy = RouteStrategy.SHORTEST
-        )
-    }
-
-    private fun buildEditorDockContent(box: LinearLayout, palette: ThemePalette, route: RouteModel, editMode: EditMode) {
-        val undoCnt = undo.count(route.id)
-        val canStepUndo = undoCnt > 0 || (editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty())
-
-        // Header: title + Undo + Done
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        topRow.addView(UiKit.makeText(this, "Redaktor", TextSize.TITLE, palette.text, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        topRow.addView(dockKit.chip(if (undoCnt > 0) "Geri al ($undoCnt)" else "Geri al", AppIcon.UNDO, DockBtn.SECONDARY, enabled = canStepUndo) {
-            if (canStepUndo) performStepUndo(route.id) else showToast("Geri alınacaq addım yoxdur")
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
-        topRow.addView(dockKit.chip("Bitti", AppIcon.CHECK, DockBtn.PRIMARY) { exitEditorMode() })
-        box.addView(topRow)
-
-        val modes = listOf(EditMode.ROUTE, EditMode.VERTEX, EditMode.SHORTCUT)
-        box.addView(UiKit.makeSegmentedControl(
-            this, palette,
-            listOf(AppIcon.ROUTES to "Yol Çək", AppIcon.POINTS to "Nöqtələr", AppIcon.BRANCH to "Qısalt"),
-            modes.indexOf(editMode).coerceAtLeast(0)
-        ) { i ->
-            enterEditorMode(modes[i])
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(UiKit.HEIGHT_LG)).apply {
-            topMargin = dp(10f)
-        })
-
-        box.addView(UiKit.makeDivider(this, palette, 8f))
-
-        when (editMode) {
-            EditMode.ROUTE -> buildRouteDrawEditor(box, palette, route)
-            EditMode.VERTEX -> buildVertexEditor(box, palette, route)
-            EditMode.SHORTCUT -> buildShortcutEditor(box, palette, route)
-        }
-    }
-
-    private fun buildRouteDrawEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        dockKit.addChipStrip(box, 0f, dockKit.transportChips(routeTransport) { p ->
-            routeTransport = p
-            if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route) else renderBottomDock()
-        })
-        box.addView(UiKit.makeText(this, "Xəritəyə toxunaraq dayancaq artırın, markerləri və «+» tutacaqları sürüşdürün · ${routeWaypoints.size} dayancaq", TextSize.CAPTION, palette.textMuted).apply {
-            setPadding(0, dp(7f), 0, 0)
-        })
-        // Trash, not the undo arrow: "Geri al" in the header is the undo.
-        dockKit.addButtonRow(box, 8f,
-            dockKit.button("Son dayancağı sil", AppIcon.TRASH, DockBtn.DANGER, enabled = routeWaypoints.isNotEmpty()) {
-                if (routeWaypoints.isNotEmpty()) {
-                    undo.push(route)
-                    routeWaypoints.removeAt(routeWaypoints.lastIndex)
-                    rebuildRouteFromWaypoints(route)
-                } else showToast("Silinəcək dayancaq yoxdur")
-            } to 1f,
-            dockKit.button("Yolu yenilə", AppIcon.ROUTES, DockBtn.SECONDARY, enabled = routeWaypoints.size >= 2) {
-                if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route)
-                else showToast("Ən az 2 dayancaq qoyun", isError = true)
-            } to 1f)
-    }
-
-    private fun buildVertexEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        val total = route.points.size
-        box.addView(UiKit.makeText(this, TextSize.SMALL, palette.textMuted).apply {
-            text = if (selectedVertexIdx in 0 until total) {
-                "Seçilmiş nöqtə #${selectedVertexIdx + 1} / $total (${RouteFormat.routeDistanceText(route)})"
-            } else {
-                "Qırmızı nöqtəyə toxunun və ya sürüşdürün. Yaxınlaşdırıb (zoom) '+' ilə ara nöqtə artırın."
-            }
-            setPadding(0, 0, 0, dp(8f))
-        })
-
-        if (selectedVertexIdx in 0 until total) {
-            dockKit.addButtonRow(box, 0f,
-                dockKit.button("Redaktə et", AppIcon.EDIT, DockBtn.PRIMARY) { openSelectedVertexModal(route, selectedVertexIdx) } to 1f,
-                dockKit.button("Sil", AppIcon.TRASH, DockBtn.DANGER) { deleteVertexAt(route, selectedVertexIdx) } to 1f,
-                dockKit.button("Kəs", AppIcon.SCISSORS, DockBtn.WARNING) { truncateRouteAfter(route, selectedVertexIdx) } to 1f)
-        }
-    }
-
-    private fun buildShortcutEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        // Sub-tabs: 1-2 Seç | Əl ilə çək | Alternativlər
-        val subs = listOf(
-            ShortcutSubMode.PICK to "1–2 Seç",
-            ShortcutSubMode.DRAW to "Əl ilə çək",
-            ShortcutSubMode.ALT to "Alternativlər"
-        )
-        box.addView(UiKit.makeSegmentedControl(
-            this, palette, subs.map { null to it.second },
-            subs.indexOfFirst { it.first == shortcut.sub }.coerceAtLeast(0), compact = true
-        ) { idx ->
-            val sub = subs[idx].first
-            shortcut.sub = sub
-            if (sub == ShortcutSubMode.ALT) {
-                val key = "${shortcut.startIdx}:${shortcut.endIdx}:${shortcut.profile.id}:${shortcut.strategy.id}"
-                if (shortcut.computedSpanKey != key || shortcut.candidates.isEmpty()) {
-                    fetchShortcutAltCandidates(route)
-                    return@makeSegmentedControl
-                }
-            }
-            renderBottomDock()
-            syncMapOverlays()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(UiKit.HEIGHT_MD)))
-
-        val maxIdx = route.points.lastIndex.coerceAtLeast(1)
-        when (shortcut.sub) {
-            ShortcutSubMode.PICK -> {
-                // One row per handle: tappable "N · #idx" pill + slider. 1 = start (accent), 2 = end (red).
-                fun handleRow(handle: Int, color: Int, soft: Int, idx: Int, clamp: (Int) -> Int, set: (Int) -> Unit, topPadDp: Float) {
-                    val active = shortcut.activeHandle == handle
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, dp(topPadDp), 0, 0)
-                    }
-                    row.addView(UiKit.makeChipButton(
-                        this, palette, "$handle · #${idx + 1}", null,
-                        if (active) color else soft,
-                        if (active) UiKit.WHITE else color,
-                        0, 99f, 10f, 4f, 11.5f
-                    ) { shortcut.activeHandle = handle; renderBottomDock(); syncMapOverlays() })
-                    val sb = SeekBar(this).apply {
-                        max = maxIdx
-                        progress = clamp(idx)
-                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                                if (fromUser) {
-                                    set(clamp(p))
-                                    syncMapOverlays()
-                                }
-                            }
-                            override fun onStartTrackingTouch(s: SeekBar?) { shortcut.activeHandle = handle }
-                            override fun onStopTrackingTouch(s: SeekBar?) { renderBottomDock() }
-                        })
-                    }
-                    UiKit.styleSeekBar(sb, palette, color)
-                    row.addView(sb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    box.addView(row)
-                }
-                handleRow(1, palette.accent, palette.accentSoft, shortcut.startIdx,
-                    { it.coerceIn(0, (shortcut.endIdx - 1).coerceAtLeast(0)) }, { shortcut.startIdx = it }, 6f)
-                handleRow(2, palette.danger, palette.dangerSoft, shortcut.endIdx,
-                    { it.coerceIn((shortcut.startIdx + 1).coerceAtMost(maxIdx), maxIdx) }, { shortcut.endIdx = it }, 0f)
-
-                val spanDist = RouteGeometry.coordsDistanceMeters(
-                    route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
-                )
-                box.addView(UiKit.makeText(this, "Aralıq: ${RouteFormat.formatDistance(spanDist)} · indi yuxarıda «Əl ilə çək» və ya «Alternativlər»-i seçin", TextSize.CAPTION, palette.textMuted).apply {
-                    setPadding(0, dp(4f), 0, 0)
-                })
-            }
-
-            ShortcutSubMode.DRAW -> {
-                dockKit.addChipStrip(box, 8f, dockKit.transportChips(shortcut.profile) { p ->
-                    shortcut.profile = p
-                    recomputeShortcutDrawPreview(route)
-                })
-
-                box.addView(UiKit.makeText(this, if (shortcut.loading) "Yeni parça hesablanır..." else "Xəritəyə toxunaraq 1 → 2 arasına ara nöqtələr (${shortcut.viaPoints.size}) qoyun", TextSize.CAPTION, if (shortcut.loading) palette.info else palette.textMuted).apply {
-                    setPadding(0, dp(7f), 0, dp(7f))
-                })
-
-                dockKit.addButtonRow(box, 0f,
-                    dockKit.button("Təmizlə", AppIcon.TRASH, DockBtn.SECONDARY, enabled = shortcut.viaPoints.isNotEmpty()) {
-                        if (shortcut.viaPoints.isNotEmpty()) {
-                            shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
-                            shortcut.viaPoints.clear()
-                            recomputeShortcutDrawPreview(route)
-                        }
-                    } to 1f,
-                    dockKit.button("Ləğv et", AppIcon.CLOSE, DockBtn.DANGER) {
-                        shortcut.viaPoints.clear()
-                        shortcut.viaUndoStack.clear()
-                        shortcut.candidates = emptyList()
-                        shortcut.sub = ShortcutSubMode.PICK
-                        renderBottomDock()
-                        syncMapOverlays()
-                    } to 1f,
-                    dockKit.button(if (shortcut.loading) "Gözləyin..." else "Tətbiq et", AppIcon.CHECK, DockBtn.PRIMARY, enabled = !shortcut.loading) {
-                        if (!shortcut.loading) applyShortcutChanges(route)
-                    } to 1.3f)
-            }
-
-            ShortcutSubMode.ALT -> {
-                val origSpanM = RouteGeometry.coordsDistanceMeters(
-                    route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
-                )
-                dockKit.addChipStrip(box, 8f, listOf(RouteStrategy.SHORTEST, RouteStrategy.FASTEST, RouteStrategy.NO_HIGHWAYS).map { st ->
-                    UiKit.makeFilterChip(this, palette, st.labelAz, null, shortcut.strategy == st) {
-                        shortcut.strategy = st
-                        fetchShortcutAltCandidates(route)
-                    }
-                })
-
-                if (shortcut.loading) {
-                    box.addView(UiKit.makeText(this, "Alternativ qısa yollar axtarılır...", TextSize.CAPTION, palette.info).apply {
-                        setPadding(0, dp(8f), 0, dp(8f))
-                    })
-                } else if (shortcut.candidates.isEmpty()) {
-                    box.addView(UiKit.makeText(this, "Alternativ yol tapılmadı.", TextSize.CAPTION, palette.danger).apply {
-                        setPadding(0, dp(8f), 0, dp(8f))
-                    })
-                } else {
-                    dockKit.addChipStrip(box, 8f, shortcut.candidates.mapIndexed { idx, cand ->
-                        val diff = cand.distanceMeters - origSpanM
-                        val diffTxt = if (diff <= -5) " (-${RouteFormat.formatDistance(-diff)})" else if (diff >= 5) " (+${RouteFormat.formatDistance(diff)})" else ""
-                        UiKit.makeFilterChip(this, palette, "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)}$diffTxt", null, idx == shortcut.selectedIdx) {
-                            shortcut.selectedIdx = idx
-                            renderBottomDock()
-                            syncMapOverlays()
-                        }
-                    })
-                }
-
-                dockKit.addButtonRow(box, 8f,
-                    dockKit.button("Ləğv et", AppIcon.CLOSE, DockBtn.DANGER) {
-                        shortcut.sub = ShortcutSubMode.PICK
-                        shortcut.candidates = emptyList()
-                        renderBottomDock()
-                        syncMapOverlays()
-                    } to 1f,
-                    dockKit.button("Tətbiq et", AppIcon.CHECK, DockBtn.PRIMARY, enabled = shortcut.candidates.isNotEmpty()) {
-                        if (shortcut.candidates.isNotEmpty()) applyShortcutChanges(route)
-                        else showToast("Əvvəlcə alternativ seçin", isError = true)
-                    } to 1.4f)
-            }
-        }
-    }
-
-    // ---------------------------------------------------------------------
-    // Async Routing Logic for Yol Çək & Qısalt / Alt
-    // ---------------------------------------------------------------------
-
-    private fun rebuildRouteFromWaypoints(route: RouteModel) {
-        // A shorter list is applied right away; a request still in flight must not overwrite it.
-        if (routeWaypoints.size <= 1) routeRebuildTask.cancel()
-        if (routeWaypoints.isEmpty()) {
-            route.points.clear()
-            route.waypoints = mutableListOf()
-            RouteOps.syncRouteEndpoints(route)
-            refreshWorkspaceAndMap()
-            return
-        }
-        if (routeWaypoints.size == 1) {
-            val wp = routeWaypoints[0]
-            route.points = mutableListOf(RoutePoint(wp.latitude, wp.longitude, id = RouteOps.generateId(0), name = wp.name))
-            route.waypoints = routeWaypoints.toMutableList()
-            RouteOps.syncRouteEndpoints(route)
-            refreshWorkspaceAndMap()
-            return
-        }
-
-        val snapshotWps = routeWaypoints.map { it.copy() }
-        val profile = routeTransport
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        showToast("Yol hesablanır...")
-
-        // recover: straight segments, the same fallback computeQuickRoute uses when no router answers.
-        routeRebuildTask.launch({ NetworkEngines.computeQuickRoute(snapshotWps, profile, googleKey, engine) }, recover = { snapshotWps }) { coords ->
-            route.points = coords.mapIndexed { idx, c ->
-                RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(idx), name = c.name)
-            }.toMutableList()
-            route.waypoints = snapshotWps.toMutableList()
-            RouteOps.syncRouteEndpoints(route)
-            refreshWorkspaceAndMap()
-        }
-    }
-
-    private fun recomputeShortcutDrawPreview(route: RouteModel) {
-        val p1 = route.points.getOrNull(shortcut.startIdx) ?: return
-        val p2 = route.points.getOrNull(shortcut.endIdx) ?: return
-        val pts = mutableListOf(RouteWaypoint(p1.latitude, p1.longitude))
-        pts.addAll(shortcut.viaPoints)
-        pts.add(RouteWaypoint(p2.latitude, p2.longitude))
-
-        val profile = shortcut.profile
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        shortcut.loading = true
-        renderBottomDock()
-        syncMapOverlays()
-
-        shortcutTask.launch({ NetworkEngines.computeQuickRoute(pts, profile, googleKey, engine) }, recover = { pts }) { coords ->
-            if (shortcut.routeId != route.id) return@launch
-            shortcut.loading = false
-            val dist = RouteGeometry.coordsDistanceMeters(coords)
-            shortcut.candidates = listOf(
-                RouteCandidate("Əl ilə çəkilmiş", profile.labelAz, dist, dist / 10.0, coords)
-            )
-            shortcut.selectedIdx = 0
-            renderBottomDock()
-            syncMapOverlays()
-        }
-    }
-
-    private fun fetchShortcutAltCandidates(route: RouteModel) {
-        val p1 = route.points.getOrNull(shortcut.startIdx) ?: return
-        val p2 = route.points.getOrNull(shortcut.endIdx) ?: return
-        val wps = listOf(RouteWaypoint(p1.latitude, p1.longitude), RouteWaypoint(p2.latitude, p2.longitude))
-        val spanKey = "${shortcut.startIdx}:${shortcut.endIdx}:${shortcut.profile.id}:${shortcut.strategy.id}"
-        // Read on the main thread: the user can switch profile or strategy while the request runs.
-        val profile = shortcut.profile
-        val strategy = shortcut.strategy
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        shortcut.loading = true
-        shortcut.candidates = emptyList()
-        renderBottomDock()
-        syncMapOverlays()
-
-        shortcutTask.launch({
-            NetworkEngines.computeOptimalCandidates(
-                waypoints = wps,
-                profile = profile,
-                strategy = strategy,
-                googleKey = googleKey,
-                routeEngine = engine
-            )
-        }, recover = { emptyList() }) { cands ->
-            if (shortcut.routeId != route.id) return@launch
-            shortcut.loading = false
-            shortcut.computedSpanKey = spanKey
-            shortcut.candidates = cands
-            shortcut.selectedIdx = 0
-            renderBottomDock()
-            syncMapOverlays()
-        }
-    }
-
-    private fun applyShortcutChanges(route: RouteModel) {
-        val chosenCoords = when (shortcut.sub) {
-            ShortcutSubMode.DRAW -> {
-                val cand = shortcut.candidates.getOrNull(shortcut.selectedIdx)
-                if (cand != null && cand.coords.size >= 2) {
-                    cand.coords
-                } else {
-                    val p1 = route.points.getOrNull(shortcut.startIdx) ?: return
-                    val p2 = route.points.getOrNull(shortcut.endIdx) ?: return
-                    val raw = mutableListOf(RouteWaypoint(p1.latitude, p1.longitude))
-                    raw.addAll(shortcut.viaPoints)
-                    raw.add(RouteWaypoint(p2.latitude, p2.longitude))
-                    raw
-                }
-            }
-            ShortcutSubMode.ALT -> shortcut.candidates.getOrNull(shortcut.selectedIdx)?.coords ?: return
-            ShortcutSubMode.PICK -> return
-        }
-
-        if (chosenCoords.size < 2) {
-            showToast("Yeni yol parçası yaratmaq üçün ara nöqtə qoyun", isError = true)
-            return
-        }
-
-        undo.push(route)
-        val stitched = RouteGeometry.spliceRouteSpan(route, shortcut.startIdx, shortcut.endIdx, chosenCoords)
-        route.points = stitched.toMutableList()
-        route.waypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
-        RouteOps.syncRouteEndpoints(route)
-
-        // Reset shortcut handles cleanly for further chained edits!
-        shortcut.viaPoints.clear()
-        shortcut.viaUndoStack.clear()
-        shortcut.candidates = emptyList()
-        shortcut.computedSpanKey = ""
-        shortcut.startIdx = 0
-        shortcut.endIdx = route.points.lastIndex.coerceAtLeast(1)
-        shortcut.sub = ShortcutSubMode.PICK
-
-        showToast("Yeni yol hissəsi tətbiq edildi")
-        refreshWorkspaceAndMap()
-    }
-
-    // ---------------------------------------------------------------------
     // Undo Stack Management
     // ---------------------------------------------------------------------
 
     private fun performStepUndo(routeId: String) {
-        if (mapOpen && editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty()) {
-            val prevVias = shortcut.viaUndoStack.removeAt(shortcut.viaUndoStack.lastIndex)
-            shortcut.viaPoints = prevVias.toMutableList()
-            val route = findRoute(routeId)
-            if (route != null) recomputeShortcutDrawPreview(route)
-            showToast("Ara nöqtə geri alındı")
-            return
-        }
+        if (mapOpen && editor.undoViaPoint(routeId)) return
 
         val prev = undo.pop(routeId)
         if (prev == null) {
@@ -2368,15 +1937,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val idx = prof.routes.indexOfFirst { it.id == routeId }
         if (idx >= 0) {
             prof.routes[idx] = prev
-            if (editorMode == EditMode.ROUTE) {
-                routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(prev, 12).toMutableList()
-            } else if (editorMode == EditMode.SHORTCUT) {
-                shortcut.startIdx = shortcut.startIdx.coerceIn(0, (prev.points.lastIndex - 1).coerceAtLeast(0))
-                shortcut.endIdx = shortcut.endIdx.coerceIn((shortcut.startIdx + 1).coerceAtMost(prev.points.lastIndex.coerceAtLeast(1)), prev.points.lastIndex.coerceAtLeast(1))
-                shortcut.candidates = emptyList()
-                shortcut.computedSpanKey = ""
-            }
-            selectedVertexIdx = -1
+            editor.onRouteRestored(prev)
             showToast("Son dəyişiklik geri alındı")
             refreshWorkspaceAndMap()
         }
@@ -2389,7 +1950,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun syncMapOverlays() {
         val route = selectedRoute()
         val o = MapOverlayBuilder.build(
-            route, dock, navPlan, routeWaypoints, selectedVertexIdx, shortcut, optimal.preview,
+            route, dock, navPlan, editor.routeWaypoints, editor.selectedVertexIdx, editor.shortcut, optimal.preview,
             myLocation, teleportPin, searchPin, mapCanvas.zoom
         ) { points, waypoints -> mapCanvas.computeVisibleReshapeHandles(points, waypoints, maxHandles = 5) }
         mapCanvas.setLiveCursorTarget(
@@ -2400,7 +1961,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             simStatus.speedMs
         )
         mapCanvas.setMainRouteColor(o.mainColor)
-        mapCanvas.setRouteOverlays(o.mainCoords, o.pickSpan, o.redSpan, o.altLines, o.markers, o.midpoints, selectedVertexIdx)
+        mapCanvas.setRouteOverlays(o.mainCoords, o.pickSpan, o.redSpan, o.altLines, o.markers, o.midpoints, editor.selectedVertexIdx)
     }
 
     // ---------------------------------------------------------------------
@@ -2424,43 +1985,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         val route = selectedRoute() ?: return
         val editMode = editorMode ?: return
-
-        when (editMode) {
-            EditMode.ROUTE -> {
-                undo.push(route)
-                if (routeWaypoints.isEmpty() && route.points.isNotEmpty()) {
-                    routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(route, 12).toMutableList()
-                }
-                routeWaypoints.add(RouteWaypoint(lat, lon))
-                rebuildRouteFromWaypoints(route)
-            }
-            EditMode.VERTEX -> {
-                selectedVertexIdx = -1
-                renderBottomDock()
-                syncMapOverlays()
-            }
-            EditMode.SHORTCUT -> {
-                when (shortcut.sub) {
-                    ShortcutSubMode.PICK -> {
-                        if (shortcut.activeHandle == 1) {
-                            val idx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
-                            shortcut.startIdx = idx
-                        } else {
-                            val idx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
-                            shortcut.endIdx = idx
-                        }
-                        renderBottomDock()
-                        syncMapOverlays()
-                    }
-                    ShortcutSubMode.DRAW -> {
-                        shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
-                        shortcut.viaPoints.add(RouteWaypoint(lat, lon))
-                        recomputeShortcutDrawPreview(route)
-                    }
-                    ShortcutSubMode.ALT -> Unit
-                }
-            }
-        }
+        editor.onMapTap(route, editMode, lat, lon)
     }
 
     override fun onMapLongPress(lat: Double, lon: Double) {
@@ -2530,76 +2055,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
             MapMarkerKind.SEARCH_PIN -> {
                 if (editorMode == EditMode.ROUTE) {
-                    undo.push(route)
-                    routeWaypoints.add(RouteWaypoint(marker.latitude, marker.longitude, marker.label))
                     searchPin = null
-                    rebuildRouteFromWaypoints(route)
+                    editor.addStop(route, RouteWaypoint(marker.latitude, marker.longitude, marker.label))
                 } else {
                     searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
                 }
             }
-            MapMarkerKind.START_A, MapMarkerKind.END_B -> {
-                if (editorMode == EditMode.VERTEX && route.points.isNotEmpty()) {
-                    selectedVertexIdx = if (marker.kind == MapMarkerKind.START_A) 0 else route.points.lastIndex
-                    renderBottomDock()
-                    syncMapOverlays()
-                } else if (editorMode == EditMode.ROUTE && marker.kind == MapMarkerKind.END_B) {
-                    if (routeWaypoints.size > 2) {
-                        UiKit.showConfirmDialog(this, palette, "B nöqtəsini sil?", "Son dayancaq (B) marşrutdan silinsin?", "Sil", true) {
-                            undo.push(route)
-                            routeWaypoints.removeAt(routeWaypoints.lastIndex)
-                            rebuildRouteFromWaypoints(route)
-                        }
-                    } else if (route.points.size > 2) {
-                        deleteVertexAt(route, route.points.lastIndex)
-                    } else {
-                        showToast("Marşrutda ən az 2 nöqtə qalmalıdır", isError = true)
-                    }
-                }
-            }
-            MapMarkerKind.WAYPOINT -> {
-                if (editorMode == EditMode.ROUTE && marker.index in 1 until routeWaypoints.lastIndex) {
-                    UiKit.showConfirmDialog(this, palette, "Dayancağı sil?", "Dayancaq #${marker.index} silinsin?", "Sil", true) {
-                        undo.push(route)
-                        routeWaypoints.removeAt(marker.index)
-                        rebuildRouteFromWaypoints(route)
-                    }
-                }
-            }
-            MapMarkerKind.VERTEX -> {
-                if (editorMode == EditMode.VERTEX && marker.index in 0 until route.points.size) {
-                    selectedVertexIdx = marker.index
-                    renderBottomDock()
-                    syncMapOverlays()
-                }
-            }
-            MapMarkerKind.MIDPOINT_ADD -> {
-                if (editorMode == EditMode.VERTEX && marker.index in 0 until route.points.lastIndex) {
-                    undo.push(route)
-                    val newPt = RoutePoint(marker.latitude, marker.longitude, id = RouteOps.generateId())
-                    route.points.add(marker.index + 1, newPt)
-                    selectedVertexIdx = marker.index + 1
-                    refreshWorkspaceAndMap()
-                }
-            }
-            MapMarkerKind.SHORTCUT_1 -> {
-                shortcut.activeHandle = 1
-                renderBottomDock()
-                syncMapOverlays()
-            }
-            MapMarkerKind.SHORTCUT_2 -> {
-                shortcut.activeHandle = 2
-                renderBottomDock()
-                syncMapOverlays()
-            }
-            MapMarkerKind.SHORTCUT_VIA -> {
-                if (editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && marker.index in shortcut.viaPoints.indices) {
-                    shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
-                    shortcut.viaPoints.removeAt(marker.index)
-                    recomputeShortcutDrawPreview(route)
-                }
-            }
-            else -> Unit
+            // The other markers that take taps exist only in the editor.
+            else -> if (dock is DockMode.Editor) editor.onMarkerTap(route, marker)
         }
     }
 
@@ -2622,37 +2085,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
         val route = selectedRoute() ?: return
-        val now = System.currentTimeMillis()
-        when (marker.kind) {
-            MapMarkerKind.SHORTCUT_1 -> {
-                val maxEnd = (shortcut.endIdx - 1).coerceAtLeast(0)
-                val newIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, maxEnd)
-                if (newIdx != shortcut.startIdx && now - lastLiveDragMs >= 32L) {
-                    lastLiveDragMs = now
-                    shortcut.activeHandle = 1
-                    shortcut.startIdx = newIdx
-                    syncMapOverlays()
-                }
-            }
-            MapMarkerKind.SHORTCUT_2 -> {
-                val minStart = (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex)
-                val newIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, minStart, route.points.lastIndex)
-                if (newIdx != shortcut.endIdx && now - lastLiveDragMs >= 32L) {
-                    lastLiveDragMs = now
-                    shortcut.activeHandle = 2
-                    shortcut.endIdx = newIdx
-                    syncMapOverlays()
-                }
-            }
-            MapMarkerKind.VERTEX, MapMarkerKind.START_A, MapMarkerKind.END_B -> {
-                if (editorMode == EditMode.VERTEX && marker.index in route.points.indices) {
-                    route.points[marker.index].latitude = lat
-                    route.points[marker.index].longitude = lon
-                    syncMapOverlays()
-                }
-            }
-            else -> Unit
-        }
+        // Outside the planner only the editor makes draggable markers.
+        editor.onMarkerDragMove(route, marker, lat, lon)
     }
 
     override fun onMarkerDragEnd(marker: MapMarker, lat: Double, lon: Double) {
@@ -2673,102 +2107,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
         val route = selectedRoute() ?: return
-        when (marker.kind) {
-            MapMarkerKind.START_A -> {
-                undo.push(route)
-                if (editorMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
-                    routeWaypoints[0].latitude = lat
-                    routeWaypoints[0].longitude = lon
-                    rebuildRouteFromWaypoints(route)
-                } else if (route.points.isNotEmpty()) {
-                    route.points[0].latitude = lat
-                    route.points[0].longitude = lon
-                    RouteOps.syncRouteEndpoints(route)
-                    refreshWorkspaceAndMap()
-                }
-            }
-            MapMarkerKind.END_B -> {
-                undo.push(route)
-                if (editorMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
-                    routeWaypoints[routeWaypoints.lastIndex].latitude = lat
-                    routeWaypoints[routeWaypoints.lastIndex].longitude = lon
-                    rebuildRouteFromWaypoints(route)
-                } else if (route.points.size >= 2) {
-                    route.points[route.points.lastIndex].latitude = lat
-                    route.points[route.points.lastIndex].longitude = lon
-                    RouteOps.syncRouteEndpoints(route)
-                    refreshWorkspaceAndMap()
-                }
-            }
-            MapMarkerKind.WAYPOINT -> {
-                if (marker.index in routeWaypoints.indices) {
-                    undo.push(route)
-                    routeWaypoints[marker.index].latitude = lat
-                    routeWaypoints[marker.index].longitude = lon
-                    rebuildRouteFromWaypoints(route)
-                }
-            }
-            MapMarkerKind.RESHAPE_PLUS -> {
-                if (marker.index in route.points.indices && routeWaypoints.size >= 2) {
-                    undo.push(route)
-                    // Insert new shaping waypoint in chronological order along waypoints
-                    val newWp = RouteWaypoint(lat, lon)
-                    var bestInsert = routeWaypoints.lastIndex
-                    var bestScore = Double.MAX_VALUE
-                    for (i in 0 until routeWaypoints.lastIndex) {
-                        val a = routeWaypoints[i]
-                        val b = routeWaypoints[i + 1]
-                        val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, lat, lon) +
-                            RouteGeometry.haversineMeters(lat, lon, b.latitude, b.longitude) -
-                            RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                        if (d < bestScore) {
-                            bestScore = d
-                            bestInsert = i + 1
-                        }
-                    }
-                    routeWaypoints.add(bestInsert, newWp)
-                    rebuildRouteFromWaypoints(route)
-                }
-            }
-            MapMarkerKind.VERTEX -> {
-                if (marker.index in route.points.indices) {
-                    undo.push(route)
-                    route.points[marker.index].latitude = lat
-                    route.points[marker.index].longitude = lon
-                    RouteOps.syncRouteEndpoints(route)
-                    refreshWorkspaceAndMap()
-                }
-            }
-            MapMarkerKind.SHORTCUT_1 -> {
-                shortcut.startIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, 0, (shortcut.endIdx - 1).coerceAtLeast(0))
-                renderBottomDock()
-                syncMapOverlays()
-            }
-            MapMarkerKind.SHORTCUT_2 -> {
-                shortcut.endIdx = RouteGeometry.nearestIndexInRange(route.points, lat, lon, (shortcut.startIdx + 1).coerceAtMost(route.points.lastIndex), route.points.lastIndex)
-                renderBottomDock()
-                syncMapOverlays()
-            }
-            MapMarkerKind.SHORTCUT_VIA -> {
-                if (marker.index in shortcut.viaPoints.indices) {
-                    shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
-                    shortcut.viaPoints[marker.index].latitude = lat
-                    shortcut.viaPoints[marker.index].longitude = lon
-                    recomputeShortcutDrawPreview(route)
-                }
-            }
-            else -> Unit
-        }
+        editor.onMarkerDragEnd(route, marker, lat, lon)
     }
 
     override fun onAlternativeLineTap(candidateIndex: Int) {
-        if (editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.ALT) {
-            if (candidateIndex in shortcut.candidates.indices) {
-                shortcut.selectedIdx = candidateIndex
-                renderBottomDock()
-                syncMapOverlays()
-            }
-        } else if (dock == DockMode.OptimalPreview) {
+        if (editor.selectAlternative(candidateIndex)) return
+        if (dock == DockMode.OptimalPreview) {
             optimal.selectCandidate(candidateIndex)
         } else if (dock == DockMode.NavPlanner) {
             if (candidateIndex in navPlan.candidates.indices) {
@@ -2784,52 +2128,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             mapCanvas.removeCallbacks(viewportSyncRunnable)
             mapCanvas.postDelayed(viewportSyncRunnable, 110L)
         }
-    }
-
-    // ---------------------------------------------------------------------
-    // Vertex Helpers
-    // ---------------------------------------------------------------------
-
-    private fun openSelectedVertexModal(route: RouteModel, idx: Int) {
-        val pt = route.points.getOrNull(idx) ?: return
-        DialogViews.showVertexInspectorDialog(
-            this, palette, idx, route.points.size, pt,
-            onSave = { nLat, nLon, nStick, nName ->
-                undo.push(route)
-                pt.latitude = nLat
-                pt.longitude = nLon
-                pt.stickTime = nStick
-                pt.name = nName
-                RouteOps.syncRouteEndpoints(route)
-                refreshWorkspaceAndMap()
-            },
-            onDelete = { deleteVertexAt(route, idx) },
-            onTruncateAfter = { truncateRouteAfter(route, idx) }
-        )
-    }
-
-    private fun deleteVertexAt(route: RouteModel, idx: Int) {
-        if (route.points.size <= 2) {
-            showToast("Marşrutda ən az 2 nöqtə qalmalıdır", isError = true)
-            return
-        }
-        undo.push(route)
-        route.points.removeAt(idx)
-        selectedVertexIdx = -1
-        RouteOps.syncRouteEndpoints(route)
-        refreshWorkspaceAndMap()
-        showUndoToast("Nöqtə #${idx + 1} silindi", route.id)
-    }
-
-    private fun truncateRouteAfter(route: RouteModel, idx: Int) {
-        if (idx < 1 || idx >= route.points.lastIndex) return
-        val removed = route.points.lastIndex - idx
-        undo.push(route)
-        route.points = route.points.subList(0, idx + 1).toMutableList()
-        selectedVertexIdx = idx
-        RouteOps.syncRouteEndpoints(route)
-        refreshWorkspaceAndMap()
-        showUndoToast("$removed nöqtə kəsildi", route.id)
     }
 
     // ---------------------------------------------------------------------
@@ -2917,7 +2215,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
-        enterEditorMode(EditMode.SHORTCUT)
+        editor.enter(EditMode.SHORTCUT)
     }
 
     override fun onStartInteractiveNewRoute() {
@@ -2928,9 +2226,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
         leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
-        routeWaypoints = mutableListOf()
         openMapOverlay(fitToRoute = false)
-        enterEditorMode(EditMode.ROUTE)
+        editor.enter(EditMode.ROUTE)
     }
 
     override fun onCreateTemplateRoute() {
