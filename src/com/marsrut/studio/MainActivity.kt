@@ -781,6 +781,66 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
+    /** Look of a button in the map dock (route editors, A → B planner, new Sabit A). */
+    private enum class DockBtn { PRIMARY, SECONDARY, DANGER, WARNING }
+
+    /**
+     * The one action-button style of every map-dock panel (13sp, 12dp corners). [enabled] = false
+     * looks muted but still takes taps, so the click handler can say why nothing happened.
+     */
+    private fun dockButton(label: String, icon: AppIcon?, kind: DockBtn, enabled: Boolean = true, onClick: () -> Unit): View {
+        val p = palette
+        val (fill, fg, stroke) = when {
+            !enabled -> Triple(p.cardElevated, p.textMuted, p.border)
+            kind == DockBtn.PRIMARY -> Triple(p.accent, UiKit.WHITE, 0)
+            kind == DockBtn.DANGER -> Triple(p.dangerSoft, p.danger, p.danger)
+            kind == DockBtn.WARNING -> Triple(p.warningSoft, p.warning, p.warning)
+            else -> Triple(p.cardElevated, p.text, p.border)
+        }
+        return UiKit.makeChipButton(this, p, label, icon, fill, fg, stroke, 12f, 12f, 8f, TextSize.SMALL.sp, onClick)
+    }
+
+    /** Small pill for panel headers (Geri al, Bitti, Çıx, A↔B): same colors as [dockButton]. */
+    private fun dockChip(label: String, icon: AppIcon?, kind: DockBtn, enabled: Boolean = true, onClick: () -> Unit): View {
+        val p = palette
+        val (fill, fg, stroke) = when {
+            !enabled -> Triple(p.cardElevated, p.textMuted, p.border)
+            kind == DockBtn.PRIMARY -> Triple(p.accent, UiKit.WHITE, 0)
+            kind == DockBtn.DANGER -> Triple(p.dangerSoft, p.danger, p.danger)
+            kind == DockBtn.WARNING -> Triple(p.warningSoft, p.warning, p.warning)
+            else -> Triple(p.cardElevated, p.text, p.border)
+        }
+        return UiKit.makeChipButton(this, p, label, icon, fill, fg, stroke, UiKit.RADIUS_PILL, 10f, 6f, TextSize.CAPTION.sp, onClick)
+    }
+
+    /** A row of [dockButton]s sharing the width by weight, all HEIGHT_MD tall and 8dp apart. */
+    private fun addDockButtonRow(box: LinearLayout, topMarginDp: Float, vararg buttons: Pair<View, Float>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.forEachIndexed { i, (v, weight) ->
+            row.addView(v, LinearLayout.LayoutParams(0, dp(UiKit.HEIGHT_MD), weight).apply {
+                if (i < buttons.lastIndex) marginEnd = dp(8f)
+            })
+        }
+        box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(topMarginDp)
+        })
+    }
+
+    /** Horizontally scrolling row of chips, 6dp apart (transport, strategies, candidates). */
+    private fun addChipStrip(box: LinearLayout, topPadDp: Float, chips: List<View>) {
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(topPadDp), 0, 0) }
+        for (c in chips) inner.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(6f)
+        })
+        scroll.addView(inner)
+        box.addView(scroll)
+    }
+
+    /** One filter chip per transport profile, [selected] checked; the same in every editor. */
+    private fun transportChips(selected: TransportProfile, onPick: (TransportProfile) -> Unit): List<View> =
+        TransportProfile.values().map { p -> UiKit.makeFilterChip(this, palette, p.labelAz, transportIcon(p), selected == p) { onPick(p) } }
+
     private fun transportIcon(p: TransportProfile): AppIcon = when (p) {
         TransportProfile.CAR -> AppIcon.CAR
         TransportProfile.FOOT -> AppIcon.FOOT
@@ -1715,9 +1775,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             addView(UiKit.makeText(this@MainActivity, "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın", TextSize.CAPTION, palette.textMuted, maxLines = 1))
         }
         hdr.addView(titleCol)
-        hdr.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 9f, 5f, 11.5f) {
-            exitNavPlannerMode()
-        })
+        hdr.addView(dockChip("Ləğv et", AppIcon.CLOSE, DockBtn.SECONDARY) { exitNavPlannerMode() })
         box.addView(hdr)
 
         val picked = navPlan.pendingAddPoint
@@ -1737,7 +1795,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 marginEnd = dp(6f)
             }
         })
-        statusRow.addView(UiKit.makeChipButton(this, palette, "Mərkəzi seç", AppIcon.GPS, palette.surface, palette.accent, palette.accent, 9f, 8f, 4f, 11f) {
+        statusRow.addView(dockChip("Mərkəzi seç", AppIcon.GPS, DockBtn.SECONDARY) {
             navPlan.pendingAddPoint = RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, navPlan.pendingAddLabel)
             renderBottomDock()
             syncMapOverlays()
@@ -1761,43 +1819,22 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             topMargin = dp(7f)
         })
 
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        actionRow.addView(UiKit.makeChipButton(
-            this, palette,
-            if (navPlan.pendingAddStartNow) "Saxla + Başlat: Açıq" else "Yalnız Saxla",
-            null,
-            if (navPlan.pendingAddStartNow) palette.accentSoft else palette.cardElevated,
-            if (navPlan.pendingAddStartNow) palette.accent else palette.textMuted,
-            if (navPlan.pendingAddStartNow) palette.accent else palette.border,
-            10f, 9f, 7.5f, 11.5f
-        ) {
+        // An option (checkbox-like chip), then the one primary action: they used to sit side by side
+        // as two look-alike buttons.
+        box.addView(UiKit.makeFilterChip(this, palette, "Saxlayan kimi başlat", AppIcon.PLAY, navPlan.pendingAddStartNow) {
             navPlan.pendingAddStartNow = !navPlan.pendingAddStartNow
             renderBottomDock()
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(7f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8f)
         })
-        actionRow.addView(UiKit.makeChipButton(
-            this, palette,
-            "Sabit A Saxla",
-            AppIcon.CHECK,
-            if (picked != null) palette.accent else palette.cardElevated,
-            if (picked != null) UiKit.WHITE else palette.textMuted,
-            if (picked != null) 0 else palette.border,
-            10f, 10f, 7.5f, 12.2f
-        ) {
+        addDockButtonRow(box, 8f, dockButton("Sabit A saxla", AppIcon.CHECK, DockBtn.PRIMARY, enabled = picked != null) {
             val pt = navPlan.pendingAddPoint
             if (pt == null) {
                 showToast("Əvvəlcə xəritədən nöqtə seçin", isError = true)
             } else {
                 completeSimplePickA(pt.latitude, pt.longitude, navPlan.pendingAddLabel, navPlan.pendingAddStartNow)
             }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
-        box.addView(actionRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(7f)
-        })
+        } to 1f)
     }
 
     private fun buildNavPlannerDockContent(box: LinearLayout, palette: ThemePalette) {
@@ -1827,9 +1864,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         hdr.addView(titleCol)
         if (navPlan.pointA != null && navPlan.pointB != null) {
             hdr.addView(
-                UiKit.makeChipButton(this, palette, "A↔B", null, palette.cardElevated, palette.textMuted, palette.border, 10f, 8f, 4.5f, 11.2f) {
-                    swapNavEndpoints()
-                },
+                dockChip("A↔B", AppIcon.REVERSE, DockBtn.SECONDARY) { swapNavEndpoints() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(5f)
                 }
@@ -1841,9 +1876,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             },
             LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(6f) }
         )
-        hdr.addView(UiKit.makeChipButton(this, palette, "Çıx", AppIcon.CLOSE, palette.cardElevated, palette.textMuted, palette.border, 10f, 9f, 5f, 11.5f) {
-            exitNavPlannerMode()
-        })
+        hdr.addView(dockChip("Çıx", AppIcon.CLOSE, DockBtn.SECONDARY) { exitNavPlannerMode() })
         box.addView(hdr)
 
         if (cardCollapsed) return
@@ -1927,15 +1960,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 marginEnd = dp(6f)
             }
         })
-        aRow.addView(UiKit.makeChipButton(
-            this, palette,
-            if (navPlan.holdAtA) "Sabit: ON" else "Sabit: OFF",
-            null,
-            if (navPlan.holdAtA) palette.accentSoft else palette.surface,
-            if (navPlan.holdAtA) palette.accent else palette.textMuted,
-            if (navPlan.holdAtA) palette.accent else palette.border,
-            99f, 8f, 3.5f, 10.8f
-        ) {
+        aRow.addView(UiKit.makeFilterChip(this, palette, "Sabit qal", null, navPlan.holdAtA) {
             navPlan.holdAtA = !navPlan.holdAtA
             prefsStore.setNavHoldAtA(navPlan.holdAtA)
             if (navPlan.holdAtA && navPlan.pointA != null && !(simStatus.active && simStatus.routePlaying)) {
@@ -2031,62 +2056,34 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             topMargin = dp(5f)
         })
 
-        // Transport + Stay-at-B row
-        val tScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val tRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6f), 0, dp(4f))
-        }
-        val tProfiles = listOf(
-            TransportProfile.CAR to AppIcon.CAR,
-            TransportProfile.FOOT to AppIcon.FOOT,
-            TransportProfile.BIKE to AppIcon.BIKE,
-            TransportProfile.STRAIGHT to AppIcon.STRAIGHT
-        )
-        for ((p, ico) in tProfiles) {
-            val sel = navPlan.profile == p
-            tRow.addView(UiKit.makeChipButton(
-                this, palette, p.labelAz, ico,
-                if (sel) palette.accent else palette.cardElevated,
-                if (sel) UiKit.WHITE else palette.text,
-                if (sel) 0 else palette.border,
-                9f, 8f, 4.5f, 11.2f
-            ) {
-                navPlan.profile = p
-                if (navPlan.pointA != null && navPlan.pointB != null) fetchNavPlanCandidates() else renderBottomDock()
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(5f)
-            })
-        }
-        tRow.addView(UiKit.makeChipButton(
-            this, palette,
-            if (navPlan.stayAtB) "B-də sabit qal (1x)" else "Dövr (Sonsuz)",
-            AppIcon.REVERSE,
-            if (navPlan.stayAtB) palette.accentSoft else palette.cardElevated,
-            if (navPlan.stayAtB) palette.accent else palette.textMuted,
-            if (navPlan.stayAtB) palette.accent else palette.border,
-            9f, 8f, 4.5f, 11.2f
-        ) {
-            navPlan.stayAtB = !navPlan.stayAtB
-            prefsStore.setNavStayAtB(navPlan.stayAtB)
-            renderBottomDock()
+        // Transport, then what happens at B on its own row (it used to hide among the transport chips).
+        addChipStrip(box, 7f, transportChips(navPlan.profile) { p ->
+            navPlan.profile = p
+            if (navPlan.pointA != null && navPlan.pointB != null) fetchNavPlanCandidates() else renderBottomDock()
         })
-        tScroll.addView(tRow)
-        box.addView(tScroll)
+        val endRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f), 0, dp(2f))
+        }
+        endRow.addView(UiKit.makeText(this, "Sonda:", TextSize.CAPTION, palette.textMuted, bold = true), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) })
+        for ((stay, label) in listOf(true to "B-də sabit qal", false to "Dövr (sonsuz)")) {
+            endRow.addView(UiKit.makeFilterChip(this, palette, label, if (stay) AppIcon.PIN else AppIcon.REVERSE, navPlan.stayAtB == stay) {
+                if (navPlan.stayAtB != stay) {
+                    navPlan.stayAtB = stay
+                    prefsStore.setNavStayAtB(stay)
+                    renderBottomDock()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
+        }
+        box.addView(endRow)
 
         if (navPlan.pointA != null && navPlan.pointB == null) {
-            box.addView(
-                UiKit.makeChipButton(
-                    this, palette, "Bu A Nöqtəsində Sabit Başlat", AppIcon.SHIELD,
-                    palette.accent, UiKit.WHITE, 0, 11f, 12f, 8f, 12.5f
-                ) {
-                    val a = navPlan.pointA!!
-                    startPointSimulation(a.latitude, a.longitude, a.name, alsoJoystick = false)
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(4f)
-                }
-            )
+            addDockButtonRow(box, 6f, dockButton("Bu A nöqtəsində sabit başlat", AppIcon.SHIELD, DockBtn.PRIMARY) {
+                val a = navPlan.pointA!!
+                startPointSimulation(a.latitude, a.longitude, a.name, alsoJoystick = false)
+            } to 1f)
             return
         }
 
@@ -2097,68 +2094,33 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     setPadding(0, dp(3f), 0, dp(5f))
                 })
             } else if (navPlan.candidates.isNotEmpty()) {
-                val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                val cRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(2f), 0, dp(5f))
-                }
-                navPlan.candidates.forEachIndexed { idx, cand ->
-                    val sel = idx == navPlan.selectedIdx
+                addChipStrip(box, 2f, navPlan.candidates.mapIndexed { idx, cand ->
                     val durS = cand.distanceMeters / (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(3.0)
-                    cRow.addView(UiKit.makeChipButton(
-                        this, palette,
+                    UiKit.makeFilterChip(this, palette,
                         "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)} · ~${BakCodec.formatDuration(durS)}",
-                        null,
-                        if (sel) palette.infoSoft else palette.cardElevated,
-                        if (sel) palette.info else palette.text,
-                        if (sel) palette.info else palette.border,
-                        9f, 9f, 4.5f, 11f
+                        null, idx == navPlan.selectedIdx
                     ) {
                         navPlan.selectedIdx = idx
                         renderBottomDock()
                         syncMapOverlays()
-                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(6f)
-                    })
-                }
-                cScroll.addView(cRow)
-                box.addView(cScroll)
+                    }
+                })
             }
 
-            // Primary Action Row
-            val actRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(3f), 0, 0)
-            }
+            // Primary action row
             val isNavPlaying = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__"
+            val save = dockButton("Marşrut kimi saxla", AppIcon.SAVE, DockBtn.SECONDARY) { saveNavPlanAsRoute() }
             if (isNavPlaying) {
-                actRow.addView(UiKit.makeChipButton(
-                    this, palette,
-                    if (simStatus.routePaused) "Davam" else "Pauza",
-                    if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
-                    palette.warningSoft, palette.warning, palette.warning, 11f, 10f, 8f, 12.2f
-                ) { onPauseResumeSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(6f)
-                })
-                actRow.addView(UiKit.makeChipButton(
-                    this, palette, "Dayandır", AppIcon.STOP,
-                    palette.danger, UiKit.WHITE, 0, 11f, 10f, 8f, 12.2f
-                ) { onStopSimulation() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(6f)
-                })
+                addDockButtonRow(box, 6f,
+                    dockButton(if (simStatus.routePaused) "Davam" else "Pauza", if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
+                        DockBtn.WARNING) { onPauseResumeSimulation() } to 1f,
+                    dockButton("Dayandır", AppIcon.STOP, DockBtn.DANGER) { onStopSimulation() } to 1f,
+                    save to 1f)
             } else {
-                actRow.addView(UiKit.makeChipButton(
-                    this, palette, "B-yə Get · Başlat", AppIcon.PLAY,
-                    palette.accent, UiKit.WHITE, 0, 11f, 12f, 8f, 12.5f
-                ) { startNavPlanPlayback() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f).apply {
-                    marginEnd = dp(8f)
-                })
+                addDockButtonRow(box, 6f,
+                    dockButton("B-yə get · Başlat", AppIcon.PLAY, DockBtn.PRIMARY) { startNavPlanPlayback() } to 1.45f,
+                    save to 1f)
             }
-            actRow.addView(UiKit.makeChipButton(
-                this, palette, "Marşrut kimi Saxla", AppIcon.SAVE,
-                palette.accentSoft, palette.accent, palette.accent, 11f, 8f, 8f, 11.5f
-            ) { saveNavPlanAsRoute() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            box.addView(actRow)
         }
     }
 
@@ -2223,20 +2185,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         topRow.addView(UiKit.makeText(this, "Redaktor", TextSize.TITLE, palette.text, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        topRow.addView(UiKit.makeChipButton(
-            this, palette, if (undoCnt > 0) "Geri al ($undoCnt)" else "Geri al", AppIcon.UNDO,
-            if (canStepUndo) palette.warningSoft else palette.cardElevated,
-            if (canStepUndo) palette.warning else palette.textMuted,
-            if (canStepUndo) palette.warning else palette.border, 10f, 9f, 6f, 12f
-        ) {
+        topRow.addView(dockChip(if (undoCnt > 0) "Geri al ($undoCnt)" else "Geri al", AppIcon.UNDO, DockBtn.SECONDARY, enabled = canStepUndo) {
             if (canStepUndo) performStepUndo(route.id) else showToast("Geri alınacaq addım yoxdur")
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
-
-        topRow.addView(UiKit.makeChipButton(
-            this, palette, "Bitti", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0, 10f, 11f, 6f, 12f
-        ) {
-            exitEditorMode()
-        })
+        topRow.addView(dockChip("Bitti", AppIcon.CHECK, DockBtn.PRIMARY) { exitEditorMode() })
         box.addView(topRow)
 
         val modes = listOf(EditMode.ROUTE, EditMode.VERTEX, EditMode.SHORTCUT)
@@ -2260,38 +2212,26 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun buildRouteDrawEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
-        val profRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val pInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
-
-        for (p in TransportProfile.values()) {
-            pInner.addView(UiKit.makeFilterChip(this, palette, p.labelAz, transportIcon(p), routeTransport == p) {
-                routeTransport = p
-                if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route) else renderBottomDock()
-            }, pGap)
-        }
-        profRow.addView(pInner)
-        box.addView(profRow)
-
-        box.addView(UiKit.makeText(this, "Xəritəyə toxunaraq dayancaq artırın, markerləri və '+' tutacaqları sürüşdürün (${routeWaypoints.size} dayancaq)", TextSize.CAPTION, palette.textMuted).apply {
-            setPadding(0, dp(7f), 0, dp(7f))
+        addChipStrip(box, 0f, transportChips(routeTransport) { p ->
+            routeTransport = p
+            if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route) else renderBottomDock()
         })
-
-        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(8f) }
-        val btnLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1f)
-        actRow.addView(UiKit.makeChipButton(this, palette, "Sonuncunu sil", AppIcon.UNDO, palette.dangerSoft, palette.danger, palette.danger, 10f, 10f, 6f, 12f) {
-            if (routeWaypoints.isNotEmpty()) {
-                pushUndo(route)
-                routeWaypoints.removeAt(routeWaypoints.lastIndex)
-                rebuildRouteFromWaypoints(route)
-            }
-        }, btnLp)
-        actRow.addView(UiKit.makeChipButton(this, palette, "Yenidən çək", AppIcon.ROUTES, palette.cardElevated, palette.text, palette.border, 10f, 10f, 6f, 12f) {
-            if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route)
-            else showToast("Ən az 2 dayancaq qoyun", isError = true)
-        }, btnLpEnd)
-        box.addView(actRow)
+        box.addView(UiKit.makeText(this, "Xəritəyə toxunaraq dayancaq artırın, markerləri və «+» tutacaqları sürüşdürün · ${routeWaypoints.size} dayancaq", TextSize.CAPTION, palette.textMuted).apply {
+            setPadding(0, dp(7f), 0, 0)
+        })
+        // Trash, not the undo arrow: "Geri al" in the header is the undo.
+        addDockButtonRow(box, 8f,
+            dockButton("Son dayancağı sil", AppIcon.TRASH, DockBtn.DANGER, enabled = routeWaypoints.isNotEmpty()) {
+                if (routeWaypoints.isNotEmpty()) {
+                    pushUndo(route)
+                    routeWaypoints.removeAt(routeWaypoints.lastIndex)
+                    rebuildRouteFromWaypoints(route)
+                } else showToast("Silinəcək dayancaq yoxdur")
+            } to 1f,
+            dockButton("Yolu yenilə", AppIcon.ROUTES, DockBtn.SECONDARY, enabled = routeWaypoints.size >= 2) {
+                if (routeWaypoints.size >= 2) rebuildRouteFromWaypoints(route)
+                else showToast("Ən az 2 dayancaq qoyun", isError = true)
+            } to 1f)
     }
 
     private fun buildVertexEditor(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
@@ -2306,21 +2246,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         })
 
         if (selectedVertexIdx in 0 until total) {
-            val pt = route.points[selectedVertexIdx]
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val lp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(6f) }
-            val lpEnd = LinearLayout.LayoutParams(0, dp(38f), 1f)
-
-            row.addView(UiKit.makeChipButton(this, palette, "Redaktə et", AppIcon.EDIT, palette.accent, UiKit.WHITE, 0, 10f, 8f, 6f, 12f) {
-                openSelectedVertexModal(route, selectedVertexIdx)
-            }, lp)
-            row.addView(UiKit.makeChipButton(this, palette, "Sil", AppIcon.TRASH, palette.dangerSoft, palette.danger, palette.danger, 10f, 8f, 6f, 12f) {
-                deleteVertexAt(route, selectedVertexIdx)
-            }, lp)
-            row.addView(UiKit.makeChipButton(this, palette, "Kəs", AppIcon.SCISSORS, palette.warningSoft, palette.warning, palette.warning, 10f, 8f, 6f, 12f) {
-                truncateRouteAfter(route, selectedVertexIdx)
-            }, lpEnd)
-            box.addView(row)
+            addDockButtonRow(box, 0f,
+                dockButton("Redaktə et", AppIcon.EDIT, DockBtn.PRIMARY) { openSelectedVertexModal(route, selectedVertexIdx) } to 1f,
+                dockButton("Sil", AppIcon.TRASH, DockBtn.DANGER) { deleteVertexAt(route, selectedVertexIdx) } to 1f,
+                dockButton("Kəs", AppIcon.SCISSORS, DockBtn.WARNING) { truncateRouteAfter(route, selectedVertexIdx) } to 1f)
         }
     }
 
@@ -2391,75 +2320,52 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 val spanDist = BakCodec.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
-                val goRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4f), 0, 0) }
-                goRow.addView(UiKit.makeText(this@MainActivity, "Aralıq: ${BakCodec.formatDistance(spanDist)} · sonra yuxarıdan üsul seçin", TextSize.CAPTION, palette.textMuted).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                box.addView(UiKit.makeText(this, "Aralıq: ${BakCodec.formatDistance(spanDist)} · indi yuxarıda «Əl ilə çək» və ya «Alternativlər»-i seçin", TextSize.CAPTION, palette.textMuted).apply {
+                    setPadding(0, dp(4f), 0, 0)
                 })
-                box.addView(goRow)
             }
 
             ShortcutSubMode.DRAW -> {
-                val pRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                val pIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
-                val pGap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
-                for (p in TransportProfile.values()) {
-                    pIn.addView(UiKit.makeFilterChip(this, palette, p.labelAz, transportIcon(p), shortcut.profile == p) {
-                        shortcut.profile = p
-                        recomputeShortcutDrawPreview(route)
-                    }, pGap)
-                }
-                pRow.addView(pIn)
-                box.addView(pRow)
+                addChipStrip(box, 8f, transportChips(shortcut.profile) { p ->
+                    shortcut.profile = p
+                    recomputeShortcutDrawPreview(route)
+                })
 
                 box.addView(UiKit.makeText(this, if (shortcut.loading) "Yeni parça hesablanır..." else "Xəritəyə toxunaraq 1 → 2 arasına ara nöqtələr (${shortcut.viaPoints.size}) qoyun", TextSize.CAPTION, if (shortcut.loading) palette.info else palette.textMuted).apply {
                     setPadding(0, dp(7f), 0, dp(7f))
                 })
 
-                val aRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                val bLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(6f) }
-                val bLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1.3f)
-
-                aRow.addView(UiKit.makeChipButton(this, palette, "Təmizlə", AppIcon.TRASH, palette.cardElevated, palette.textMuted, palette.border, 9f, 8f, 6f, 12f) {
-                    if (shortcut.viaPoints.isNotEmpty()) {
-                        shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
+                addDockButtonRow(box, 0f,
+                    dockButton("Təmizlə", AppIcon.TRASH, DockBtn.SECONDARY, enabled = shortcut.viaPoints.isNotEmpty()) {
+                        if (shortcut.viaPoints.isNotEmpty()) {
+                            shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
+                            shortcut.viaPoints.clear()
+                            recomputeShortcutDrawPreview(route)
+                        }
+                    } to 1f,
+                    dockButton("Ləğv et", AppIcon.CLOSE, DockBtn.DANGER) {
                         shortcut.viaPoints.clear()
-                        recomputeShortcutDrawPreview(route)
-                    }
-                }, bLp)
-                aRow.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.dangerSoft, palette.danger, palette.danger, 9f, 8f, 6f, 12f) {
-                    shortcut.viaPoints.clear()
-                    shortcut.viaUndoStack.clear()
-                    shortcut.candidates = emptyList()
-                    shortcut.sub = ShortcutSubMode.PICK
-                    renderBottomDock()
-                    syncMapOverlays()
-                }, bLp)
-                aRow.addView(UiKit.makeChipButton(
-                    this, palette,
-                    if (shortcut.loading) "Gözləyin..." else "Tətbiq et", AppIcon.CHECK,
-                    if (shortcut.loading) palette.cardElevated else palette.accent,
-                    UiKit.WHITE, 0, 9f, 10f, 6f, 12.5f
-                ) {
-                    if (!shortcut.loading) applyShortcutChanges(route)
-                }, bLpEnd)
-                box.addView(aRow)
+                        shortcut.viaUndoStack.clear()
+                        shortcut.candidates = emptyList()
+                        shortcut.sub = ShortcutSubMode.PICK
+                        renderBottomDock()
+                        syncMapOverlays()
+                    } to 1f,
+                    dockButton(if (shortcut.loading) "Gözləyin..." else "Tətbiq et", AppIcon.CHECK, DockBtn.PRIMARY, enabled = !shortcut.loading) {
+                        if (!shortcut.loading) applyShortcutChanges(route)
+                    } to 1.3f)
             }
 
             ShortcutSubMode.ALT -> {
                 val origSpanM = BakCodec.coordsDistanceMeters(
                     route.points.subList(shortcut.startIdx, shortcut.endIdx + 1).map { RouteWaypoint(it.latitude, it.longitude) }
                 )
-                val sRow = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                val sIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
-                val gap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
-                for (st in listOf(RouteStrategy.SHORTEST, RouteStrategy.FASTEST, RouteStrategy.NO_HIGHWAYS)) {
-                    sIn.addView(UiKit.makeFilterChip(this, palette, st.labelAz, null, shortcut.strategy == st) {
+                addChipStrip(box, 8f, listOf(RouteStrategy.SHORTEST, RouteStrategy.FASTEST, RouteStrategy.NO_HIGHWAYS).map { st ->
+                    UiKit.makeFilterChip(this, palette, st.labelAz, null, shortcut.strategy == st) {
                         shortcut.strategy = st
                         fetchShortcutAltCandidates(route)
-                    }, gap)
-                }
-                sRow.addView(sIn)
-                box.addView(sRow)
+                    }
+                })
 
                 if (shortcut.loading) {
                     box.addView(UiKit.makeText(this, "Alternativ qısa yollar axtarılır...", TextSize.CAPTION, palette.info).apply {
@@ -2470,42 +2376,28 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                         setPadding(0, dp(8f), 0, dp(8f))
                     })
                 } else {
-                    val cScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-                    val cIn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
-                    shortcut.candidates.forEachIndexed { idx, cand ->
-                        val sel = idx == shortcut.selectedIdx
+                    addChipStrip(box, 8f, shortcut.candidates.mapIndexed { idx, cand ->
                         val diff = cand.distanceMeters - origSpanM
                         val diffTxt = if (diff <= -5) " (-${BakCodec.formatDistance(-diff)})" else if (diff >= 5) " (+${BakCodec.formatDistance(diff)})" else ""
-                        cIn.addView(UiKit.makeFilterChip(
-                            this, palette, "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)}$diffTxt", null, sel
-                        ) {
+                        UiKit.makeFilterChip(this, palette, "${cand.label} · ${BakCodec.formatDistance(cand.distanceMeters)}$diffTxt", null, idx == shortcut.selectedIdx) {
                             shortcut.selectedIdx = idx
                             renderBottomDock()
                             syncMapOverlays()
-                        }, gap)
-                    }
-                    cScroll.addView(cIn)
-                    box.addView(cScroll)
+                        }
+                    })
                 }
 
-                val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
-                val bLp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { marginEnd = dp(8f) }
-                val bLpEnd = LinearLayout.LayoutParams(0, dp(38f), 1.4f)
-                bRow.addView(UiKit.makeChipButton(this, palette, "Ləğv et", AppIcon.CLOSE, palette.dangerSoft, palette.danger, palette.danger, 9f, 8f, 6f, 12f) {
-                    shortcut.sub = ShortcutSubMode.PICK
-                    shortcut.candidates = emptyList()
-                    renderBottomDock()
-                    syncMapOverlays()
-                }, bLp)
-                bRow.addView(UiKit.makeChipButton(
-                    this, palette, "Tətbiq et", AppIcon.CHECK,
-                    if (shortcut.candidates.isNotEmpty()) palette.accent else palette.cardElevated,
-                    UiKit.WHITE, 0, 9f, 10f, 6f, 12.5f
-                ) {
-                    if (shortcut.candidates.isNotEmpty()) applyShortcutChanges(route)
-                    else showToast("Əvvəlcə alternativ seçin", isError = true)
-                }, bLpEnd)
-                box.addView(bRow)
+                addDockButtonRow(box, 8f,
+                    dockButton("Ləğv et", AppIcon.CLOSE, DockBtn.DANGER) {
+                        shortcut.sub = ShortcutSubMode.PICK
+                        shortcut.candidates = emptyList()
+                        renderBottomDock()
+                        syncMapOverlays()
+                    } to 1f,
+                    dockButton("Tətbiq et", AppIcon.CHECK, DockBtn.PRIMARY, enabled = shortcut.candidates.isNotEmpty()) {
+                        if (shortcut.candidates.isNotEmpty()) applyShortcutChanges(route)
+                        else showToast("Əvvəlcə alternativ seçin", isError = true)
+                    } to 1.4f)
             }
         }
     }
