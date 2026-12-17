@@ -207,22 +207,35 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     // Active editing state
-    private var editActive = false
-    private var editMode = EditMode.ROUTE
+    /** What the map's bottom dock shows; see [DockMode]. */
+    private var dock: DockMode = DockMode.RouteCard
+    private val editorMode: EditMode? get() = (dock as? DockMode.Editor)?.mode
     private var routeTransport = TransportProfile.CAR
     private var routeWaypoints = mutableListOf<RouteWaypoint>()
     private var selectedVertexIdx = -1
     private var lastLiveDragMs = 0L
 
     private var shortcut = ShortcutState()
+    // The engine section leaves the editor and the preview with `editActive = false` and
+    // `optPreview = OptPreviewState()`. These two keep that working on top of [dock]; UI code sets [dock].
+    private var editActive: Boolean
+        get() = dock is DockMode.Editor
+        set(value) {
+            if (!value && dock is DockMode.Editor) dock = DockMode.RouteCard
+        }
+    /** The optimal preview's data. Assigning it leaves the preview if the dock shows it, so assign before setting [dock]. */
     private var optPreview = OptPreviewState()
+        set(value) {
+            field = value
+            if (dock == DockMode.OptimalPreview) dock = DockMode.RouteCard
+        }
     private var navPlan = NavPlanState()
     private var cardCollapsed = false
     private var lastDockProgressRenderMs = 0L
 
     private var pendingExportText: String = ""
     private val viewportSyncRunnable = Runnable {
-        if (mapOpen && editActive && editMode == EditMode.ROUTE) {
+        if (mapOpen && editorMode == EditMode.ROUTE) {
             syncMapOverlays()
         }
     }
@@ -310,9 +323,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when {
             searchDropdown.visibility == View.VISIBLE -> searchDropdown.visibility = View.GONE
             workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
-            navPlan.active -> exitNavPlannerMode()
-            editActive -> exitEditorMode()
-            optPreview.active -> cancelOptimalPreview()
+            dock == DockMode.NavPlanner -> exitNavPlannerMode()
+            dock is DockMode.Editor -> exitEditorMode()
+            dock == DockMode.OptimalPreview -> cancelOptimalPreview()
             mapOpen -> closeMapOverlay()
             workspaceScreens.exitLocationBatchModeIfActive(state) -> {}
             workspaceScreens.exitBatchModeIfActive(state) -> {}
@@ -561,9 +574,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun closeMapOverlay() {
         if (::mapCanvas.isInitialized) mapCanvas.removeCallbacks(viewportSyncRunnable)
         hideKeyboard()
-        editActive = false
         optPreview = OptPreviewState()
-        navPlan.active = false
+        dock = DockMode.RouteCard
         navPlan.pickTarget = MapPickTarget.NONE
         navPlan.pendingAddPoint = null
         navPlan.pendingAddLabel = ""
@@ -582,7 +594,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun fitCameraToSelectedRoute(animate: Boolean = true) {
         val r = selectedRoute()
         val pts = when {
-            navPlan.active -> {
+            dock == DockMode.NavPlanner -> {
                 val chosenCoords = if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
                     listOfNotNull(navPlan.pendingAddPoint)
                 } else {
@@ -701,7 +713,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             for (item in items) {
                 val row = buildSearchResultRow(palette, item) {
                     searchDropdown.visibility = View.GONE
-                    if (navPlan.active) {
+                    if (dock == DockMode.NavPlanner) {
                         searchPin = null
                         when (navPlan.pickTarget) {
                             MapPickTarget.SIMPLE_ADD_A -> {
@@ -848,7 +860,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         // Grab strip (same handle as bottom sheets). On the route card: drag down to collapse,
         // drag up to expand, tap to toggle.
-        val collapsible = route != null && !navPlan.active && !editActive && !optPreview.active
+        val collapsible = route != null && dock == DockMode.RouteCard
         val grab = FrameLayout(this).apply {
             addView(View(this@MainActivity).apply {
                 background = UiKit.roundBox(this@MainActivity, UiKit.withAlpha(palette.textMuted, 0x66), UiKit.RADIUS_PILL)
@@ -887,10 +899,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
         card.addView(grab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20f)))
 
+        val mode = dock
         when {
-            navPlan.active -> buildNavPlannerDockContent(card, palette)
-            editActive && route != null -> buildEditorDockContent(card, palette, route)
-            optPreview.active && route != null -> buildOptimalPreviewContent(card, palette, route)
+            mode == DockMode.NavPlanner -> buildNavPlannerDockContent(card, palette)
+            mode is DockMode.Editor && route != null -> buildEditorDockContent(card, palette, route, mode.mode)
+            mode == DockMode.OptimalPreview && route != null -> buildOptimalPreviewContent(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
             else -> {
                 card.addView(UiKit.makeText(this, "Seçilmiş marşrut yoxdur — A → B Ünvana Get və ya Pin qoyun", TextSize.SMALL, palette.textMuted).apply {
@@ -1135,11 +1148,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
         optPreview = OptPreviewState(
-            active = true,
             routeId = route.id,
             strategy = RouteStrategy.FASTEST,
             waypoints = wps
         )
+        dock = DockMode.OptimalPreview
         routeTransport = TransportProfile.CAR
         renderBottomDock()
         fetchOptimalPreviewCandidates()
@@ -1164,7 +1177,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 routeEngine = engine
             )
         }, recover = { emptyList() }) { cands ->
-            if (!optPreview.active || optPreview.routeId != route.id) return@launch
+            if (dock != DockMode.OptimalPreview || optPreview.routeId != route.id) return@launch
             optPreview.loading = false
             optPreview.candidates = cands
             optPreview.selectedIdx = 0
@@ -1243,6 +1256,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 route.waypoints = (chosen.waypoints ?: optPreview.waypoints).toMutableList()
                 RouteOps.syncRouteEndpoints(route)
                 optPreview = OptPreviewState()
+                dock = DockMode.RouteCard
                 showToast("Optimal marşrut tətbiq edildi")
                 refreshWorkspaceAndMap()
             }
@@ -1252,6 +1266,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     private fun cancelOptimalPreview() {
         optPreview = OptPreviewState()
+        dock = DockMode.RouteCard
         renderBottomDock()
         syncMapOverlays()
     }
@@ -1279,11 +1294,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onOpenNavPlanner() {
-        editActive = false
         optPreview = OptPreviewState()
         searchPin = null
         if (!mapOpen) mapOpenedDirectlyForNav = true
-        navPlan.active = true
+        dock = DockMode.NavPlanner
         navPlan.holdAtA = prefsStore.isNavHoldAtA()
         navPlan.stayAtB = prefsStore.isNavStayAtB()
         val defaultA = resolveCurrentNavPointA()
@@ -1304,10 +1318,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) {
-        editActive = false
         optPreview = OptPreviewState()
         searchPin = null
-        navPlan.active = true
+        dock = DockMode.NavPlanner
         navPlan.holdAtA = true
         prefsStore.setNavHoldAtA(true)
         navPlan.stayAtB = prefsStore.isNavStayAtB()
@@ -1316,10 +1329,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) {
-        editActive = false
         optPreview = OptPreviewState()
         searchPin = null
-        navPlan.active = true
+        dock = DockMode.NavPlanner
         navPlan.holdAtA = prefsStore.isNavHoldAtA()
         navPlan.stayAtB = prefsStore.isNavStayAtB()
         if (navPlan.pointA == null) {
@@ -1332,8 +1344,13 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         setNavPointB(lat, lon, label)
     }
 
+    /** Back to the route card if the A → B planner is showing; any other mode stays as it is. */
+    private fun leaveNavPlanner() {
+        if (dock == DockMode.NavPlanner) dock = DockMode.RouteCard
+    }
+
     private fun exitNavPlannerMode() {
-        navPlan.active = false
+        leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         navPlan.pendingAddPoint = null
         navPlan.pendingAddLabel = ""
@@ -1365,7 +1382,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             refreshSimStatusSnapshot(activeOverride = false, routePlaying = false, routePaused = false, activeRouteId = "")
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
         }
-        if (navPlan.active) {
+        if (dock == DockMode.NavPlanner) {
             navPlan.pickTarget = MapPickTarget.PICK_B
             renderBottomDock()
             syncMapOverlays()
@@ -1451,7 +1468,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 routeEngine = engine
             )
         }, recover = { emptyList() }) { cands ->
-            if (!navPlan.active) return@launch
+            if (dock != DockMode.NavPlanner) return@launch
             val resolved = if (cands.isNotEmpty()) cands else {
                 val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
                 listOf(RouteCandidate("Birbaşa yol", prof.labelAz, d, d / 10.0, listOf(a, b)))
@@ -1530,7 +1547,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prefsStore.setNavPointA(lat, lon, cleanLbl)
         prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, cleanLbl, ""))
         reloadSavedLocationsCache()
-        navPlan.active = false
+        leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         navPlan.pendingAddPoint = null
         navPlan.pendingAddLabel = ""
@@ -1599,11 +1616,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 completeSimplePickA(lat, lon, label, startNow)
             },
             onPickFromMap = { prefillLabel, startNow ->
-                editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
                 mapOpenedDirectlyForNav = !mapOpen
-                navPlan.active = true
+                dock = DockMode.NavPlanner
                 navPlan.holdAtA = startNow
                 navPlan.pickTarget = MapPickTarget.SIMPLE_ADD_A
                 navPlan.pendingAddPoint = null
@@ -1644,11 +1660,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 executeMoveSimpleAToB(aLat, aLon, cleanA, bLat, bLon, bLabel, profile)
             },
             onPickBFromMap = { profile ->
-                editActive = false
                 optPreview = OptPreviewState()
                 searchPin = null
                 mapOpenedDirectlyForNav = !mapOpen
-                navPlan.active = true
+                dock = DockMode.NavPlanner
                 navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
                 navPlan.pointB = null
                 navPlan.profile = profile
@@ -1697,11 +1712,10 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
-        editActive = false
         optPreview = OptPreviewState()
         searchPin = null
         mapOpenedDirectlyForNav = !mapOpen
-        navPlan.active = true
+        dock = DockMode.NavPlanner
         navPlan.pointA = RouteWaypoint(lat, lon, label)
         if (SimForegroundService.sActiveRouteId != "__nav_ab__") {
             navPlan.pointB = null
@@ -1734,7 +1748,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
-        navPlan.active = false
+        leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         refreshWorkspaceAndMap()
         showToast("Marşrut siyahıya saxlanıldı")
@@ -2110,8 +2124,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun enterEditorMode(mode: EditMode) {
         val route = selectedRoute() ?: return
         optPreview = OptPreviewState()
-        editActive = true
-        editMode = mode
+        dock = DockMode.Editor(mode)
         selectedVertexIdx = -1
 
         if (mode == EditMode.ROUTE) {
@@ -2124,7 +2137,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     private fun exitEditorMode() {
-        editActive = false
+        dock = DockMode.RouteCard
         selectedVertexIdx = -1
         shortcut = ShortcutState()
         renderBottomDock()
@@ -2136,7 +2149,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val pts = route.points
         if (pts.size < 2) {
             showToast("Qısaltmaq üçün ən az 2 nöqtə lazımdır", isError = true)
-            editMode = EditMode.ROUTE
+            dock = DockMode.Editor(EditMode.ROUTE)
             return
         }
         val prevSub = if (preserveSub) shortcut.sub else ShortcutSubMode.PICK
@@ -2153,7 +2166,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         )
     }
 
-    private fun buildEditorDockContent(box: LinearLayout, palette: ThemePalette, route: RouteModel) {
+    private fun buildEditorDockContent(box: LinearLayout, palette: ThemePalette, route: RouteModel, editMode: EditMode) {
         val undoCnt = undo.count(route.id)
         val canStepUndo = undoCnt > 0 || (editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty())
 
@@ -2530,7 +2543,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
 
     private fun performStepUndo(routeId: String) {
-        if (mapOpen && editActive && editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty()) {
+        if (mapOpen && editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && shortcut.viaUndoStack.isNotEmpty()) {
             val prevVias = shortcut.viaUndoStack.removeAt(shortcut.viaUndoStack.lastIndex)
             shortcut.viaPoints = prevVias.toMutableList()
             val route = findRoute(routeId)
@@ -2548,9 +2561,9 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val idx = prof.routes.indexOfFirst { it.id == routeId }
         if (idx >= 0) {
             prof.routes[idx] = prev
-            if (editActive && editMode == EditMode.ROUTE) {
+            if (editorMode == EditMode.ROUTE) {
                 routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(prev, 12).toMutableList()
-            } else if (editActive && editMode == EditMode.SHORTCUT) {
+            } else if (editorMode == EditMode.SHORTCUT) {
                 shortcut.startIdx = shortcut.startIdx.coerceIn(0, (prev.points.lastIndex - 1).coerceAtLeast(0))
                 shortcut.endIdx = shortcut.endIdx.coerceIn((shortcut.startIdx + 1).coerceAtMost(prev.points.lastIndex.coerceAtLeast(1)), prev.points.lastIndex.coerceAtLeast(1))
                 shortcut.candidates = emptyList()
@@ -2569,7 +2582,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun syncMapOverlays() {
         val route = selectedRoute()
         val o = MapOverlayBuilder.build(
-            route, navPlan, editActive, editMode, routeWaypoints, selectedVertexIdx, shortcut, optPreview,
+            route, dock, navPlan, routeWaypoints, selectedVertexIdx, shortcut, optPreview,
             myLocation, teleportPin, searchPin, mapCanvas.zoom
         ) { points, waypoints -> mapCanvas.computeVisibleReshapeHandles(points, waypoints, maxHandles = 5) }
         mapCanvas.setLiveCursorTarget(
@@ -2589,7 +2602,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onMapTap(lat: Double, lon: Double) {
         searchDropdown.visibility = View.GONE
-        if (navPlan.active) {
+        if (dock == DockMode.NavPlanner) {
             when (navPlan.pickTarget) {
                 MapPickTarget.SIMPLE_ADD_A -> {
                     navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
@@ -2603,7 +2616,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             return
         }
         val route = selectedRoute() ?: return
-        if (!editActive) return
+        val editMode = editorMode ?: return
 
         when (editMode) {
             EditMode.ROUTE -> {
@@ -2644,7 +2657,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onMapLongPress(lat: Double, lon: Double) {
-        if (editActive || optPreview.active) return
+        if (dock is DockMode.Editor || dock == DockMode.OptimalPreview) return
         teleportPin = Triple(lat, lon, "Xəritə Pini")
         syncMapOverlays()
         openTeleportDialog(lat, lon, "Xəritə Pini")
@@ -2656,7 +2669,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             openTeleportDialog(tp.first, tp.second, tp.third)
             return
         }
-        if (navPlan.active) {
+        if (dock == DockMode.NavPlanner) {
             when (marker.kind) {
                 MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
                 MapMarkerKind.SEARCH_PIN -> searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
@@ -2701,7 +2714,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             return
         }
-        if (marker.kind == MapMarkerKind.SEARCH_PIN && !editActive) {
+        if (marker.kind == MapMarkerKind.SEARCH_PIN && dock !is DockMode.Editor) {
             searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
             return
         }
@@ -2709,7 +2722,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when (marker.kind) {
             MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
             MapMarkerKind.SEARCH_PIN -> {
-                if (editActive && editMode == EditMode.ROUTE) {
+                if (editorMode == EditMode.ROUTE) {
                     undo.push(route)
                     routeWaypoints.add(RouteWaypoint(marker.latitude, marker.longitude, marker.label))
                     searchPin = null
@@ -2719,11 +2732,11 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
             MapMarkerKind.START_A, MapMarkerKind.END_B -> {
-                if (editActive && editMode == EditMode.VERTEX && route.points.isNotEmpty()) {
+                if (editorMode == EditMode.VERTEX && route.points.isNotEmpty()) {
                     selectedVertexIdx = if (marker.kind == MapMarkerKind.START_A) 0 else route.points.lastIndex
                     renderBottomDock()
                     syncMapOverlays()
-                } else if (editActive && editMode == EditMode.ROUTE && marker.kind == MapMarkerKind.END_B) {
+                } else if (editorMode == EditMode.ROUTE && marker.kind == MapMarkerKind.END_B) {
                     if (routeWaypoints.size > 2) {
                         UiKit.showConfirmDialog(this, palette, "B nöqtəsini sil?", "Son dayancaq (B) marşrutdan silinsin?", "Sil", true) {
                             undo.push(route)
@@ -2738,7 +2751,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
             MapMarkerKind.WAYPOINT -> {
-                if (editActive && editMode == EditMode.ROUTE && marker.index in 1 until routeWaypoints.lastIndex) {
+                if (editorMode == EditMode.ROUTE && marker.index in 1 until routeWaypoints.lastIndex) {
                     UiKit.showConfirmDialog(this, palette, "Dayancağı sil?", "Dayancaq #${marker.index} silinsin?", "Sil", true) {
                         undo.push(route)
                         routeWaypoints.removeAt(marker.index)
@@ -2747,14 +2760,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
             MapMarkerKind.VERTEX -> {
-                if (editActive && editMode == EditMode.VERTEX && marker.index in 0 until route.points.size) {
+                if (editorMode == EditMode.VERTEX && marker.index in 0 until route.points.size) {
                     selectedVertexIdx = marker.index
                     renderBottomDock()
                     syncMapOverlays()
                 }
             }
             MapMarkerKind.MIDPOINT_ADD -> {
-                if (editActive && editMode == EditMode.VERTEX && marker.index in 0 until route.points.lastIndex) {
+                if (editorMode == EditMode.VERTEX && marker.index in 0 until route.points.lastIndex) {
                     undo.push(route)
                     val newPt = RoutePoint(marker.latitude, marker.longitude, id = RouteOps.generateId())
                     route.points.add(marker.index + 1, newPt)
@@ -2773,7 +2786,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 syncMapOverlays()
             }
             MapMarkerKind.SHORTCUT_VIA -> {
-                if (editActive && editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && marker.index in shortcut.viaPoints.indices) {
+                if (editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.DRAW && marker.index in shortcut.viaPoints.indices) {
                     shortcut.viaUndoStack.add(shortcut.viaPoints.map { it.copy() })
                     shortcut.viaPoints.removeAt(marker.index)
                     recomputeShortcutDrawPreview(route)
@@ -2784,7 +2797,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onMarkerDragMove(marker: MapMarker, lat: Double, lon: Double) {
-        if (navPlan.active) {
+        if (dock == DockMode.NavPlanner) {
             if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
                 if (marker.kind == MapMarkerKind.START_A) {
                     navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
@@ -2825,7 +2838,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 }
             }
             MapMarkerKind.VERTEX, MapMarkerKind.START_A, MapMarkerKind.END_B -> {
-                if (editMode == EditMode.VERTEX && marker.index in route.points.indices) {
+                if (editorMode == EditMode.VERTEX && marker.index in route.points.indices) {
                     route.points[marker.index].latitude = lat
                     route.points[marker.index].longitude = lon
                     syncMapOverlays()
@@ -2836,7 +2849,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onMarkerDragEnd(marker: MapMarker, lat: Double, lon: Double) {
-        if (navPlan.active) {
+        if (dock == DockMode.NavPlanner) {
             if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
                 if (marker.kind == MapMarkerKind.START_A) {
                     navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
@@ -2856,7 +2869,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when (marker.kind) {
             MapMarkerKind.START_A -> {
                 undo.push(route)
-                if (editMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
+                if (editorMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
                     routeWaypoints[0].latitude = lat
                     routeWaypoints[0].longitude = lon
                     rebuildRouteFromWaypoints(route)
@@ -2869,7 +2882,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             }
             MapMarkerKind.END_B -> {
                 undo.push(route)
-                if (editMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
+                if (editorMode == EditMode.ROUTE && routeWaypoints.isNotEmpty()) {
                     routeWaypoints[routeWaypoints.lastIndex].latitude = lat
                     routeWaypoints[routeWaypoints.lastIndex].longitude = lon
                     rebuildRouteFromWaypoints(route)
@@ -2942,19 +2955,19 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onAlternativeLineTap(candidateIndex: Int) {
-        if (editActive && editMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.ALT) {
+        if (editorMode == EditMode.SHORTCUT && shortcut.sub == ShortcutSubMode.ALT) {
             if (candidateIndex in shortcut.candidates.indices) {
                 shortcut.selectedIdx = candidateIndex
                 renderBottomDock()
                 syncMapOverlays()
             }
-        } else if (optPreview.active) {
+        } else if (dock == DockMode.OptimalPreview) {
             if (candidateIndex in optPreview.candidates.indices) {
                 optPreview.selectedIdx = candidateIndex
                 renderBottomDock()
                 syncMapOverlays()
             }
-        } else if (navPlan.active) {
+        } else if (dock == DockMode.NavPlanner) {
             if (candidateIndex in navPlan.candidates.indices) {
                 navPlan.selectedIdx = candidateIndex
                 renderBottomDock()
@@ -2964,7 +2977,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     }
 
     override fun onViewportChanged(zoom: Double, centerLat: Double, centerLon: Double) {
-        if (editActive && editMode == EditMode.ROUTE && ::mapCanvas.isInitialized) {
+        if (editorMode == EditMode.ROUTE && ::mapCanvas.isInitialized) {
             mapCanvas.removeCallbacks(viewportSyncRunnable)
             mapCanvas.postDelayed(viewportSyncRunnable, 110L)
         }
@@ -3083,9 +3096,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (route != null) {
             onOpenMapForRoute(route.id)
         } else {
-            editActive = false
             optPreview = OptPreviewState()
-            navPlan.active = false
+            dock = DockMode.RouteCard
             navPlan.pickTarget = MapPickTarget.NONE
             openMapOverlay(fitToRoute = false)
         }
@@ -3093,9 +3105,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onOpenMapForRoute(routeId: String) {
         activeProfile().selectedRouteId = routeId
-        editActive = false
         optPreview = OptPreviewState()
-        navPlan.active = false
+        dock = DockMode.RouteCard
         navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
     }
@@ -3103,7 +3114,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenMapForShortcut(routeId: String) {
         activeProfile().selectedRouteId = routeId
         optPreview = OptPreviewState()
-        navPlan.active = false
+        leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         openMapOverlay(fitToRoute = true)
         enterEditorMode(EditMode.SHORTCUT)
@@ -3115,7 +3126,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
-        navPlan.active = false
+        leaveNavPlanner()
         navPlan.pickTarget = MapPickTarget.NONE
         routeWaypoints = mutableListOf()
         openMapOverlay(fitToRoute = false)

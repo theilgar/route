@@ -24,9 +24,8 @@ object MapOverlayBuilder {
     /** [reshapeHandles] gives the "+" reshape pins that fit the current viewport (route editor only). */
     fun build(
         route: RouteModel?,
+        dock: DockMode,
         navPlan: NavPlanState,
-        editActive: Boolean,
-        editMode: EditMode,
         routeWaypoints: List<RouteWaypoint>,
         selectedVertexIdx: Int,
         shortcut: ShortcutState,
@@ -43,8 +42,10 @@ object MapOverlayBuilder {
         var mainCoords: List<RouteWaypoint> = emptyList()
         var pickSpan: List<RouteWaypoint> = emptyList()
         var redSpan: List<RouteWaypoint> = emptyList()
+        val editMode = (dock as? DockMode.Editor)?.mode
+        val navActive = dock == DockMode.NavPlanner
 
-        if (navPlan.active) {
+        if (navActive) {
             if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
                 navPlan.pendingAddPoint?.let { p ->
                     markers.add(MapMarker("pending_add_a", MapMarkerKind.START_A, p.latitude, p.longitude, "A", 0, draggable = true, selected = true))
@@ -72,12 +73,12 @@ object MapOverlayBuilder {
 
             val firstPt = route.points.first()
             val lastPt = route.points.last()
-            markers.add(MapMarker("start_a", MapMarkerKind.START_A, firstPt.latitude, firstPt.longitude, "A", 0, draggable = editActive && editMode != EditMode.SHORTCUT))
+            markers.add(MapMarker("start_a", MapMarkerKind.START_A, firstPt.latitude, firstPt.longitude, "A", 0, draggable = editMode != null && editMode != EditMode.SHORTCUT))
             if (route.points.size >= 2) {
-                markers.add(MapMarker("end_b", MapMarkerKind.END_B, lastPt.latitude, lastPt.longitude, "B", route.points.lastIndex, draggable = editActive && editMode != EditMode.SHORTCUT))
+                markers.add(MapMarker("end_b", MapMarkerKind.END_B, lastPt.latitude, lastPt.longitude, "B", route.points.lastIndex, draggable = editMode != null && editMode != EditMode.SHORTCUT))
             }
 
-            if (editActive) {
+            if (editMode != null) {
                 when (editMode) {
                     EditMode.ROUTE -> {
                         // Draw intermediate numbered waypoints + viewport-aware '+' reshape pins
@@ -133,7 +134,7 @@ object MapOverlayBuilder {
                         markers.add(MapMarker("sc_2", MapMarkerKind.SHORTCUT_2, p2.latitude, p2.longitude, "2", eIdx, draggable = true, selected = shortcut.activeHandle == 2))
                     }
                 }
-            } else if (optPreview.active) {
+            } else if (dock == DockMode.OptimalPreview) {
                 buildCandidateOverlays(optPreview.candidates, optPreview.selectedIdx, altLines, markers)
             }
         }
@@ -141,7 +142,7 @@ object MapOverlayBuilder {
         myLocation?.let { loc ->
             markers.add(MapMarker("my_loc", MapMarkerKind.MY_LOCATION, loc.latitude, loc.longitude))
         }
-        if (!(navPlan.active && navPlan.pointA != null)) {
+        if (!(navActive && navPlan.pointA != null)) {
             teleportPin?.let { (tLat, tLon, tLabel) ->
                 markers.add(MapMarker("teleport_pin", MapMarkerKind.TELEPORT_PIN, tLat, tLon, "TP"))
             }

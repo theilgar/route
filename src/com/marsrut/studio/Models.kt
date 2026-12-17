@@ -270,7 +270,6 @@ data class ShortcutState(
 
 /** Mutable session state for whole-route Optimal / Alternative route preview. */
 data class OptPreviewState(
-    var active: Boolean = false,
     var routeId: String? = null,
     var strategy: RouteStrategy = RouteStrategy.FASTEST,
     var waypoints: List<RouteWaypoint> = emptyList(),
@@ -285,7 +284,6 @@ enum class MapPickTarget { NONE, PICK_A, PICK_B, SIMPLE_ADD_A, SIMPLE_PICK_B }
 
 /** Mutable session state for Fixed A -> Destination B Navigation Planner. */
 data class NavPlanState(
-    var active: Boolean = false,
     var pointA: RouteWaypoint? = null,
     var pointB: RouteWaypoint? = null,
     var pickTarget: MapPickTarget = MapPickTarget.NONE,
