@@ -72,4 +72,5 @@ interface WorkspaceCallbacks {
     fun onOpenBackgroundProtectionConfig()
     fun onRefreshEngineStatus()
     fun onRequestRootAccess()
+    fun onMonitorStartService()
 }

@@ -2773,6 +2773,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         refreshWorkspaceAndMap()
     }
 
+    override fun onMonitorStartService() {
+        // The service loads the saved state and pushes it to the hook backend on start.
+        sendSimServiceAction(SimForegroundService.ACTION_PUSH_STATE)
+        showToast("Xidmətə yenilənmə göndərildi")
+    }
+
     // Text size lives in SharedPreferences because it must be known in attachBaseContext,
     // before the workspace state is loaded.
     override fun currentTextScale(): Float = getSharedPreferences(UI_PREFS, MODE_PRIVATE).getFloat(KEY_TEXT_SCALE, 1f)

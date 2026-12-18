@@ -23,7 +23,7 @@ class WorkspaceScreens(
     private val ctx: Context,
     private val cb: WorkspaceCallbacks
 ) {
-    private var currentTab = 0 // 0 = Konum, 1 = Marşrutlar, 2 = Fayl (.bak), 3 = Ayarlar
+    private var currentTab = 0 // 0 = Konum, 1 = Marşrutlar, 2 = Fayl (.bak), 3 = Ayarlar, 4 = Monitor
 
     private fun dp(v: Float): Int = UiKit.dp(ctx, v)
     private fun dpF(v: Float): Float = UiKit.dpF(ctx, v)
@@ -52,6 +52,7 @@ class WorkspaceScreens(
     private val locationsTab = LocationsTab(ctx, cb, kit, liveCard, tabHost)
     private val routesTab = RoutesTab(ctx, cb, kit, liveCard, tabHost)
     private val fileTab = FileTab(ctx, cb, kit, tabHost)
+    private val monitorTab = MonitorTab(ctx, cb)
     private var drawerOpen = false
 
     private inner class DrawerHostFrame(context: Context) : FrameLayout(context) {
@@ -150,6 +151,7 @@ class WorkspaceScreens(
     private val fileScroll = ScrollView(ctx).apply { isFillViewport = true; visibility = View.GONE }
     private val settingsScroll = ScrollView(ctx).apply { isFillViewport = true; visibility = View.GONE }
     private val settingsBody = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val monitorScroll = ScrollView(ctx).apply { isFillViewport = true; visibility = View.GONE }
 
     private val drawerScrim = View(ctx).apply {
         visibility = View.GONE
@@ -233,10 +235,12 @@ class WorkspaceScreens(
         routesScroll.addView(routesTab.body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         fileScroll.addView(fileTab.body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         settingsScroll.addView(settingsBody, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        monitorScroll.addView(monitorTab.body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         contentHost.addView(locScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         contentHost.addView(routesScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         contentHost.addView(fileScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         contentHost.addView(settingsScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        contentHost.addView(monitorScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         mainCol.addView(unifiedTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         mainCol.addView(topBarDivider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
@@ -283,7 +287,7 @@ class WorkspaceScreens(
         if (currentTab == tabIndex && animate) return
         val fromTab = currentTab
         currentTab = tabIndex
-        val tabs = listOf(locScroll, routesScroll, fileScroll, settingsScroll)
+        val tabs = listOf(locScroll, routesScroll, fileScroll, settingsScroll, monitorScroll)
         val incoming = tabs.getOrNull(tabIndex) ?: locScroll
         for (v in tabs) {
             if (v !== incoming) v.visibility = View.GONE
@@ -319,7 +323,7 @@ class WorkspaceScreens(
         val favLocations = simStatus.savedLocations
         val prof = WorkspaceOps.activeProfile(state)
         val structKey = buildString {
-            if (currentTab >= 2) {
+            if (currentTab == 2 || currentTab == 3) {
                 // Fayl / Ayarlar show many more fields; key on all of them except the values that
                 // change on every tick (position, speed, progress, steps), which they don't show.
                 append(simStatus.copy(lat = 0.0, lon = 0.0, speedMs = 0f, routeDoneM = 0.0, routeTotalM = 0.0,
@@ -387,8 +391,13 @@ class WorkspaceScreens(
             0 -> locationsTab.render(state, palette, prof, simStatus, favLocations)
             1 -> routesTab.render(state, palette, undoCounts, simStatus)
             2 -> fileTab.render(palette, prof)
-            else -> renderSettingsTab(state, palette, simStatus)
+            3 -> renderSettingsTab(state, palette, simStatus)
+            else -> {
+                monitorTab.setVisible(true)
+                monitorTab.render(palette)
+            }
         }
+        if (currentTab != 4) monitorTab.setVisible(false)
         renderFab(state, palette)
     }
 
@@ -498,7 +507,8 @@ class WorkspaceScreens(
             0 -> "Konum" to "Sabit A nöqtəsi və Ünvana Get"
             1 -> "Marşrutlar" to "${prof.name} · ${prof.routes.size} marşrut"
             2 -> "Fayl (.bak)" to "${prof.name} · ${prof.lastBakName}"
-            else -> "Ayarlar" to "Mühərrik, GPS, səs və xəritə"
+            3 -> "Ayarlar" to "Mühərrik, GPS, səs və xəritə"
+            else -> "Monitor" to "Logcat, hook status və xətalar"
         }
         val titleCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -675,6 +685,7 @@ class WorkspaceScreens(
         navList.addView(makeDrawerItem(1, "Marşrutlar", "${prof.routes.size} marşrut · xəritə redaktoru", AppIcon.ROUTES), itemLp)
         navList.addView(makeDrawerItem(2, "Fayl (.bak)", "Ehtiyat faylı aç və saxla", AppIcon.FOLDER), itemLp)
         navList.addView(makeDrawerItem(3, "Ayarlar", "Root/LSPosed, sürət, səs, xəritə", AppIcon.TOOLS), itemLp)
+        navList.addView(makeDrawerItem(4, "Monitor", "Logcat, hook status, xəta jurnalları", AppIcon.SHIELD), itemLp)
 
         val navScroll = ScrollView(ctx).apply {
             addView(navList)
