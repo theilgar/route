@@ -117,6 +117,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var hookActiveCached = false
     private var hookModeCached = SystemBridge.HOOK_MODE_NONE
     private var lastShownInjectError = ""
+    private var engineUpgradeWarningShown = false
     private var notifPermissionAsked = false
     private var pendingEngineAction: (() -> Unit)? = null
     private var pendingOverlayJoystick = false
@@ -185,6 +186,12 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 showToast("İnjeksiya xətası: $errMsg", isError = true)
             } else if (!deniedNow && hookActiveCached) {
                 lastShownInjectError = ""
+            }
+            // After an APK update system_server keeps the old hook classes until a reboot.
+            // Say so once instead of silently showing an "engine connected" status.
+            if (intent.getBooleanExtra("engineUpgradeRequired", false) && !engineUpgradeWarningShown) {
+                engineUpgradeWarningShown = true
+                showToast("APK yenilənib: sistem mühərriki köhnədir, cihazı yenidən başladın", isError = true)
             }
             if (mapOpen) {
                 mapCanvas.setLiveCursorTarget(bcActive, bcLat, bcLon, bcBearing, bcSpeed)

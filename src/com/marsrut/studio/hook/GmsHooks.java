@@ -238,12 +238,15 @@ public final class GmsHooks {
         for (final Class<?> cls : targetClasses) {
             if (cls == null) continue;
             final boolean isContinuous = (cls == locReg);
+            boolean ctorHooked = false;
             for (final Method m : cls.getDeclaredMethods()) {
                 Class<?>[] pts = m.getParameterTypes();
-                if (pts.length == 2 && pts[1] == boolean.class && !pts[0].isPrimitive()) {
+                if (pts.length == 2 && pts[1] == boolean.class && !pts[0].isPrimitive()
+                        && isLocationWrapperClass(pts[0])) {
                     final Class<?> wrapperCls = pts[0];
                     final Method execOpMethod = findExecuteOpMethod(cls, m.getReturnType());
-                    if (isContinuous) {
+                    if (isContinuous && !ctorHooked) {
+                        ctorHooked = true;
                         HookApi.hookAllConstructors(cls, new HookApi.MethodHook() {
                             @Override
                             protected void afterHookedMethod(HookApi.MethodHookParam param) {
@@ -311,6 +314,29 @@ public final class GmsHooks {
         }
         sFusedHooked = true;
         return true;
+    }
+
+    /** Only hook (wrapper, boolean) delivery methods whose wrapper actually carries Location(s). */
+    private static boolean isLocationWrapperClass(Class<?> cls) {
+        if (cls == null || cls.isPrimitive() || cls.getName().startsWith("java.")) return false;
+        try {
+            for (Field f : cls.getDeclaredFields()) {
+                Class<?> ft = f.getType();
+                if (ft == Location.class || List.class.isAssignableFrom(ft)
+                        || (ft.isArray() && ft.getComponentType() == Location.class)) {
+                    return true;
+                }
+            }
+            for (Method m : cls.getDeclaredMethods()) {
+                if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+                for (Class<?> pt : m.getParameterTypes()) {
+                    if (pt == Location.class || (pt.isArray() && pt.getComponentType() == Location.class)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private static Method findExecuteOpMethod(Class<?> regCls, Class<?> opType) {

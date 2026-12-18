@@ -172,10 +172,22 @@ public final class NativeHookBridge implements HookApi.Backend {
 
         if (!param.returnEarly) {
             try {
-                Object origRes = entry.backupMethod.invoke(param.thisObject, param.args);
-                param.setOriginalResult(origRes);
+                boolean isStatic = entry.origMember instanceof Method
+                        && java.lang.reflect.Modifier.isStatic(((Method) entry.origMember).getModifiers());
+                if (param.thisObject == null && !isStatic) {
+                    // An instance method without a receiver cannot be invoked. Calling
+                    // Method.invoke(null, ...) throws "null receiver" and crashes the host
+                    // process (observed in GMS). Return a neutral result instead.
+                    safeLogError("Skipping instance hook without receiver: " + entry.origMember, null);
+                } else {
+                    Object origRes = entry.backupMethod.invoke(param.thisObject, param.args);
+                    param.setOriginalResult(origRes);
+                }
             } catch (InvocationTargetException ite) {
                 param.setOriginalThrowable(ite.getCause() != null ? ite.getCause() : ite);
+            } catch (IllegalArgumentException | NullPointerException iae) {
+                // Bad receiver / argument shape must not kill the injected process.
+                safeLogError("Backup invocation rejected for " + entry.origMember, iae);
             } catch (Throwable t) {
                 param.setOriginalThrowable(t);
             }

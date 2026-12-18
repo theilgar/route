@@ -86,18 +86,23 @@ public final class RootHelper {
         sb.append("else\n");
         sb.append("  (\n");
         sb.append("    while true; do\n");
+        // Rebuild the pid list from live processes on every pass. Dead pids are
+        // dropped (pid reuse would otherwise suppress injection) and failed
+        // attempts are retried on the next pass instead of being remembered.
+        sb.append("      : > \"$STAT.new\"\n");
         sb.append("      for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
         sb.append("        for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
-        sb.append("          grep -qw \"$GPID\" \"$STAT\" 2>/dev/null && continue\n");
+        sb.append("          if grep -qw \"$GPID\" \"$STAT\" 2>/dev/null; then echo \"$GPID\" >> \"$STAT.new\"; continue; fi\n");
         sb.append("          setenforce 0 2>/dev/null || printf '0' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
         sb.append("          OUT=\"$($RT/inj64 \"$GPID\" \"$RT/libmarsrut_art.so\" marsrut_inject_entry \"$GPROC|$RT/mod.apk\" 2>&1)\"\n");
         sb.append("          RC=$?\n");
         sb.append("          setenforce 1 2>/dev/null || printf '1' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
         sb.append("          echo \"[$GPROC#$GPID] rc=$RC $OUT\"\n");
-        sb.append("          if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT\"; fi\n");
+        sb.append("          if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT.new\"; fi\n");
         sb.append("        done\n");
         sb.append("      done\n");
-        sb.append("      sleep 2\n");
+        sb.append("      mv -f \"$STAT.new\" \"$STAT\"\n");
+        sb.append("      sleep 1\n");
         sb.append("    done\n");
         sb.append("  ) > \"$RT/monitor.log\" 2>&1 &\n");
         sb.append("  echo $! > \"$MON\"\n");
@@ -105,6 +110,21 @@ public final class RootHelper {
         sb.append("fi\n");
         sb.append("exit 0\n");
         return runSu(sb.toString(), 20L);
+    }
+
+    /**
+     * True when the native engine loaded inside system_server came from an older APK than the
+     * installed one. system_server cannot reload our Java hooks without a restart, so after an
+     * app update the app keeps talking to stale hooks until the device is rebooted.
+     */
+    public static boolean isSystemServerEngineStale(Context ctx) {
+        ApplicationInfo ai = ctx != null ? ctx.getApplicationInfo() : null;
+        String apkSrc = ai != null ? ai.sourceDir : null;
+        if (apkSrc == null || apkSrc.isEmpty()) return false;
+        RootResult r = runSu("cat /data/local/tmp/marsrut_rt/engine_stamp.txt 2>/dev/null || true", 6L);
+        String stamp = r.output != null ? r.output.trim() : "";
+        if (stamp.isEmpty()) return false;
+        return !stamp.endsWith(apkSrc);
     }
 
     public static RootResult runSu(String script, long timeoutSec) {

@@ -106,6 +106,8 @@ public class SimForegroundService extends Service implements SensorEventListener
     public static volatile boolean sRoutePlaying = false;
     public static volatile boolean sRoutePaused = false;
     public static volatile boolean sMockSecurityDenied = false;
+    /** system_server still runs hooks loaded from a previous APK; a reboot is required. */
+    private static volatile boolean sEngineUpgradeRequired = false;
     public static volatile int sHookMode = SystemBridge.HOOK_MODE_NONE;
     public static volatile String sLastInjectError = "";
     public static volatile String sActiveRouteId = "";
@@ -469,6 +471,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             sLastInjectError = "";
             if (curMode == SystemBridge.HOOK_MODE_NATIVE) {
                 rootWasUsedForMock = true;
+                sEngineUpgradeRequired = RootHelper.isSystemServerEngineStale(this);
                 if (!RootHelper.sSelinuxSwitchedByApp && !RootHelper.sSelinuxPermissive) {
                     final Context appCtx = SimForegroundService.this.getApplicationContext();
                     rootExec.execute(() -> {
@@ -1044,6 +1047,7 @@ public class SimForegroundService extends Service implements SensorEventListener
         i.putExtra("joystick", sJoystickVisible);
         i.putExtra("rootUidGranted", RootHelper.sRootUidGranted);
         i.putExtra("mockDenied", sMockSecurityDenied);
+        i.putExtra("engineUpgradeRequired", sEngineUpgradeRequired);
         i.putExtra("injectError", sLastInjectError);
         i.putExtra("selinuxPermissive", RootHelper.sSelinuxPermissive);
         i.putExtra("selinuxLabel", RootHelper.sSelinuxModeLabel);

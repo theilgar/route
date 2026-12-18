@@ -195,6 +195,17 @@ static void init_cached_jni(JNIEnv* env) {
     g_ov_fid = (*env)->GetFieldID(env, g_accobj_cls, "override", "Z");
 }
 
+/**
+ * A JNI object argument is an indirect-ref handle (an aligned pointer into the
+ * thread's local reference table). Register values that are small integers come
+ * from a primitive argument that was mis-classified as an object (or a clobbered
+ * hook id). Handing those to SetObjectArrayElement crashes the host process;
+ * dropping them keeps the host alive and lets the Java hook see a null argument.
+ */
+static int plausible_jobject(uintptr_t v) {
+    return v > 0x10000ULL && (v & 7ULL) == 0ULL;
+}
+
 void marsrut_jni_dispatch(JniCallFrame* f) {
     if (!f) return;
     f->ret_i = 0;
@@ -203,8 +214,9 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
     if (idx < 0 || idx >= MAX_HOOKS || !g_slots[idx].used) return;
     HookSlot* s = &g_slots[idx];
     JNIEnv* env = (JNIEnv*)f->x[0];
-    if (!env) return;
+    if (!env || !g_bridge_cls || !g_on_dispatch_mid) return;
     jobject thiz = s->is_static ? NULL : (jobject)f->x[1];
+    if (thiz && !plausible_jobject((uintptr_t)thiz)) thiz = NULL;
 
     int pcount = s->param_count;
     if (pcount > MAX_PARAMS) pcount = MAX_PARAMS;
@@ -237,9 +249,13 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
                 if (t == 'F') memcpy(&fv, sp, sizeof(float));
                 else memcpy(&dv, sp, sizeof(double));
             }
-            elem = (t == 'F')
-                ? (*env)->CallStaticObjectMethod(env, g_float_cls, g_float_valOf, (jfloat)fv)
-                : (*env)->CallStaticObjectMethod(env, g_double_cls, g_double_valOf, (jdouble)dv);
+            if (t == 'F') {
+                if (g_float_cls && g_float_valOf) {
+                    elem = (*env)->CallStaticObjectMethod(env, g_float_cls, g_float_valOf, (jfloat)fv);
+                }
+            } else if (g_double_cls && g_double_valOf) {
+                elem = (*env)->CallStaticObjectMethod(env, g_double_cls, g_double_valOf, (jdouble)dv);
+            }
         } else {
             uint64_t raw;
             if (ri < 8) {
@@ -249,14 +265,14 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
                 stk++;
             }
             switch (t) {
-                case 'Z': elem = (*env)->CallStaticObjectMethod(env, g_bool_cls, g_bool_valOf, (jboolean)(raw != 0)); break;
-                case 'B': elem = (*env)->CallStaticObjectMethod(env, g_byte_cls, g_byte_valOf, (jbyte)raw); break;
-                case 'C': elem = (*env)->CallStaticObjectMethod(env, g_char_cls, g_char_valOf, (jchar)raw); break;
-                case 'S': elem = (*env)->CallStaticObjectMethod(env, g_short_cls, g_short_valOf, (jshort)raw); break;
-                case 'I': elem = (*env)->CallStaticObjectMethod(env, g_int_cls, g_int_valOf, (jint)raw); break;
-                case 'J': elem = (*env)->CallStaticObjectMethod(env, g_long_cls, g_long_valOf, (jlong)raw); break;
+                case 'Z': if (g_bool_cls && g_bool_valOf) elem = (*env)->CallStaticObjectMethod(env, g_bool_cls, g_bool_valOf, (jboolean)(raw != 0)); break;
+                case 'B': if (g_byte_cls && g_byte_valOf) elem = (*env)->CallStaticObjectMethod(env, g_byte_cls, g_byte_valOf, (jbyte)raw); break;
+                case 'C': if (g_char_cls && g_char_valOf) elem = (*env)->CallStaticObjectMethod(env, g_char_cls, g_char_valOf, (jchar)raw); break;
+                case 'S': if (g_short_cls && g_short_valOf) elem = (*env)->CallStaticObjectMethod(env, g_short_cls, g_short_valOf, (jshort)raw); break;
+                case 'I': if (g_int_cls && g_int_valOf) elem = (*env)->CallStaticObjectMethod(env, g_int_cls, g_int_valOf, (jint)raw); break;
+                case 'J': if (g_long_cls && g_long_valOf) elem = (*env)->CallStaticObjectMethod(env, g_long_cls, g_long_valOf, (jlong)raw); break;
                 case 'L':
-                case '[': elem = (jobject)raw; break;
+                case '[': elem = plausible_jobject((uintptr_t)raw) ? (jobject)raw : NULL; break;
                 default: break;
             }
         }
@@ -265,7 +281,7 @@ void marsrut_jni_dispatch(JniCallFrame* f) {
             if (args) (*env)->DeleteLocalRef(env, args);
             return;
         }
-        if (elem) {
+        if (elem && args) {
             (*env)->SetObjectArrayElement(env, args, i, elem);
             if (t != 'L' && t != '[') (*env)->DeleteLocalRef(env, elem);
             if ((*env)->ExceptionCheck(env)) {
