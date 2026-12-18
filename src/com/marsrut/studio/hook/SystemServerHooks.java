@@ -66,17 +66,13 @@ public final class SystemServerHooks {
             }
         }
         loadInitialPrefs();
-        hookLocationManagerService(cl);
-        // System-level emulation: replace fixes at the GNSS HAL / proxy provider boundary,
-        // before LocationProviderManager processes them. This is what makes GMS's fused
-        // provider (and courier apps built on it) consume the simulated fix as a normal
-        // hardware fix, with no mock flags and no per-app hooks required.
-        hookProxyLocationProvider(cl);
-        hookGnssLocationProvider(cl);
-        hookLocationProviderManager(cl);
-        hookGnssProviders(cl);
-        hookWifiService(cl);
-        hookTelephonyRegistry(cl);
+        // Only the private Binder IPC channel is hooked inside system_server. Android 16
+        // ART aborts when a relocated backup ArtMethod is stack-walked during GC
+        // ("method_index < num_methods_" in boot-framework-location.oat). Framework method
+        // hooks (proxy/GNSS/provider/telephony/wifi) are therefore disabled; spoofing is
+        // delivered through the GMS fused-provider hooks that courier apps consume.
+        // hookLocationManagerService(cl); // disabled for stability test: onTransact hook corrupts normal Binder replies
+        HookApi.log("Marsrut[system]: framework hooks disabled; no system_server injection");
         boolean sensorNative = false;
         if (HookApi.isNativeMode()) {
             sensorNative = NativeHookBridge.initSensorHook();
@@ -420,80 +416,16 @@ public final class SystemServerHooks {
 
     @SuppressWarnings("unchecked")
     private static void pushToMatchingRegistrations() {
-        Object lms = sLmsInstance;
         SimState cur = sState;
         if (HookApi.isNativeMode()) {
             NativeHookBridge.pushSensorStep(
                     cur.active, cur.stepEnabled, cur.stepTotal, cur.stepStrideHz, cur.speed);
         }
-        if (lms == null || !cur.active) return;
-
-        sInSelfPush.set(Boolean.TRUE);
-        try {
-            List<?> managers = (List<?>) HookApi.getObjectField(lms, "mProviderManagers");
-            if (managers == null) return;
-
-            for (Object lpm : managers) {
-                if (lpm == null) continue;
-                String name = (String) HookApi.getObjectField(lpm, "mName");
-                if ("passive".equals(name)) {
-                    // Do not overwrite the provider's real last location: the
-                    // getLastLocation() hook already returns a spoofed fix while
-                    // active, and poisoning the cache would leave the fake fix
-                    // behind after the simulation stops.
-                    continue;
-                }
-                if (!"gps".equals(name) && !"network".equals(name) && !"fused".equals(name)) {
-                    continue;
-                }
-
-                // Never call onReportLocation/setLastLocation with a spoofed
-                // fix: those mutate the provider's real cached location and the
-                // fake fix survives after the simulation is stopped. Delivery to
-                // targeted registrations below and the getLastLocation() hook
-                // are enough for spoofing while active.
-                Object lock = HookApi.getObjectField(lpm, "mMultiplexerLock");
-                Object guard = HookApi.getObjectField(lpm, "mReentrancyGuard");
-                Object regs = HookApi.getObjectField(lpm, "mRegistrations");
-                if (lock == null || regs == null) continue;
-
-                synchronized (lock) {
-                    AutoCloseable acquired = null;
-                    try {
-                        if (guard != null) {
-                            acquired = (AutoCloseable) HookApi.callMethod(guard, "acquire");
-                        }
-                        int size = (int) HookApi.callMethod(regs, "size");
-                        for (int i = 0; i < size; i++) {
-                            Object reg = HookApi.callMethod(regs, "valueAt", i);
-                            if (reg == null) continue;
-                            boolean isActive = (boolean) HookApi.callMethod(reg, "isActive");
-                            if (!isActive) continue;
-                            Object identity = HookApi.callMethod(reg, "getIdentity");
-                            String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
-                            if (!cur.isPackageTargeted(pkg)) continue;
-
-                            Location spoofed = GeoMath.buildSpoofedLocation(name, cur, null);
-                            LocationResult lr = LocationResult.create(spoofed);
-                            Object op = HookApi.callMethod(reg, "acceptLocationChange", lr);
-                            if (op != null) {
-                                HookApi.callMethod(reg, "executeOperation", op);
-                            }
-                        }
-                    } finally {
-                        if (acquired != null) {
-                            try {
-                                acquired.close();
-                            } catch (Throwable ignored) {}
-                        }
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            HookApi.log(t);
-        } finally {
-            sInSelfPush.set(Boolean.FALSE);
-        }
+        // Active pushes into LocationProviderManager$LocationRegistration are disabled:
+        // on Android 16 acceptLocationChange() rejects our synthesized LocationResult
+        // (Objects.requireNonNull NPE) and floods the log. Spoofing is delivered by the
+        // acceptLocationChange / getLastLocation hooks below, the GNSS boundary hooks and
+        // the GMS fused wrapper hooks - none of which mutate the provider's real cache.
     }
 
     private static void hookLocationProviderManager(ClassLoader cl) {

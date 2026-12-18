@@ -76,6 +76,13 @@ public final class PrefsStore {
             s.updateIntervalMs = getUpdateIntervalMs();
             return s;
         }
+        return fromJsonString(raw);
+    }
+
+    /** Parses the world-readable state JSON; used by injected GMS hooks instead of Binder IPC. */
+    public static SimState fromJsonString(String raw) {
+        SimState s = new SimState();
+        if (raw == null || raw.isEmpty()) return s;
         try {
             JSONObject o = new JSONObject(raw);
             s.active = o.optBoolean("active", false);
@@ -111,7 +118,7 @@ public final class PrefsStore {
             s.stepTotal = o.optLong("stepTotal", 0L);
             s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
             s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
-            s.updateIntervalMs = o.optLong("updateIntervalMs", getUpdateIntervalMs());
+            s.updateIntervalMs = o.optLong("updateIntervalMs", 250L);
         } catch (Throwable ignored) {}
         return s;
     }

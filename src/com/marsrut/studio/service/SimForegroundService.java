@@ -463,47 +463,23 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void ensureFallbackReadyIfNeeded() {
-        int curMode = SystemBridge.getHookBackendMode();
-        sHookMode = curMode;
-        lastHookPingMs = System.currentTimeMillis();
-        if (curMode != SystemBridge.HOOK_MODE_NONE) {
-            sMockSecurityDenied = false;
-            sLastInjectError = "";
-            if (curMode == SystemBridge.HOOK_MODE_NATIVE) {
-                rootWasUsedForMock = true;
-                sEngineUpgradeRequired = RootHelper.isSystemServerEngineStale(this);
-                if (!RootHelper.sSelinuxSwitchedByApp && !RootHelper.sSelinuxPermissive) {
-                    final Context appCtx = SimForegroundService.this.getApplicationContext();
-                    rootExec.execute(() -> {
-                        RootHelper.ensureSelinuxPermissiveForSim(appCtx);
-                        handler.post(this::broadcastState);
-                    });
-                }
-            }
-            return;
-        }
+        // system_server is never hooked: its onTransact hook corrupts normal Binder
+        // replies on Android 16. GMS hooks read the world-readable state file instead.
         if (!injectInFlight.compareAndSet(false, true)) {
             return;
         }
         rootExec.execute(() -> {
             try {
-                RootHelper.RootResult injRes = RootHelper.injectNativeEngine(SimForegroundService.this, sLiveState);
-                if (injRes.ok) {
-                    int mode = SystemBridge.getHookBackendMode();
-                    sHookMode = mode != SystemBridge.HOOK_MODE_NONE ? mode : SystemBridge.HOOK_MODE_NATIVE;
-                    sMockSecurityDenied = false;
-                    sLastInjectError = "";
-                    rootWasUsedForMock = true;
-                    SystemBridge.pushState(sLiveState);
-                    handler.post(() -> {
-                        broadcastState();
-                        updateNotification();
-                    });
-                } else {
-                    onNativeInjectFailed(injRes.error != null && !injRes.error.isEmpty()
-                            ? injRes.error
-                            : "Native ptrace injeksiya uğursuz oldu");
-                }
+                RootHelper.requestRootAndGrantPermissions(this);
+                RootHelper.reinjectHookedProcesses(getApplicationContext());
+                sHookMode = SystemBridge.HOOK_MODE_NATIVE;
+                sMockSecurityDenied = false;
+                sLastInjectError = "";
+                rootWasUsedForMock = true;
+                handler.post(() -> {
+                    broadcastState();
+                    updateNotification();
+                });
             } catch (Throwable t) {
                 onNativeInjectFailed(t.getMessage() != null ? t.getMessage() : "Injeksiya xətası");
             } finally {

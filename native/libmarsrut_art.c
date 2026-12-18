@@ -59,6 +59,8 @@ static volatile int g_injected_started = 0;
 
 static size_t g_art_size = 0;
 static int g_off_acc = -1;
+static int g_off_dex = -1;
+static int g_dex_wide = 1;
 static int g_off_jni = -1;
 static int g_off_quick = -1;
 static void* g_generic_jni_trampoline = NULL;
@@ -915,6 +917,9 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
     uintptr_t p1 = (uintptr_t)(*env)->GetLongField(env, r1, g_art_method_fid);
     uintptr_t p2 = (uintptr_t)(*env)->GetLongField(env, r2, g_art_method_fid);
     uintptr_t p3 = (uintptr_t)(*env)->GetLongField(env, r3, g_art_method_fid);
+    jint di1 = r1 ? (*env)->GetIntField(env, r1, g_dex_idx_fid) : -1;
+    jint di2 = r2 ? (*env)->GetIntField(env, r2, g_dex_idx_fid) : -1;
+    jint di3 = r3 ? (*env)->GetIntField(env, r3, g_dex_idx_fid) : -1;
     if (r1) (*env)->DeleteLocalRef(env, r1);
     if (r2) (*env)->DeleteLocalRef(env, r2);
     if (r3) (*env)->DeleteLocalRef(env, r3);
@@ -936,6 +941,27 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
             break;
         }
     }
+    // dex_method_index_ must match the original class's oat method table. The
+    // BackupBank slots have their own (much larger) indices; if we leave them in
+    // the copied ArtMethod, ART aborts with "method_index < num_methods_" when
+    // stack-walking a hooked framework method.
+    for (size_t off = 0; off + 4 <= sz; off += 4) {
+        if (*(jint*)(p1 + off) == di1 && *(jint*)(p2 + off) == di2 && *(jint*)(p3 + off) == di3) {
+            g_off_dex = (int)off;
+            break;
+        }
+    }
+    if (g_off_dex < 0) {
+        for (size_t off = 0; off + 2 <= sz; off += 2) {
+            if (*(uint16_t*)(p1 + off) == (uint16_t)di1 &&
+                *(uint16_t*)(p2 + off) == (uint16_t)di2 &&
+                *(uint16_t*)(p3 + off) == (uint16_t)di3) {
+                g_off_dex = (int)off;
+                g_dex_wide = 0;
+                break;
+            }
+        }
+    }
     for (size_t off = 0; off + 8 <= sz; off += 8) {
         if (*(uintptr_t*)(p3 + off) == (uintptr_t)probe_native_dummy) {
             g_off_jni = (int)off;
@@ -952,11 +978,12 @@ static jboolean JNICALL nativeInitArtEngine(JNIEnv* env, jclass cls, jclass prob
             "/libart.so", "_ZN3art9ArtMethod8CopyFromEPS0_NS_11PointerSizeE");
     int bankOk = init_backup_bank_slots(env, cls);
 
-    ALOGI("ART probed: size=%zu acc=%d jni=%d quick=%d tramp=%p copyFrom=%p bank=%d/%d",
-          g_art_size, g_off_acc, g_off_jni, g_off_quick, g_generic_jni_trampoline,
+    ALOGI("ART probed: size=%zu acc=%d dex=%d(wide=%d) di=%d/%d/%d jni=%d quick=%d tramp=%p copyFrom=%p bank=%d/%d",
+          g_art_size, g_off_acc, g_off_dex, g_dex_wide, (int)di1, (int)di2, (int)di3,
+          g_off_jni, g_off_quick, g_generic_jni_trampoline,
           (void*)g_art_copy_from, g_backup_slot_count, MAX_HOOKS);
 
-    int ok = (g_art_size >= 24 && g_off_acc >= 0 && g_off_jni >= 0 && g_off_quick >= 0 &&
+    int ok = (g_art_size >= 24 && g_off_acc >= 0 && g_off_dex >= 0 && g_off_jni >= 0 && g_off_quick >= 0 &&
               g_generic_jni_trampoline != NULL && bankOk);
     if (!ok) {
         g_generic_jni_trampoline = NULL;
@@ -1058,6 +1085,21 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
         g_art_copy_from(backupArt, origArt, (uint32_t)sizeof(void*));
     } else {
         memcpy(backupArt, origArt, g_art_size);
+    }
+    // Keep the backup's oat method index consistent with the original declaring class.
+    if (g_off_dex >= 0) {
+        jint origDex = (*env)->GetIntField(env, member, g_dex_idx_fid);
+        ALOGI("Hook idx=%d origDex=%d backupDexBefore=%d wide=%d", idx, (int)origDex,
+              g_dex_wide ? *(jint*)((uintptr_t)backupArt + g_off_dex)
+                         : (jint)*(uint16_t*)((uintptr_t)backupArt + g_off_dex),
+              g_dex_wide);
+        if (g_dex_wide) *(jint*)((uintptr_t)backupArt + g_off_dex) = origDex;
+        else *(uint16_t*)((uintptr_t)backupArt + g_off_dex) = (uint16_t)origDex;
+        ALOGI("Hook idx=%d backupDexAfter=%d", idx,
+              g_dex_wide ? *(jint*)((uintptr_t)backupArt + g_off_dex)
+                         : (jint)*(uint16_t*)((uintptr_t)backupArt + g_off_dex));
+    } else {
+        ALOGE("Hook idx=%d dex offset unknown - oat index mismatch risk", idx);
     }
     s->orig_art = origArt;
     s->backup_art = backupArt;

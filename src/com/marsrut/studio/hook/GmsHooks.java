@@ -4,7 +4,7 @@ import android.location.Location;
 import android.os.Handler;
 import android.os.HandlerThread;
 import com.marsrut.studio.engine.GeoMath;
-import com.marsrut.studio.ipc.SystemBridge;
+import com.marsrut.studio.ipc.PrefsStore;
 import com.marsrut.studio.model.SimState;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
@@ -58,8 +58,9 @@ public final class GmsHooks {
     }
 
     public static void init(ClassLoader cl) {
-        hookLocationMockFlag();
-        hookLocationAvailability(cl);
+        // Global Location.isMock / LocationAvailability hooks are disabled: they alter
+        // framework classes used by every GMS call path and contributed to Binder
+        // parcel crashes. Generated fixes already have mock flags cleared in GeoMath.
         if (!tryHookFused(cl)) {
             scanLoadedAppClassLoaders();
         }
@@ -237,33 +238,23 @@ public final class GmsHooks {
         Class<?>[] targetClasses = new Class<?>[]{locReg, curReg};
         for (final Class<?> cls : targetClasses) {
             if (cls == null) continue;
-            final boolean isContinuous = (cls == locReg);
-            boolean ctorHooked = false;
             for (final Method m : cls.getDeclaredMethods()) {
                 Class<?>[] pts = m.getParameterTypes();
                 if (pts.length == 2 && pts[1] == boolean.class && !pts[0].isPrimitive()
                         && isLocationWrapperClass(pts[0])) {
                     final Class<?> wrapperCls = pts[0];
                     final Method execOpMethod = findExecuteOpMethod(cls, m.getReturnType());
-                    if (isContinuous && !ctorHooked) {
-                        ctorHooked = true;
-                        HookApi.hookAllConstructors(cls, new HookApi.MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(HookApi.MethodHookParam param) {
-                                if (param.thisObject != null) {
-                                    sTrackedRegs.put(param.thisObject,
-                                            new RegRecord(m, execOpMethod, wrapperCls, true));
-                                }
-                            }
-                        });
-                    }
+                    // No constructor hook: invoking a relocated GMS constructor through the
+                    // ART bridge left its outer-class field null and crash-looped GMS
+                    // ("read from field on a null object" in LocationRegistration.<init>).
+                    // The delivery-method hook below registers the same objects safely.
                     HookApi.hookMethod(m, new HookApi.MethodHook() {
                         @Override
                         protected void beforeHookedMethod(HookApi.MethodHookParam param) {
                             if (Boolean.TRUE.equals(sInSelfPush.get())) return;
                             try {
                                 String clientPkg = extractClientPackage(param.thisObject);
-                                if (isContinuous && param.thisObject != null) {
+                                if (param.thisObject != null) {
                                     boolean flag = (param.args.length >= 2 && param.args[1] instanceof Boolean)
                                             ? (Boolean) param.args[1]
                                             : true;
@@ -499,11 +490,14 @@ public final class GmsHooks {
 
     private static SimState queryFresh(String pkg) {
         String key = pkg != null ? pkg : "";
-        SimState fresh = SystemBridge.queryStateForPackage(key);
-        if (fresh != null) {
+        // No system_server Binder hook: read the app's world-readable state file.
+        String raw = HookApi.readInitialStateJson(HookApi.SELF_PKG, PrefsStore.PREF_NAME);
+        SimState fresh = PrefsStore.fromJsonString(raw);
+        if (raw != null && raw.contains("\"active\":true")) {
             sCache.put(key, new CachedEntry(fresh, System.currentTimeMillis()));
         } else {
             sCache.remove(key);
+            fresh = null;
         }
         return fresh;
     }
