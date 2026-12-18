@@ -10,6 +10,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.location.LocationManager;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -43,13 +45,19 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.marsrut.studio.AppIcon;
+import com.marsrut.studio.JoystickUi;
 import com.marsrut.studio.MainActivity;
+import com.marsrut.studio.TextSize;
+import com.marsrut.studio.ThemePalette;
+import com.marsrut.studio.UiKit;
 import com.marsrut.studio.engine.GeoMath;
 import com.marsrut.studio.ipc.PrefsStore;
 import com.marsrut.studio.ipc.RootHelper;
@@ -133,25 +141,25 @@ public class SimForegroundService extends Service implements SensorEventListener
     private WindowManager wm;
     private View joystickRoot;
     private View joystickExpandedPanel;
-    private TextView joystickBubbleView;
+    private View joystickBubbleView;
     private WindowManager.LayoutParams joystickLp;
     private RockerView stickView;
     private TextView joySpeedTopBadge;
-    private TextView joyLockBarBtn;
-    private TextView joyGearBtn;
+    private LinearLayout joyLockBarBtn;
+    private View joyGearBtn;
     private ValueAnimator stickReturnAnim;
     private boolean joyMinimized = false;
 
-    // Floating Rocker Popup Menu
-    private View joyPopupRoot;
-    private WindowManager.LayoutParams joyPopupLp;
+    // Settings panel lives INSIDE the joystick overlay (no second floating window).
+    private LinearLayout joySettingsCard;
     private LinearLayout joyPopupSettingsPage;
     private LinearLayout joyPopupSwitchPage;
     private LinearLayout joySwitchListContainer;
     private TextView popDirVal, popSpeedVal;
     private SeekBar popSpeedSeek;
-    private Switch popFixedSwitch, popStepSwitch, popGpsSigSwitch, popMockSwitch;
+    private JoystickUi.JoyToggle popFixedSwitch, popStepSwitch, popGpsSigSwitch, popMockSwitch;
     private TextView popFreqVal;
+    private ThemePalette joyPalette;
 
     private float joyNormX = 0f;
     private float joyNormY = 0f;
@@ -205,9 +213,10 @@ public class SimForegroundService extends Service implements SensorEventListener
                 stepSimulation();
             } catch (Throwable ignored) {}
             if (sLiveState.active || sJoystickVisible) {
-                long delay = (sRoutePlaying && !sRoutePaused) || (sJoystickVisible && Math.hypot(joyNormX, joyNormY) > 0.08f)
-                        ? TICK_MS
-                        : Math.max(TICK_MS, Math.min(500L, prefs != null ? prefs.getUpdateIntervalMs() : 250L));
+                // Follow the user's GPS update frequency (down to 20ms) while spoofing.
+                // With only the joystick shown, idle ticks stay relaxed until the stick moves.
+                long interval = Math.max(20L, Math.min(5000L, prefs != null ? prefs.getUpdateIntervalMs() : 250L));
+                long delay = sLiveState.active ? interval : Math.max(100L, interval);
                 handler.postDelayed(this, delay);
             }
         }
@@ -414,11 +423,10 @@ public class SimForegroundService extends Service implements SensorEventListener
                 }
             } else {
                 showJoystickOverlay();
-                if (!sLiveState.active) {
-                    sLiveState.active = true;
-                    ensureFallbackReadyIfNeeded();
-                    pushNow(true);
-                }
+                // Showing the joystick must not start spoofing. Seed the start point from the
+                // real fix; the simulation starts only when the stick is actually moved (or
+                // the user toggles "Simulyasiya" in the settings panel).
+                if (!sLiveState.active) seedJoystickStartFromRealLocation();
                 restartTicker();
             }
         } else if (ACTION_HIDE_JOYSTICK.equals(action)) {
@@ -564,6 +572,30 @@ public class SimForegroundService extends Service implements SensorEventListener
         }
     }
 
+    /** Remembers the real fix so joystick movement starts from the device's actual position. */
+    private void seedJoystickStartFromRealLocation() {
+        if (sLiveState.active) return;
+        try {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return;
+            Location best = null;
+            for (String prov : new String[]{"gps", "network", "fused", "passive"}) {
+                try {
+                    Location l = lm.getLastKnownLocation(prov);
+                    if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+                } catch (Throwable ignored) {}
+            }
+            if (best != null) {
+                sLiveState.lat = best.getLatitude();
+                sLiveState.lon = best.getLongitude();
+                if (best.hasAltitude()) sLiveState.alt = best.getAltitude();
+                if (best.hasAccuracy()) sLiveState.accuracy = best.getAccuracy();
+                sLiveState.speed = 0f;
+                prefs.saveState(sLiveState.copy());
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void restartTicker() {
         if (sLiveState.active || sJoystickVisible) acquireWakeLock();
         lastTickElapsedMs = SystemClock.elapsedRealtime();
@@ -572,20 +604,30 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void stepSimulation() {
-        if (!sLiveState.active) {
+        float stickMag = (float) Math.hypot(joyNormX, joyNormY);
+        boolean joystickDriving = sJoystickVisible && stickMag > 0.08f;
+        if (!sLiveState.active && !joystickDriving) {
             if (joySpeedTopBadge != null) joySpeedTopBadge.setText("0 m/s");
             return;
         }
 
         long nowEl = SystemClock.elapsedRealtime();
         double dtSec = (lastTickElapsedMs > 0L)
-                ? Math.max(0.05, Math.min(0.6, (nowEl - lastTickElapsedMs) / 1000.0))
+                ? Math.max(0.01, Math.min(0.6, (nowEl - lastTickElapsedMs) / 1000.0))
                 : (TICK_MS / 1000.0);
         lastTickElapsedMs = nowEl;
         boolean moved = false;
 
-        float mag = (float) Math.hypot(joyNormX, joyNormY);
-        if (sJoystickVisible && mag > 0.08f) {
+        float mag = stickMag;
+        if (joystickDriving) {
+            // Joystick does not start the simulation on its own when it is shown. The first
+            // real stick movement turns it on, starting from the real (or last simulated) fix.
+            if (!sLiveState.active) {
+                seedJoystickStartFromRealLocation();
+                sLiveState.active = true;
+                ensureFallbackReadyIfNeeded();
+                pushNow(true);
+            }
             float rockerMaxMs = prefs.getRockerSpeedMs();
             float speedMs = rockerMaxMs * Math.min(1.0f, mag);
             double distM = speedMs * dtSec;
@@ -942,6 +984,11 @@ public class SimForegroundService extends Service implements SensorEventListener
 
     private void dispatchStateToBackendAsync(final boolean savePrefs) {
         if (savePrefs) pendingSavePrefs = true;
+        // Always carry the current GPS update interval (down to 20ms) into the hook backend,
+        // whichever settings sheet changed it.
+        if (prefs != null) {
+            sLiveState.updateIntervalMs = prefs.getUpdateIntervalMs();
+        }
         final SimState snap = sLiveState.copy();
         if (pushHandler == null) return;
         pushHandler.removeCallbacksAndMessages(null);
@@ -1044,6 +1091,8 @@ public class SimForegroundService extends Service implements SensorEventListener
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) return;
         joyMinimized = false;
         registerOrientationIfNeeded();
+        joyPalette = JoystickUi.INSTANCE.palette(prefs != null && !prefs.isThemeDark() ? "light" : "dark");
+        final ThemePalette p = joyPalette;
 
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -1053,46 +1102,31 @@ public class SimForegroundService extends Service implements SensorEventListener
         expanded.setOrientation(LinearLayout.VERTICAL);
         expanded.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        joySpeedTopBadge = new TextView(this);
-        joySpeedTopBadge.setText("0 m/s");
-        joySpeedTopBadge.setTextColor(0xFFFFFFFF);
-        joySpeedTopBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        joySpeedTopBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        joySpeedTopBadge.setGravity(Gravity.CENTER);
-        joySpeedTopBadge.setPadding(dp(10), dp(3), dp(10), dp(3));
-        joySpeedTopBadge.setBackground(pillBox(0xCC0F172A, 10, 0x5510B981));
+        joySpeedTopBadge = JoystickUi.INSTANCE.badge(this, "0 m/s", p.getAccentSoft(), p.getAccent());
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         spLp.bottomMargin = dp(4);
         expanded.addView(joySpeedTopBadge, spLp);
 
-        stickView = new RockerView(this);
+        stickView = new RockerView(this, p);
         expanded.addView(stickView, new LinearLayout.LayoutParams(dp(146), dp(146)));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
-        bar.setPadding(dp(8), dp(4), dp(8), dp(4));
-        bar.setBackground(pillBox(0xEB0F172A, 16, 0x5510B981));
+        bar.setPadding(dp(6), dp(5), dp(6), dp(5));
+        bar.setBackground(JoystickUi.INSTANCE.roundBox(this, p.getCardElevated(), 16f, p.getBorder(), 1f));
 
-        TextView dragHandle = new TextView(this);
-        dragHandle.setText("✥");
-        dragHandle.setTextColor(0xFF10B981);
-        dragHandle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        dragHandle.setGravity(Gravity.CENTER);
-        dragHandle.setPadding(dp(8), dp(3), dp(8), dp(3));
+        View dragHandle = JoystickUi.INSTANCE.iconButton(this, p, AppIcon.MENU, 30f,
+                p.getSurface(), p.getAccent(), p.getBorder(), () -> {});
         attachDragTouch(dragHandle);
         bar.addView(dragHandle);
 
-        joyLockBarBtn = new TextView(this);
-        joyLockBarBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        joyLockBarBtn.setTypeface(null, Typeface.BOLD);
-        joyLockBarBtn.setGravity(Gravity.CENTER);
-        joyLockBarBtn.setPadding(dp(8), dp(3), dp(8), dp(3));
-        joyLockBarBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            setJoystickLocked(!joyDirLocked);
-        });
+        joyLockBarBtn = JoystickUi.INSTANCE.chip(this, p, "Sərbəst", null,
+                p.getSurface(), p.getText(), p.getBorder(), () -> {
+                    joyLockBarBtn.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    setJoystickLocked(!joyDirLocked);
+                });
         updateJoystickLockUi();
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1100,42 +1134,34 @@ public class SimForegroundService extends Service implements SensorEventListener
         lockLp.rightMargin = dp(4);
         bar.addView(joyLockBarBtn, lockLp);
 
-        joyGearBtn = new TextView(this);
-        joyGearBtn.setText("⚙");
-        joyGearBtn.setTextColor(0xFF10B981);
-        joyGearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        joyGearBtn.setGravity(Gravity.CENTER);
-        joyGearBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
-        joyGearBtn.setOnClickListener(v -> togglePopupCard());
+        joyGearBtn = JoystickUi.INSTANCE.iconButton(this, p, AppIcon.TOOLS, 30f,
+                p.getAccentSoft(), p.getAccent(), p.getAccent(), this::toggleJoySettings);
         bar.addView(joyGearBtn);
 
-        TextView minBtn = new TextView(this);
-        minBtn.setText("—");
-        minBtn.setTextColor(0xFF94A3B8);
-        minBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        minBtn.setTypeface(null, Typeface.BOLD);
-        minBtn.setGravity(Gravity.CENTER);
-        minBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
-        minBtn.setOnClickListener(v -> setJoystickMinimized(true));
-        bar.addView(minBtn);
+        bar.addView(JoystickUi.INSTANCE.iconButton(this, p, AppIcon.CHEVRON_DOWN, 30f,
+                p.getSurface(), p.getTextMuted(), p.getBorder(), () -> setJoystickMinimized(true)));
 
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.topMargin = dp(4);
         expanded.addView(bar, barLp);
 
+        // The parameters/settings card is part of this same overlay window.
+        joySettingsCard = buildJoySettingsCard();
+        joySettingsCard.setVisibility(View.GONE);
+        expanded.addView(joySettingsCard);
+
         joystickExpandedPanel = expanded;
         container.addView(expanded);
 
-        joystickBubbleView = new TextView(this);
-        joystickBubbleView.setText("⊕");
-        joystickBubbleView.setTextColor(0xFFFFFFFF);
-        joystickBubbleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        joystickBubbleView.setTypeface(null, Typeface.BOLD);
-        joystickBubbleView.setGravity(Gravity.CENTER);
-        joystickBubbleView.setBackground(pillBox(0xEE10B981, 24, 0xFFFFFFFF));
-        joystickBubbleView.setVisibility(View.GONE);
-        attachBubbleDragAndTap(joystickBubbleView);
+        FrameLayout bubble = new FrameLayout(this);
+        bubble.setBackground(JoystickUi.INSTANCE.roundBox(this, p.getAccent(), 23f, p.getBorder(), 1f));
+        android.widget.ImageView bubbleIcon = new android.widget.ImageView(this);
+        bubbleIcon.setImageDrawable(JoystickUi.INSTANCE.icon(AppIcon.PLUS, UiKit.WHITE, 2.4f));
+        bubble.addView(bubbleIcon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        bubble.setVisibility(View.GONE);
+        attachBubbleDragAndTap(bubble);
+        joystickBubbleView = bubble;
         container.addView(joystickBubbleView, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         int type = Build.VERSION.SDK_INT >= 26
@@ -1176,24 +1202,51 @@ public class SimForegroundService extends Service implements SensorEventListener
         joyNormX = 0f;
         joyNormY = 0f;
         sJoystickVisible = false;
+        joySettingsCard = null;
+        joyPopupSettingsPage = null;
+        joyPopupSwitchPage = null;
+        joySwitchListContainer = null;
+        popDirVal = null;
+        popSpeedVal = null;
+        popSpeedSeek = null;
+        popFixedSwitch = null;
+        popStepSwitch = null;
+        popGpsSigSwitch = null;
+        popMockSwitch = null;
+        popFreqVal = null;
+        joyLockBarBtn = null;
+        joyGearBtn = null;
+        joystickExpandedPanel = null;
+        joystickBubbleView = null;
         broadcastState();
     }
 
-    private void togglePopupCard() {
-        if (joyPopupRoot != null) {
+    /** Gear button: expands/collapses the settings panel INSIDE the joystick window. */
+    private void toggleJoySettings() {
+        if (joySettingsCard == null) return;
+        if (joySettingsCard.getVisibility() == View.VISIBLE) {
             dismissPopupCard();
             return;
         }
-        int bgCol = 0xF5111827;
-        int txtCol = 0xFFF1F5F9;
-        int subCol = 0xFF94A3B8;
-        int accent = 0xFF10B981;
-        int divCol = 0x33475569;
+        joyPopupSettingsPage.setVisibility(View.VISIBLE);
+        joyPopupSwitchPage.setVisibility(View.GONE);
+        joySettingsCard.setVisibility(View.VISIBLE);
+        if (joystickRoot != null && joystickLp != null && wm != null) {
+            try { wm.updateViewLayout(joystickRoot, joystickLp); } catch (Throwable ignored) {}
+        }
+        syncPopupControls();
+    }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(pillBox(bgCol, 14, 0x5510B981));
-        root.setPadding(dp(12), dp(10), dp(12), dp(10));
+    private LinearLayout buildJoySettingsCard() {
+        final ThemePalette p = joyPalette;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(JoystickUi.INSTANCE.roundBox(this, p.getCard(), 14f, p.getBorder(), 1.2f));
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+        TextView title = JoystickUi.INSTANCE.text(this, "Joystick Parametrləri", TextSize.TITLE, p.getText(), true);
+        title.setPadding(dp(2), 0, 0, dp(6));
+        card.addView(title);
 
         joyPopupSettingsPage = new LinearLayout(this);
         joyPopupSettingsPage.setOrientation(LinearLayout.VERTICAL);
@@ -1202,124 +1255,89 @@ public class SimForegroundService extends Service implements SensorEventListener
         dirRow.setOrientation(LinearLayout.HORIZONTAL);
         dirRow.setGravity(Gravity.CENTER_VERTICAL);
         dirRow.setPadding(0, dp(4), 0, dp(6));
-        dirRow.addView(makePopLabel("İstiqamət", txtCol), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        popDirVal = new TextView(this);
-        popDirVal.setTextColor(accent);
-        popDirVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        popDirVal.setTypeface(null, Typeface.BOLD);
+        dirRow.addView(makePopLabel("İstiqamət"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        popDirVal = JoystickUi.INSTANCE.text(this, "", TextSize.SMALL, p.getAccent(), true);
         dirRow.addView(popDirVal);
         dirRow.setOnClickListener(v -> {
             prefs.setRockerDirMode(prefs.getRockerDirMode() == 0 ? 1 : 0);
             syncPopupControls();
         });
         joyPopupSettingsPage.addView(dirRow);
-        addDivider(joyPopupSettingsPage, divCol);
+        addDivider(joyPopupSettingsPage);
 
         LinearLayout spRow = new LinearLayout(this);
         spRow.setOrientation(LinearLayout.HORIZONTAL);
         spRow.setGravity(Gravity.CENTER_VERTICAL);
         spRow.setPadding(0, dp(6), 0, dp(2));
-        spRow.addView(makePopLabel("Sürət", txtCol), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView spMinus = makeTinyStepBtn("−", accent);
-        TextView spPlus = makeTinyStepBtn("+", accent);
-        popSpeedVal = new TextView(this);
-        popSpeedVal.setTextColor(accent);
-        popSpeedVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        popSpeedVal.setTypeface(null, Typeface.BOLD);
+        spRow.addView(makePopLabel("Sürət"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout spMinus = JoystickUi.INSTANCE.chip(this, p, "−", null, p.getCardElevated(), p.getAccent(), p.getBorder(),
+                () -> setRockerSpeedMs(Math.max(0.5f, prefs.getRockerSpeedMs() - 1f)));
+        LinearLayout spPlus = JoystickUi.INSTANCE.chip(this, p, "+", null, p.getCardElevated(), p.getAccent(), p.getBorder(),
+                () -> setRockerSpeedMs(Math.min(120f, prefs.getRockerSpeedMs() + 1f)));
+        popSpeedVal = JoystickUi.INSTANCE.text(this, "", TextSize.SMALL, p.getAccent(), true);
         popSpeedVal.setPadding(dp(6), 0, dp(6), 0);
-
-        spMinus.setOnClickListener(v -> setRockerSpeedMs(Math.max(1f, prefs.getRockerSpeedMs() - 1f)));
-        spPlus.setOnClickListener(v -> setRockerSpeedMs(Math.min(120f, prefs.getRockerSpeedMs() + 1f)));
         spRow.addView(spMinus);
         spRow.addView(popSpeedVal);
         spRow.addView(spPlus);
         joyPopupSettingsPage.addView(spRow);
 
-        popSpeedSeek = new SeekBar(this);
-        popSpeedSeek.setMax(99);
-        popSpeedSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                if (fromUser) setRockerSpeedMs(p + 1f);
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {}
-        });
+        popSpeedSeek = JoystickUi.INSTANCE.slider(this, p, 1, 100,
+                Math.round(prefs.getRockerSpeedMs()), v -> setRockerSpeedMs(v));
         joyPopupSettingsPage.addView(popSpeedSeek);
 
         LinearLayout presetsRow = new LinearLayout(this);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
-        presetsRow.setPadding(0, dp(2), 0, dp(6));
+        presetsRow.setPadding(0, dp(4), 0, dp(4));
         float[] presetVals = {1.5f, 3.0f, 8.0f, 15.0f, 50.0f};
-        String[] presetLabels = {"1.5", "3 m/s", "8 m/s", "15", "50"};
+        String[] presetLabels = {"1.5", "3", "8", "15", "50"};
         for (int idx = 0; idx < presetVals.length; idx++) {
             final float pv = presetVals[idx];
-            TextView pBtn = new TextView(this);
-            pBtn.setText(presetLabels[idx]);
-            pBtn.setTextColor(txtCol);
-            pBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            pBtn.setGravity(Gravity.CENTER);
-            pBtn.setPadding(dp(2), dp(5), dp(2), dp(5));
-            pBtn.setBackground(pillBox(0xFF1E293B, 8, 0));
-            pBtn.setOnClickListener(v -> setRockerSpeedMs(pv));
+            LinearLayout pBtn = JoystickUi.INSTANCE.chip(this, p, presetLabels[idx], null,
+                    p.getCardElevated(), p.getText(), p.getBorder(), () -> setRockerSpeedMs(pv));
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (idx > 0) plp.leftMargin = dp(4);
             presetsRow.addView(pBtn, plp);
         }
         joyPopupSettingsPage.addView(presetsRow);
-        addDivider(joyPopupSettingsPage, divCol);
+        addDivider(joyPopupSettingsPage);
 
-        popFixedSwitch = addPopSwitchRow(joyPopupSettingsPage, "Sabit Joystick (Kilid)", txtCol, (b, checked) -> {
-            setJoystickLocked(checked);
-        });
-        addDivider(joyPopupSettingsPage, divCol);
+        popFixedSwitch = addPopToggleRow(joyPopupSettingsPage, AppIcon.SHIELD,
+                "İstiqaməti kilidlə", "Sabit Joystick", joyDirLocked,
+                this::setJoystickLocked);
+        addDivider(joyPopupSettingsPage);
 
-        LinearLayout stepWrap = new LinearLayout(this);
-        stepWrap.setOrientation(LinearLayout.HORIZONTAL);
-        stepWrap.setGravity(Gravity.CENTER_VERTICAL);
-        stepWrap.setPadding(0, dp(4), 0, dp(4));
-        popStepSwitch = new Switch(this);
-        popStepSwitch.setText("Addım Simulyasiyası");
-        popStepSwitch.setTextColor(txtCol);
-        popStepSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        popStepSwitch.setOnCheckedChangeListener((b, c) -> {
-            sLiveState.stepEnabled = c;
-            prefs.saveState(sLiveState);
-            SystemBridge.pushState(sLiveState);
-        });
-        stepWrap.addView(popStepSwitch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        popFreqVal = new TextView(this);
-        popFreqVal.setTextColor(accent);
-        popFreqVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        popFreqVal.setPadding(dp(6), dp(2), dp(4), dp(2));
+        popStepSwitch = addPopToggleRow(joyPopupSettingsPage, AppIcon.FOOT,
+                "Addım simulyasiyası", "", sLiveState.stepEnabled, c -> {
+                    sLiveState.stepEnabled = c;
+                    prefs.saveState(sLiveState);
+                    SystemBridge.pushState(sLiveState);
+                });
+        popFreqVal = JoystickUi.INSTANCE.text(this, "", TextSize.CAPTION, p.getAccent(), true);
+        popFreqVal.setPadding(dp(12), 0, dp(2), dp(4));
         popFreqVal.setOnClickListener(v -> {
             sLiveState.stepStrideHz = sLiveState.stepStrideHz >= 4.0f ? 1.5f : sLiveState.stepStrideHz + 0.5f;
             prefs.saveState(sLiveState);
             syncPopupControls();
         });
-        stepWrap.addView(popFreqVal);
-        joyPopupSettingsPage.addView(stepWrap);
-        addDivider(joyPopupSettingsPage, divCol);
+        joyPopupSettingsPage.addView(popFreqVal);
+        addDivider(joyPopupSettingsPage);
 
-        popGpsSigSwitch = addPopSwitchRow(joyPopupSettingsPage, "GPS Siqnalı (ROOT)", txtCol, (b, c) -> prefs.setMockGpsSignal(c));
-        addDivider(joyPopupSettingsPage, divCol);
+        popGpsSigSwitch = addPopToggleRow(joyPopupSettingsPage, AppIcon.GPS,
+                "GPS siqnalı (ROOT)", "", prefs.isMockGpsSignal(), c -> prefs.setMockGpsSignal(c));
+        addDivider(joyPopupSettingsPage);
 
         LinearLayout swLocRow = new LinearLayout(this);
         swLocRow.setOrientation(LinearLayout.HORIZONTAL);
         swLocRow.setGravity(Gravity.CENTER_VERTICAL);
         swLocRow.setPadding(0, dp(8), 0, dp(8));
-        swLocRow.addView(makePopLabel("Saxlanan Məkanlar", txtCol), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView arrow = new TextView(this);
-        arrow.setText("▸");
-        arrow.setTextColor(accent);
-        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        swLocRow.addView(arrow);
+        swLocRow.addView(makePopLabel("Saxlanan Məkanlar"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        swLocRow.addView(JoystickUi.INSTANCE.iconButton(this, p, AppIcon.CHEVRON_RIGHT, 26f,
+                p.getAccentSoft(), p.getAccent(), 0, this::openPopupSwitchList));
         swLocRow.setOnClickListener(v -> openPopupSwitchList());
         joyPopupSettingsPage.addView(swLocRow);
-        addDivider(joyPopupSettingsPage, divCol);
+        addDivider(joyPopupSettingsPage);
 
-        TextView saveLocRow = makePopLabel("İndiki Məkanı Saxla", txtCol);
+        TextView saveLocRow = makePopLabel("İndiki Məkanı Saxla");
         saveLocRow.setPadding(0, dp(8), 0, dp(8));
         saveLocRow.setOnClickListener(v -> {
             SimState.GeoPoint gp = new SimState.GeoPoint(
@@ -1330,49 +1348,37 @@ public class SimForegroundService extends Service implements SensorEventListener
             Toast.makeText(this, "Tarixçəyə saxlandı", Toast.LENGTH_SHORT).show();
         });
         joyPopupSettingsPage.addView(saveLocRow);
-        addDivider(joyPopupSettingsPage, divCol);
+        addDivider(joyPopupSettingsPage);
 
+        popMockSwitch = addPopToggleRow(joyPopupSettingsPage, AppIcon.PLAY,
+                "Simulyasiya", "Saxta konumu aç / bağla", sLiveState.active, c -> {
+                    if (sLiveState.active != c) {
+                        sLiveState.active = c;
+                        if (!c) {
+                            sRoutePlaying = false;
+                            curRouteSpeedMs = 0f;
+                            sLiveState.speed = 0f;
+                        } else {
+                            ensureFallbackReadyIfNeeded();
+                        }
+                        pushNow(true);
+                    }
+                });
         LinearLayout botRow = new LinearLayout(this);
         botRow.setOrientation(LinearLayout.HORIZONTAL);
         botRow.setGravity(Gravity.CENTER_VERTICAL);
-        botRow.setPadding(0, dp(6), 0, dp(2));
-
-        popMockSwitch = new Switch(this);
-        popMockSwitch.setText("Simulyasiya");
-        popMockSwitch.setTextColor(accent);
-        popMockSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        popMockSwitch.setOnCheckedChangeListener((b, c) -> {
-            if (sLiveState.active != c) {
-                sLiveState.active = c;
-                if (!c) {
-                    sRoutePlaying = false;
-                    curRouteSpeedMs = 0f;
-                    sLiveState.speed = 0f;
-                } else {
-                    ensureFallbackReadyIfNeeded();
-                }
-                pushNow(true);
-            }
-        });
-        botRow.addView(popMockSwitch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView exitBtn = new TextView(this);
-        exitBtn.setText("Çıxış");
-        exitBtn.setTextColor(0xFFEF4444);
-        exitBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        exitBtn.setTypeface(null, Typeface.BOLD);
-        exitBtn.setPadding(dp(12), dp(4), dp(4), dp(4));
-        exitBtn.setOnClickListener(v -> {
-            hideJoystickOverlay();
-            if (!sLiveState.active) {
-                stopForeground(true);
-                stopSelf();
-            }
-        });
-        botRow.addView(exitBtn);
+        botRow.setPadding(0, dp(8), 0, dp(2));
+        botRow.addView(JoystickUi.INSTANCE.chip(this, p, "Çıxış", AppIcon.CLOSE,
+                p.getDangerSoft(), p.getDanger(), p.getDanger(), () -> {
+                    hideJoystickOverlay();
+                    if (!sLiveState.active) {
+                        stopForeground(true);
+                        stopSelf();
+                    }
+                }));
         joyPopupSettingsPage.addView(botRow);
 
-        root.addView(joyPopupSettingsPage);
+        card.addView(joyPopupSettingsPage);
 
         joyPopupSwitchPage = new LinearLayout(this);
         joyPopupSwitchPage.setOrientation(LinearLayout.VERTICAL);
@@ -1382,30 +1388,15 @@ public class SimForegroundService extends Service implements SensorEventListener
         swHdr.setOrientation(LinearLayout.HORIZONTAL);
         swHdr.setGravity(Gravity.CENTER_VERTICAL);
         swHdr.setPadding(0, dp(2), 0, dp(6));
-
-        TextView backSw = new TextView(this);
-        backSw.setText("‹ Geri");
-        backSw.setTextColor(accent);
-        backSw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        backSw.setTypeface(null, Typeface.BOLD);
-        backSw.setPadding(dp(2), dp(4), dp(10), dp(4));
-        backSw.setOnClickListener(v -> {
-            joyPopupSwitchPage.setVisibility(View.GONE);
-            joyPopupSettingsPage.setVisibility(View.VISIBLE);
-        });
-        swHdr.addView(backSw);
-
-        TextView swTitle = makePopLabel("Saxlanan Məkanlar", txtCol);
-        swTitle.setTypeface(null, Typeface.BOLD);
+        swHdr.addView(JoystickUi.INSTANCE.chip(this, p, "Geri", AppIcon.BACK,
+                p.getCardElevated(), p.getAccent(), p.getBorder(), () -> {
+                    joyPopupSwitchPage.setVisibility(View.GONE);
+                    joyPopupSettingsPage.setVisibility(View.VISIBLE);
+                }));
+        TextView swTitle = JoystickUi.INSTANCE.text(this, "Saxlanan Məkanlar", TextSize.BODY, p.getText(), true);
         swHdr.addView(swTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView closeSw = new TextView(this);
-        closeSw.setText("✕");
-        closeSw.setTextColor(subCol);
-        closeSw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        closeSw.setPadding(dp(8), dp(2), dp(4), dp(2));
-        closeSw.setOnClickListener(v -> dismissPopupCard());
-        swHdr.addView(closeSw);
+        swHdr.addView(JoystickUi.INSTANCE.iconButton(this, p, AppIcon.CLOSE, 28f,
+                p.getCardElevated(), p.getTextMuted(), p.getBorder(), this::dismissPopupCard));
         joyPopupSwitchPage.addView(swHdr);
 
         ScrollView swScroll = new ScrollView(this);
@@ -1415,57 +1406,31 @@ public class SimForegroundService extends Service implements SensorEventListener
         joyPopupSwitchPage.addView(swScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
 
-        root.addView(joyPopupSwitchPage);
-
-        int type = Build.VERSION.SDK_INT >= 26
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
-        joyPopupLp = new WindowManager.LayoutParams(
-                dp(264),
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT);
-        joyPopupLp.gravity = Gravity.CENTER;
-
-        joyPopupRoot = root;
-        wm.addView(joyPopupRoot, joyPopupLp);
-        syncPopupControls();
+        card.addView(joyPopupSwitchPage);
+        card.setLayoutParams(new LinearLayout.LayoutParams(dp(264), ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
     }
 
     private void openPopupSwitchList() {
         if (joySwitchListContainer == null) return;
         joySwitchListContainer.removeAllViews();
-        int txtCol = 0xFFF1F5F9;
-        int subCol = 0xFF94A3B8;
+        final ThemePalette p = joyPalette;
 
         List<SimState.GeoPoint> favs = prefs.loadFavorites();
         if (favs.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("Tarixçədə məkan yoxdur");
-            empty.setTextColor(subCol);
+            TextView empty = JoystickUi.INSTANCE.text(this, "Tarixçədə məkan yoxdur", TextSize.SMALL, p.getTextMuted());
             empty.setPadding(dp(8), dp(16), dp(8), dp(16));
             joySwitchListContainer.addView(empty);
         } else {
             for (SimState.GeoPoint gp : favs) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(6), dp(8), dp(6), dp(8));
-
-                TextView t1 = new TextView(this);
-                t1.setText(gp.name.isEmpty() ? "Məkan" : gp.name);
-                t1.setTextColor(txtCol);
-                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                t1.setTypeface(null, Typeface.BOLD);
-                row.addView(t1);
-
-                TextView t2 = new TextView(this);
-                t2.setText(String.format(Locale.US, "%.5f, %.5f", gp.lat, gp.lon));
-                t2.setTextColor(subCol);
-                t2.setTypeface(Typeface.MONOSPACE);
-                t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                row.addView(t2);
-
+                row.setPadding(dp(8), dp(8), dp(8), dp(8));
+                row.setBackground(JoystickUi.INSTANCE.rippleBox(this, p.getCardElevated(), p.getRipple(), 10f, p.getBorder(), 1f));
+                row.addView(JoystickUi.INSTANCE.text(this, gp.name.isEmpty() ? "Məkan" : gp.name,
+                        TextSize.BODY, p.getText(), true));
+                row.addView(JoystickUi.INSTANCE.text(this, String.format(Locale.US, "%.5f, %.5f", gp.lat, gp.lon),
+                        TextSize.CAPTION, p.getTextMuted()));
                 row.setOnClickListener(v -> {
                     sRoutePlaying = false;
                     curRouteSpeedMs = 0f;
@@ -1479,8 +1444,9 @@ public class SimForegroundService extends Service implements SensorEventListener
                     Toast.makeText(this, "Keçildi: " + (gp.name.isEmpty() ? "Nöqtə" : gp.name), Toast.LENGTH_SHORT).show();
                     dismissPopupCard();
                 });
-                joySwitchListContainer.addView(row);
-                addDivider(joySwitchListContainer, 0x33475569);
+                joySwitchListContainer.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                addDivider(joySwitchListContainer);
             }
         }
         joyPopupSettingsPage.setVisibility(View.GONE);
@@ -1488,11 +1454,12 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void dismissPopupCard() {
-        if (joyPopupRoot != null && wm != null) {
-            try {
-                wm.removeView(joyPopupRoot);
-            } catch (Throwable ignored) {}
-            joyPopupRoot = null;
+        if (joySettingsCard == null) return;
+        joyPopupSettingsPage.setVisibility(View.VISIBLE);
+        joyPopupSwitchPage.setVisibility(View.GONE);
+        joySettingsCard.setVisibility(View.GONE);
+        if (joystickRoot != null && joystickLp != null && wm != null) {
+            try { wm.updateViewLayout(joystickRoot, joystickLp); } catch (Throwable ignored) {}
         }
     }
 
@@ -1502,7 +1469,7 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void syncPopupControls() {
-        if (joyPopupRoot == null) return;
+        if (joySettingsCard == null) return;
         float sp = prefs.getRockerSpeedMs();
         if (popDirVal != null) {
             popDirVal.setText(prefs.getRockerDirMode() == 0 ? "Cihaza görə" : "Şimala görə");
@@ -1511,8 +1478,8 @@ public class SimForegroundService extends Service implements SensorEventListener
             popSpeedVal.setText(String.format(Locale.US, "%.1f m/s (%.0f km/s)", sp, sp * 3.6f));
         }
         if (popSpeedSeek != null) {
-            int p = Math.max(0, Math.min(99, Math.round(sp) - 1));
-            if (popSpeedSeek.getProgress() != p) popSpeedSeek.setProgress(p);
+            int pr = Math.max(0, Math.min(99, Math.round(sp) - 1));
+            if (popSpeedSeek.getProgress() != pr) popSpeedSeek.setProgress(pr);
         }
         if (popFixedSwitch != null && popFixedSwitch.isChecked() != joyDirLocked) {
             popFixedSwitch.setChecked(joyDirLocked);
@@ -1521,7 +1488,7 @@ public class SimForegroundService extends Service implements SensorEventListener
             popStepSwitch.setChecked(sLiveState.stepEnabled);
         }
         if (popFreqVal != null) {
-            popFreqVal.setText(String.format(Locale.US, "%.1f Hz", sLiveState.stepStrideHz));
+            popFreqVal.setText(String.format(Locale.US, "Addım tezliyi: %.1f Hz (dəyiş)", sLiveState.stepStrideHz));
         }
         if (popGpsSigSwitch != null && popGpsSigSwitch.isChecked() != prefs.isMockGpsSignal()) {
             popGpsSigSwitch.setChecked(prefs.isMockGpsSignal());
@@ -1531,40 +1498,21 @@ public class SimForegroundService extends Service implements SensorEventListener
         }
     }
 
-    private Switch addPopSwitchRow(LinearLayout parent, String label, int txtCol,
-                                   android.widget.CompoundButton.OnCheckedChangeListener listener) {
-        Switch sw = new Switch(this);
-        sw.setText(label);
-        sw.setTextColor(txtCol);
-        sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sw.setPadding(0, dp(5), 0, dp(5));
-        sw.setOnCheckedChangeListener(listener);
-        parent.addView(sw);
-        return sw;
+    private JoystickUi.JoyToggle addPopToggleRow(LinearLayout parent, AppIcon icon, String title,
+                                                  String subtitle, boolean checked,
+                                                  JoystickUi.BoolAction listener) {
+        JoystickUi.JoyToggle toggle = JoystickUi.INSTANCE.toggleRow(this, joyPalette, icon, title, subtitle, checked, listener);
+        parent.addView(toggle.getRow(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return toggle;
     }
 
-    private TextView makePopLabel(String txt, int col) {
-        TextView tv = new TextView(this);
-        tv.setText(txt);
-        tv.setTextColor(col);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        return tv;
+    private TextView makePopLabel(String txt) {
+        return JoystickUi.INSTANCE.text(this, txt, TextSize.BODY, joyPalette.getText());
     }
 
-    private TextView makeTinyStepBtn(String txt, int col) {
-        TextView tv = new TextView(this);
-        tv.setText(txt);
-        tv.setTextColor(col);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setPadding(dp(8), dp(2), dp(8), dp(2));
-        tv.setBackground(pillBox(0x2210B981, 8, 0));
-        return tv;
-    }
-
-    private void addDivider(LinearLayout parent, int color) {
-        View v = new View(this);
-        v.setBackgroundColor(color);
+    private void addDivider(LinearLayout parent) {
+        View v = JoystickUi.INSTANCE.divider(this, joyPalette);
         parent.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
     }
 
@@ -1639,16 +1587,15 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void updateJoystickLockUi() {
-        if (joyLockBarBtn == null) return;
-        if (joyDirLocked) {
-            joyLockBarBtn.setText("KİLİD");
-            joyLockBarBtn.setTextColor(0xFF38BDF8);
-            joyLockBarBtn.setBackground(pillBox(0xFF13334B, 10, 0xCC38BDF8));
-        } else {
-            joyLockBarBtn.setText("Sərbəst");
-            joyLockBarBtn.setTextColor(0xFFCBD5E1);
-            joyLockBarBtn.setBackground(pillBox(0xFF1E293B, 10, 0x4494A3B8));
+        if (joyLockBarBtn == null || joyPalette == null) return;
+        TextView label = (TextView) joyLockBarBtn.getChildAt(0);
+        if (label != null) {
+            label.setText(joyDirLocked ? "KİLİD" : "Sərbəst");
+            label.setTextColor(joyDirLocked ? joyPalette.getInfo() : joyPalette.getText());
         }
+        joyLockBarBtn.setBackground(JoystickUi.INSTANCE.roundBox(this,
+                joyDirLocked ? joyPalette.getInfoSoft() : joyPalette.getCardElevated(),
+                10f, joyDirLocked ? joyPalette.getInfo() : joyPalette.getBorder(), 1f));
     }
 
     private void springReturnStickToCenter() {
@@ -1680,20 +1627,22 @@ public class SimForegroundService extends Service implements SensorEventListener
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final ThemePalette p;
 
-        RockerView(Context ctx) {
+        RockerView(Context ctx, ThemePalette palette) {
             super(ctx);
-            fillPaint.setColor(0x990F172A);
+            p = palette;
+            fillPaint.setColor(p.getCardElevated());
             fillPaint.setStyle(Paint.Style.FILL);
-            ringPaint.setColor(0xCC10B981);
+            ringPaint.setColor(p.getAccent());
             ringPaint.setStyle(Paint.Style.STROKE);
             ringPaint.setStrokeWidth(dp(2));
             knobPaint.setStyle(Paint.Style.FILL);
-            textPaint.setColor(0xFF34D399);
-            textPaint.setTextSize(dp(11));
-            textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            textPaint.setTextAlign(Paint.Align.CENTER);
+            hintPaint.setStyle(Paint.Style.STROKE);
+            hintPaint.setStrokeWidth(dp(2));
+            hintPaint.setStrokeCap(Paint.Cap.ROUND);
+            hintPaint.setColor(p.getTextMuted());
         }
 
         @Override
@@ -1705,17 +1654,24 @@ public class SimForegroundService extends Service implements SensorEventListener
             float travelR = outerR - knobR;
 
             canvas.drawCircle(cx, cy, outerR, fillPaint);
-            ringPaint.setColor(joyDirLocked ? 0xFF38BDF8 : 0xCC10B981);
+            ringPaint.setColor(joyDirLocked ? p.getInfo() : p.getAccent());
             canvas.drawCircle(cx, cy, outerR, ringPaint);
 
-            canvas.drawText("▲", cx, cy - outerR + dp(14), textPaint);
-            canvas.drawText("▼", cx, cy + outerR - dp(6), textPaint);
-            canvas.drawText("◀", cx - outerR + dp(10), cy + dp(4), textPaint);
-            canvas.drawText("▶", cx + outerR - dp(10), cy + dp(4), textPaint);
+            // Direction hints as crisp chevrons, matching the app's vector icon style.
+            float h = dp(5);
+            float gap = dp(12);
+            canvas.drawLine(cx - h, cy - outerR + gap + h, cx, cy - outerR + gap, hintPaint);
+            canvas.drawLine(cx, cy - outerR + gap, cx + h, cy - outerR + gap + h, hintPaint);
+            canvas.drawLine(cx - h, cy + outerR - gap - h, cx, cy + outerR - gap, hintPaint);
+            canvas.drawLine(cx, cy + outerR - gap, cx + h, cy + outerR - gap - h, hintPaint);
+            canvas.drawLine(cx - outerR + gap + h, cy - h, cx - outerR + gap, cy, hintPaint);
+            canvas.drawLine(cx - outerR + gap, cy, cx - outerR + gap + h, cy + h, hintPaint);
+            canvas.drawLine(cx + outerR - gap - h, cy - h, cx + outerR - gap, cy, hintPaint);
+            canvas.drawLine(cx + outerR - gap, cy, cx + outerR - gap - h, cy + h, hintPaint);
 
             float kx = cx + joyNormX * travelR;
             float ky = cy + joyNormY * travelR;
-            knobPaint.setColor(joyDirLocked ? 0xFF38BDF8 : 0xFF10B981);
+            knobPaint.setColor(joyDirLocked ? p.getInfo() : p.getAccent());
             canvas.drawCircle(kx, ky, knobR, knobPaint);
         }
 

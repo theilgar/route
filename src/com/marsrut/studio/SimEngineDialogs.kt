@@ -744,7 +744,7 @@ object SimEngineDialogs {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, UiKit.dp(ctx, 8f), 0, UiKit.dp(ctx, 4f))
         }
-        listOf(100L, 250L, 500L, 1000L).forEachIndexed { idx, ms ->
+        listOf(20L, 50L, 100L, 250L).forEachIndexed { idx, ms ->
             ivRow.addView(
                 UiKit.makeChipButton(ctx, palette, "${ms}ms", null, palette.cardElevated, palette.text, palette.border, 10f, 8f, 6f, 11.5f) {
                     etIv.setText(ms.toString())
@@ -770,7 +770,7 @@ object SimEngineDialogs {
                 val r = (etRadius.text.toString().toFloatOrNull() ?: simState.jitterRadiusMeters).coerceIn(0f, 50f)
                 val acc = (etAcc.text.toString().toFloatOrNull() ?: simState.accuracy).coerceIn(1f, 200f)
                 val alt = etAlt.text.toString().toDoubleOrNull() ?: simState.alt
-                val iv = (etIv.text.toString().toLongOrNull() ?: currentIntervalMs).coerceIn(100L, 5000L)
+                val iv = (etIv.text.toString().toLongOrNull() ?: currentIntervalMs).coerceIn(20L, 5000L)
                 dlg.dismiss()
                 onSave(swJitter.isChecked, r, acc, alt, iv)
             },

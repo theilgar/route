@@ -80,7 +80,13 @@ public final class GmsHooks {
         String[] methods = {
                 "isLocationAvailable",
                 "isLocationPresent",
-                "isLocationUsable"
+                "isLocationUsable",
+                "isGpsPresent",
+                "isGpsUsable",
+                "isNetworkLocationPresent",
+                "isNetworkLocationUsable",
+                "isBlePresent",
+                "isBleUsable"
         };
         for (String clsName : classes) {
             try {
@@ -139,7 +145,8 @@ public final class GmsHooks {
                         if (!sTrackedRegs.isEmpty()) {
                             SimState s = queryFresh("");
                             if (s != null && s.active) {
-                                nextDelay = (s.speed > 0.25f) ? 100L : 180L;
+                                long interval = Math.max(20L, Math.min(1000L, s.updateIntervalMs));
+                                nextDelay = Math.min((s.speed > 0.25f) ? 100L : 180L, interval);
                                 if (s.seq != sLastPushedSeq || s.speed > 0.1f) {
                                     sLastPushedSeq = s.seq;
                                     pushToTrackedGmsRegs(s);

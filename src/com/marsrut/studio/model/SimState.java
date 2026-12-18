@@ -46,6 +46,9 @@ public final class SimState {
 
     public boolean mockSimEnabled = false;
 
+    /** Location push/update period in ms; mirrored from PrefsStore so system_server/GMS tickers match. */
+    public long updateIntervalMs = 250L;
+
     public long seq = 0L;
 
     public SimState() {}
@@ -79,6 +82,7 @@ public final class SimState {
         s.stepTotal = stepTotal;
         s.stepStrideHz = stepStrideHz;
         s.mockSimEnabled = mockSimEnabled;
+        s.updateIntervalMs = updateIntervalMs;
         s.seq = seq;
         return s;
     }
@@ -122,6 +126,7 @@ public final class SimState {
         p.writeFloat(stepStrideHz);
         p.writeLong(seq);
         p.writeInt(mockSimEnabled ? 1 : 0);
+        p.writeLong(updateIntervalMs);
     }
 
     public static SimState readFromParcel(Parcel p) {
@@ -163,6 +168,9 @@ public final class SimState {
         s.seq = p.readLong();
         if (p.dataAvail() >= 4) {
             s.mockSimEnabled = p.readInt() != 0;
+        }
+        if (p.dataAvail() >= 8) {
+            s.updateIntervalMs = p.readLong();
         }
         return s;
     }

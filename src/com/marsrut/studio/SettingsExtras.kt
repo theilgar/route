@@ -43,7 +43,7 @@ internal class SettingsExtras(
             grp.addView(UiKit.makeSettingsRow(
                 ctx, palette, AppIcon.GPS,
                 "GPS Yenilənmə Tezliyi",
-                "Fake Location kimi: hər $ivMs ms-də bir konum yenilənməsi (100 – 5000 ms)",
+                "Fake Location kimi: hər $ivMs ms-də bir konum yenilənməsi (20 – 5000 ms)",
                 "${ivMs}ms", palette.accent
             ) { showUpdateFrequencySheet(palette, prefs, onChanged) })
             grp.addView(UiKit.makeDivider(ctx, palette, 2f))
@@ -93,7 +93,7 @@ internal class SettingsExtras(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8f), 0, dp(4f))
         }
-        listOf(100L, 250L, 500L, 1000L, 2000L).forEachIndexed { idx, ms ->
+        listOf(20L, 50L, 100L, 250L, 500L).forEachIndexed { idx, ms ->
             presets.addView(
                 UiKit.makeChipButton(ctx, palette, "${ms}ms", null, palette.cardElevated, palette.text, palette.border, 10f, 8f, 5f, 11f) {
                     et.setText(ms.toString())
@@ -121,7 +121,7 @@ internal class SettingsExtras(
         )
         btnRow.addView(
             UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
-                val v = (et.text.toString().toLongOrNull() ?: prefs.getUpdateIntervalMs()).coerceIn(100L, 5000L)
+                val v = (et.text.toString().toLongOrNull() ?: prefs.getUpdateIntervalMs()).coerceIn(20L, 5000L)
                 prefs.setUpdateIntervalMs(v)
                 dlg.dismiss()
                 Toast.makeText(ctx, "GPS yenilənmə tezliyi: ${v}ms", Toast.LENGTH_SHORT).show()

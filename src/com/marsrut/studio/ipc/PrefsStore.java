@@ -73,6 +73,7 @@ public final class PrefsStore {
         if (raw == null || raw.isEmpty()) {
             s.lat = Double.longBitsToDouble(prefs.getLong(KEY_LAST_LAT, Double.doubleToRawLongBits(40.409264)));
             s.lon = Double.longBitsToDouble(prefs.getLong(KEY_LAST_LON, Double.doubleToRawLongBits(49.867092)));
+            s.updateIntervalMs = getUpdateIntervalMs();
             return s;
         }
         try {
@@ -110,6 +111,7 @@ public final class PrefsStore {
             s.stepTotal = o.optLong("stepTotal", 0L);
             s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
             s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
+            s.updateIntervalMs = o.optLong("updateIntervalMs", getUpdateIntervalMs());
         } catch (Throwable ignored) {}
         return s;
     }
@@ -146,6 +148,7 @@ public final class PrefsStore {
             o.put("stepTotal", s.stepTotal);
             o.put("stepStrideHz", s.stepStrideHz);
             o.put("mockSimEnabled", s.mockSimEnabled);
+            o.put("updateIntervalMs", s.updateIntervalMs);
             return o.toString();
         } catch (Throwable ignored) {
             return "{}";
@@ -182,7 +185,7 @@ public final class PrefsStore {
         prefs.edit().putString(KEY_RUN_MODE, norm).apply();
     }
     public long getUpdateIntervalMs() { return prefs.getLong(KEY_UPDATE_INTERVAL_MS, 250L); }
-    public void setUpdateIntervalMs(long v) { prefs.edit().putLong(KEY_UPDATE_INTERVAL_MS, Math.max(100L, Math.min(5000L, v))).apply(); }
+    public void setUpdateIntervalMs(long v) { prefs.edit().putLong(KEY_UPDATE_INTERVAL_MS, Math.max(20L, Math.min(5000L, v))).apply(); }
     public boolean isMockGpsSignal() { return prefs.getBoolean(KEY_MOCK_GPS_SIGNAL, true); }
     public void setMockGpsSignal(boolean v) { prefs.edit().putBoolean(KEY_MOCK_GPS_SIGNAL, v).apply(); }
     public boolean isMockSimEnabled() { return prefs.getBoolean(KEY_MOCK_SIM, false); }

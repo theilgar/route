@@ -67,11 +67,12 @@ public final class SystemServerHooks {
         }
         loadInitialPrefs();
         hookLocationManagerService(cl);
-        // ProxyLocationProvider/GnssLocationProvider reports are intentionally
-        // left untouched: replacing them at the source writes the spoofed fix
-        // into the provider's real cached location. Registration delivery and
-        // getLastLocation() hooks already spoof for targeted callers, and the
-        // real cache then comes back immediately when simulation stops.
+        // System-level emulation: replace fixes at the GNSS HAL / proxy provider boundary,
+        // before LocationProviderManager processes them. This is what makes GMS's fused
+        // provider (and courier apps built on it) consume the simulated fix as a normal
+        // hardware fix, with no mock flags and no per-app hooks required.
+        hookProxyLocationProvider(cl);
+        hookGnssLocationProvider(cl);
         hookLocationProviderManager(cl);
         hookGnssProviders(cl);
         hookWifiService(cl);
@@ -124,6 +125,7 @@ public final class SystemServerHooks {
                 s.stepTotal = o.optLong("stepTotal", 0L);
                 s.stepStrideHz = (float) o.optDouble("stepStrideHz", 2.5);
                 s.mockSimEnabled = o.optBoolean("mockSimEnabled", false);
+                s.updateIntervalMs = o.optLong("updateIntervalMs", 250L);
                 sState = s;
             }
         } catch (Throwable t) {
@@ -406,7 +408,8 @@ public final class SystemServerHooks {
                         HookApi.log(t);
                     } finally {
                         if (sPushHandler != null) {
-                            long nextDelay = isAct ? (sState.speed > 0.25f ? 100L : 200L) : 800L;
+                            long interval = Math.max(20L, Math.min(1000L, sState.updateIntervalMs));
+                            long nextDelay = isAct ? Math.min(sState.speed > 0.25f ? 100L : 200L, interval) : 800L;
                             sPushHandler.postDelayed(this, nextDelay);
                         }
                     }
