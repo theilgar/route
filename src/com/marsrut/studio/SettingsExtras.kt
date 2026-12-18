@@ -69,6 +69,13 @@ internal class SettingsExtras(
                 "Yüklənmiş xəritə tile-larını cihaz yaddaşından silir",
                 "", palette.info
             ) { confirmClearTileCache(palette) })
+            grp.addView(UiKit.makeDivider(ctx, palette, 2f))
+            grp.addView(UiKit.makeSettingsRow(
+                ctx, palette, AppIcon.SHIELD,
+                "Runtime Image Keşini Təmizlə",
+                "Telefon/GMS ART keşini köhnə hook izlərindən təmizlə (çökmə olubsa)",
+                "", palette.warning
+            ) { confirmClearRuntimeImages(palette) })
         })
     }
 
@@ -244,6 +251,23 @@ internal class SettingsExtras(
                 Toast.makeText(ctx, "Mühit təmizləndi", Toast.LENGTH_SHORT).show()
             }
         }.start()
+    }
+
+    private fun confirmClearRuntimeImages(palette: ThemePalette) {
+        UiKit.showConfirmDialog(
+            ctx, palette,
+            "Runtime image keşi təmizlənsin?",
+            "Telefon və GMS-in ART app image faylları köhnə hook izləri ilə qalıbsa, onlar kənara köçürülür və sistem təzəsini yaradır. Zəng/SMS xidməti çöküyorsa bunu istifadə edin.",
+            "Təmizlə", danger = false
+        ) {
+            val result = RootHelper.clearStaleRuntimeImages(ctx)
+            val moved = Regex("MOVED_RUNTIME_IMAGES=(\\d+)").find(result.output)?.groupValues?.get(1) ?: "0"
+            Toast.makeText(
+                ctx,
+                if (result.ok) "Runtime image keşi təmizləndi: $moved fayl" else "Təmizləmə alınmadı: ${result.error.ifBlank { result.output }}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun confirmClearTileCache(palette: ThemePalette) {

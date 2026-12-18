@@ -5,9 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Re-installs the native bridge at boot. LSPosed marks a telephony method as
- * native without an implementation on some ROMs; the bridge registers a safe
- * implementation in com.android.phone and prevents a crash loop.
+ * Re-installs the native bridges at boot. GMS restarts independently of our
+ * service and loses the FusedLocationProvider hooks; com.android.phone is
+ * deliberately never injected (see NativeHookBridge) to avoid persisting
+ * modified ART method flags into its runtime app image.
  */
 public final class BootReceiver extends BroadcastReceiver {
     @Override

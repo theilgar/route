@@ -39,9 +39,9 @@ public final class RootHelper {
     }
 
     /**
-     * Re-installs the native ART hooks inside running GMS and phone processes.
-     * They restart independently of the simulation service, which drops the
-     * ptrace hooks and leaves FusedLocationProvider / SIM mock unspoofed.
+     * Re-installs the native ART hooks inside running GMS processes. They restart
+     * independently of the simulation service, which drops the ptrace hooks and
+     * leaves FusedLocationProvider unspoofed. com.android.phone is never injected.
      * Already-injected PIDs are remembered so a process is never hooked twice.
      */
     public static synchronized RootResult reinjectHookedProcesses(Context ctx) {
@@ -110,6 +110,44 @@ public final class RootHelper {
         sb.append("fi\n");
         sb.append("exit 0\n");
         return runSu(sb.toString(), 20L);
+    }
+
+    /**
+     * Moves aside ART runtime app images of processes we hook, so Android regenerates them
+     * from clean DEX instead of keeping ACC_NATIVE flags written during a previous hook
+     * session. A stale TeleService.art crash-loops com.android.phone with
+     * UnsatisfiedLinkError even after app removal / reboot (see the 17.12.2026 report).
+     * Only stale images (APK path mismatch) are moved, and a backup is kept under
+     * /data/local/tmp/marsrut_rt/oat_backup/ instead of deleting them.
+     */
+    public static RootResult clearStaleRuntimeImages(Context ctx) {
+        ApplicationInfo ai = ctx != null ? ctx.getApplicationInfo() : null;
+        String apkSrc = ai != null ? ai.sourceDir : null;
+        if (apkSrc == null || apkSrc.isEmpty()) {
+            return new RootResult(false, -1, "", "APK path unavailable");
+        }
+        String script =
+                "APK=" + shQuote(apkSrc) + "\n" +
+                "STAMP=$(cat /data/local/tmp/marsrut_rt/engine_stamp.txt 2>/dev/null || true)\n" +
+                "case \"$STAMP\" in\n" +
+                "  *\"$APK\"*) echo 'ENGINE_CURRENT: runtime images left untouched'; exit 0 ;;\n" +
+                "esac\n" +
+                "BK=/data/local/tmp/marsrut_rt/oat_backup/$(date +%Y%m%d-%H%M%S)\n" +
+                "mkdir -p \"$BK\" 2>/dev/null || exit 3\n" +
+                "N=0\n" +
+                "for D in /data/user_de/0/com.android.phone/cache/oat_primary \\\n" +
+                "         /data/user_de/0/com.google.android.gms/cache/oat_primary; do\n" +
+                "  [ -d \"$D\" ] || continue\n" +
+                "  for F in $(find \"$D\" -name '*.art' 2>/dev/null); do\n" +
+                "    case \"$F\" in\n" +
+                "      *marsrut*) continue ;;\n" +
+                "    esac\n" +
+                "    mv -f \"$F\" \"$BK/$(echo \"$F\" | tr '/' '_')\" 2>/dev/null && N=$((N+1))\n" +
+                "  done\n" +
+                "done\n" +
+                "echo \"MOVED_RUNTIME_IMAGES=$N\"\n" +
+                "exit 0\n";
+        return runSu(script, 12L);
     }
 
     /**
@@ -338,6 +376,7 @@ public final class RootHelper {
         runSu(
                 "rm -f /data/local/tmp/marsrut_rt/marsrut_state.json /data/local/tmp/marsrut_state.json 2>/dev/null || true",
                 5L);
+        clearStaleRuntimeImages(appCtx != null ? appCtx : ctx);
         restoreSelinuxIfNeeded(appCtx != null ? appCtx : ctx);
     }
 
@@ -399,6 +438,11 @@ public final class RootHelper {
             sLastError = "ARM64 native injeksiya faylları tapılmadı (" + nativeDir + ")";
             return new RootResult(false, -1, "", sLastError);
         }
+
+        // Fresh injection (or an APK upgrade): drop ART images written while older
+        // hooks were installed, otherwise com.android.phone / GMS can inherit stale
+        // ACC_NATIVE flags and crash-loop long after this app is updated or removed.
+        clearStaleRuntimeImages(ctx);
 
         SimState st = state != null ? state : new SimState();
         String stateB64 = Base64.encodeToString(
