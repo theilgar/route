@@ -3,11 +3,11 @@
 Android üçün tam yerli (**100% Pure Kotlin + Native Android UI**, WebView-siz) **marşrut çəkmə və redaktə** tətbiqi (`com.marsrut.studio`).  
 **Fake Location** (`com.lerist.fakelocation`) tətbiqinin `.bak` ehtiyat nüsxə fayllarını oxumaq, üzərinə yeni marşrutlar əlavə etmək, nöqtə-nöqtə redaktə etmək və yenidən `.bak` (həmçinin GPX / GeoJSON) formatında ixrac etmək üçün hazırlanıb.
 
-> Qeyd: Bu tətbiq **saxta GPS (Mock Location) simulyatoru deyil** — yalnız marşrutları yaratmaq, redaktə etmək və `.bak` fayllarını hazırlamaq üçündür.
+> **Konum mühərriki:** tətbiq marşrutu və ya sabit nöqtəni sistemə də ötürə bilir. Bunun üçün root və LSPosed lazımdır: Marşrut modulunu LSPosed-də **System Framework** (`android`) üçün aktiv edib cihazı yenidən başladın. Modul `system_server` daxilində `LocationManagerService` və `LocationProviderManager` (Android 12+) axınına qoşulur və seçilmiş tətbiqlərə saxta konumu Mock Location bayrağı olmadan çatdırır. Fake Location kimi başqa konum modulları eyni anda aktiv olmamalıdır.
 
 ## Xüsusiyyətlər
 
-- **Çoxlu Profillər (Ayrı `.bak` iş sahələri):** Hər profilin öz `.bak` faylı (`data.bak`, `Kuryer.bak` və s.), sürət parametrləri və marşrut siyahısı var; yeni profil yaratmaq, mövcud `.bak` faylını birbaşa **yeni profil kimi açmaq**, profil adını dəyişmək, dublikat etmək və **`Seç -> Profilə köçür`** ilə marşrutları profillər arasında kopyalamaq və ya köçürmək.
+- **Çoxlu Profillər (Ayrı `.bak` iş sahələri):** Hər profilin öz `.bak` faylı (`data.bak`, `Kuryer.bak` və s.), sürət parametrləri və marşrut siyahısı var; yeni profil yaratmaq, mövcud `.bak` faylını birbaşa **yeni profil kimi açmaq**, profil adını dəyişmək və dublikat etmək.
 - **Sürətli Marşrut Mərkəzi (2 Tab + Tam Ekran Xəritə):** Tətbiq birbaşa `Marşrutlar` ekranında açılır; xəritə yalnız yeni (AI / əl ilə) marşrut yaradıldıqda və ya siyahıdan marşrut seçildikdə tam ekran (yuxarı solda `Geri` düyməsi ilə) açılır.
 - **`.bak` Fayl İdarəetməsi:** `Fayl və Ayarlar` bölməsində ayrılmış `Fayl` | `Ayarlar` keçidi; Fake Location `.bak` faylını açmaq, birləşdirmək/əvəz etmək, açılmış faylın üzərinə yazmaq, **yeni boş `.bak` yaratmaq**, **bütün marşrutları silmək** və ya GPX/GeoJSON ixrac etmək (`header`, `current_route`, `history_route`, `working_speed` və s. qorunur).
 - **Gemini AI Marşrut Köməkçisi:** Şəxsi Google Gemini API açarı (**Avtomatik aktiv model seçimi** + `Açarı Yoxla` testi, `gemini-3.8-flash` / `gemini-3.5-flash-lite` / `gemini-2.5-*` dəstəyi) ilə sərbəst mətndən bir və ya bir neçə fərqli B nöqtəsinə gediş/dönüş marşrutlarını avtomatik planlaşdırmaq, Nominatim və OSRM küçə yolları ilə xəritədə yaratmaq.
@@ -27,11 +27,14 @@ Repozitoriyadakı [MarsrutStudiyasi.apk](MarsrutStudiyasi.apk) faylını birbaş
 
 ## Mənbədən Yığma (Termux / Linux)
 
-Tələblər: `kotlin` (`kotlinc`), `openjdk-21` (və ya JDK 11+), `aapt2`, `d8`, `apksigner`, `python3`, `curl`.
+APK yalnız telefonda (Termux) yığılır: native kitabxanalar Android sistem kitabxanalarına qarşı linklənir.
+
+Tələblər: `kotlin` (`kotlinc`), `openjdk-21` (və ya JDK 11+), `aapt2`, `d8`, `apksigner`, `clang`, `lld`, `python3`, `curl`.
 
 ```bash
-chmod +x build.sh
-./build.sh
+sudo bash build.sh
 ```
+
+Xposed API (`stubs/`) yalnız komplyasiya üçündür: LSPosed APK-sında `de.robv.android.xposed` sinifləri olan modulu yükləmir, ona görə skript belə sinif dex-ə düşərsə dayanır.
 
 Skript `sdk/android.jar` mövcud deyilsə avtomatik olaraq Android 34 SDK platformasını endirir, saf Kotlin mənbələrini `kotlinc` + `d8` (və `kotlin-stdlib`) ilə komplyasiya edir, multi-dex daxil bütün saxlanan hissələri 4-bayt düzür və `MarsrutStudiyasi.apk` faylını imzalayır.

@@ -310,7 +310,7 @@ object DialogViews {
         val box = sheet.box
         box.addView(UiKit.makeModalHeader(ctx, palette, "Nöqtə #${index + 1} / $totalCount", "Koordinat, gözləmə müddəti və əməliyyatlar", AppIcon.POINTS, palette.purple))
 
-        val etName = UiKit.makeEditText(ctx, palette, "Nöqtə adı (isteğe bağlı)", point.name)
+        val etName = UiKit.makeEditText(ctx, palette, "Nöqtə adı (istəyə bağlı)", point.name)
         val etLat = UiKit.makeEditText(ctx, palette, "Enlik (Lat)", point.latitude.toString(), true, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED)
         val etLon = UiKit.makeEditText(ctx, palette, "Uzunluq (Lon)", point.longitude.toString(), true, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED)
         val etStick = UiKit.makeEditText(ctx, palette, "Dayanma vaxtı (saniyə)", point.stickTime.toString(), true, InputType.TYPE_CLASS_NUMBER)

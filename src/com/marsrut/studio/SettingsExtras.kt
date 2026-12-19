@@ -4,12 +4,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.Switch
-import android.widget.Toast
 import com.marsrut.studio.ipc.PrefsStore
 import com.marsrut.studio.ipc.RootHelper
 import java.io.File
@@ -131,7 +128,7 @@ internal class SettingsExtras(
                 val v = (et.text.toString().toLongOrNull() ?: prefs.getUpdateIntervalMs()).coerceIn(20L, 5000L)
                 prefs.setUpdateIntervalMs(v)
                 dlg.dismiss()
-                Toast.makeText(ctx, "GPS yenilənmə tezliyi: ${v}ms", Toast.LENGTH_SHORT).show()
+                cb.showToast("GPS yenilənmə tezliyi: ${v}ms")
                 onChanged()
             },
             LinearLayout.LayoutParams(0, dp(44f), 1.3f)
@@ -173,32 +170,22 @@ internal class SettingsExtras(
         }
         box.addView(presetRow)
 
-        val swNorth = Switch(ctx).apply {
-            text = "İstiqamət Şimala görə (sönülü: cihaza görə)"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
-            isChecked = prefs.getRockerDirMode() != 0
-            setPadding(0, dp(10f), 0, dp(4f))
-        }
-        box.addView(swNorth)
-
-        val swFixed = Switch(ctx).apply {
-            text = "İstiqaməti kilidlə (Fixed)"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
-            isChecked = prefs.isRockerFixed()
-            setPadding(0, dp(4f), 0, dp(4f))
-        }
-        box.addView(swFixed)
-
-        val swGps = Switch(ctx).apply {
-            text = "GPS siqnalını simulyasiya et (ROOT)"
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.BODY.sp)
-            isChecked = prefs.isMockGpsSignal()
-            setPadding(0, dp(4f), 0, dp(6f))
-        }
-        box.addView(swGps)
+        var north = prefs.getRockerDirMode() != 0
+        var fixed = prefs.isRockerFixed()
+        var gps = prefs.isMockGpsSignal()
+        val toggles = UiKit.makeSheetGroup(ctx, palette)
+        UiKit.addToGroup(ctx, palette, toggles, UiKit.makeToggleRow(
+            ctx, palette, AppIcon.GPS, "İstiqamət şimala görə", "Sönülü olanda cihazın istiqamətinə görə", north
+        ) { north = it })
+        UiKit.addToGroup(ctx, palette, toggles, UiKit.makeToggleRow(
+            ctx, palette, AppIcon.PIN, "İstiqaməti kilidlə", "Joystick buraxılanda istiqamət saxlanılır", fixed
+        ) { fixed = it })
+        UiKit.addToGroup(ctx, palette, toggles, UiKit.makeToggleRow(
+            ctx, palette, AppIcon.SHIELD, "GPS siqnalını simulyasiya et", "Root lazımdır", gps, palette.warning
+        ) { gps = it })
+        box.addView(toggles, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10f)
+        })
 
         lateinit var dlg: android.app.Dialog
         val btnRow = LinearLayout(ctx).apply {
@@ -213,11 +200,11 @@ internal class SettingsExtras(
             UiKit.makeChipButton(ctx, palette, "Saxla", AppIcon.CHECK, palette.accent, UiKit.WHITE, 0) {
                 val speed = (etSpeed.text.toString().toFloatOrNull() ?: prefs.getRockerSpeedMs()).coerceIn(0.5f, 120f)
                 prefs.setRockerSpeedMs(speed)
-                prefs.setRockerDirMode(if (swNorth.isChecked) 1 else 0)
-                prefs.setRockerFixed(swFixed.isChecked)
-                prefs.setMockGpsSignal(swGps.isChecked)
+                prefs.setRockerDirMode(if (north) 1 else 0)
+                prefs.setRockerFixed(fixed)
+                prefs.setMockGpsSignal(gps)
                 dlg.dismiss()
-                Toast.makeText(ctx, "Joystick parametrləri saxlanıldı", Toast.LENGTH_SHORT).show()
+                cb.showToast("Joystick parametrləri saxlanıldı")
                 onChanged()
             },
             LinearLayout.LayoutParams(0, dp(44f), 1.3f)
@@ -244,12 +231,10 @@ internal class SettingsExtras(
     }
 
     private fun runCleanup() {
-        Toast.makeText(ctx, "Mühit təmizlənir...", Toast.LENGTH_SHORT).show()
+        cb.showToast("Mühit təmizlənir...")
         Thread {
             RootHelper.cleanupRootSession(ctx)
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(ctx, "Mühit təmizləndi", Toast.LENGTH_SHORT).show()
-            }
+            Handler(Looper.getMainLooper()).post { cb.showToast("Mühit təmizləndi") }
         }.start()
     }
 
@@ -257,16 +242,20 @@ internal class SettingsExtras(
         UiKit.showConfirmDialog(
             ctx, palette,
             "Runtime image keşi təmizlənsin?",
-            "Telefon və GMS-in ART app image faylları köhnə hook izləri ilə qalıbsa, onlar kənara köçürülür və sistem təzəsini yaradır. Zəng/SMS xidməti çöküyorsa bunu istifadə edin.",
+            "Telefon və GMS-in ART app image faylları köhnə hook izləri ilə qalıbsa, onlar kənara köçürülür və sistem təzəsini yaradır. Zəng/SMS xidməti çökürsə bunu istifadə edin.",
             "Təmizlə", danger = false
         ) {
-            val result = RootHelper.clearStaleRuntimeImages(ctx)
-            val moved = Regex("MOVED_RUNTIME_IMAGES=(\\d+)").find(result.output)?.groupValues?.get(1) ?: "0"
-            Toast.makeText(
-                ctx,
-                if (result.ok) "Runtime image keşi təmizləndi: $moved fayl" else "Təmizləmə alınmadı: ${result.error.ifBlank { result.output }}",
-                Toast.LENGTH_SHORT
-            ).show()
+            cb.showToast("Runtime image keşi təmizlənir...")
+            // A root shell: off the main thread. Forced, because the unforced call skips the move
+            // whenever the engine stamp matches the installed APK, which is the usual case.
+            Thread {
+                val result = RootHelper.clearStaleRuntimeImages(ctx, true)
+                val moved = Regex("MOVED_RUNTIME_IMAGES=(\\d+)").find(result.output)?.groupValues?.get(1) ?: "0"
+                Handler(Looper.getMainLooper()).post {
+                    if (result.ok) cb.showToast("Runtime image keşi təmizləndi: $moved fayl")
+                    else cb.showToast("Təmizləmə alınmadı: ${result.error.ifBlank { result.output }}", isError = true)
+                }
+            }.start()
         }
     }
 
@@ -281,11 +270,7 @@ internal class SettingsExtras(
             Thread {
                 val removed = cacheDir.deleteRecursively()
                 Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(
-                        ctx,
-                        if (removed) "Xəritə keşi təmizləndi" else "Silinəcək keş faylı yoxdur",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    cb.showToast(if (removed) "Xəritə keşi təmizləndi" else "Silinəcək keş faylı yoxdur")
                 }
             }.start()
         }

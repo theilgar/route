@@ -50,6 +50,11 @@ internal class RouteEditorController(private val host: DockHost) {
 
     /** After undo put [prev] back in place of the route: re-derive what the open tab shows from it. */
     fun onRouteRestored(prev: RouteModel) {
+        // A rebuild or shortcut request still in flight was computed on the route before the undo:
+        // its result would bring the undone edit back, or offer candidates for the old geometry.
+        rebuildTask.cancel()
+        shortcutTask.cancel()
+        shortcut.loading = false
         if (editorMode == EditMode.ROUTE) {
             routeWaypoints = RouteGeometry.deriveWaypointsFromRoute(prev, 12).toMutableList()
         } else if (editorMode == EditMode.SHORTCUT) {

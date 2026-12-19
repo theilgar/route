@@ -113,7 +113,6 @@ internal class MonitorTab(
         }
         logView = UiKit.makeText(ctx, "...", TextSize.MICRO, p.text).apply {
             typeface = Typeface.MONOSPACE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             setLineSpacing(0f, 1.25f)
             setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
         }
@@ -138,9 +137,7 @@ internal class MonitorTab(
         addView(row2)
 
         addView(UiKit.makeChipButton(ctx, p, "Runtime keşi təmizlə", AppIcon.TOOLS, p.warningSoft, p.warning, p.warning, 10f, 8f, 6f, 11.8f) {
-            val r = RootHelper.clearStaleRuntimeImages(ctx)
-            android.widget.Toast.makeText(ctx, r.output.ifBlank { r.error.ifBlank { "Təmizləndi" } }, android.widget.Toast.LENGTH_SHORT).show()
-            refresh()
+            clearRuntimeImages()
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
     }
 
@@ -184,14 +181,22 @@ internal class MonitorTab(
                 fi
             """.trimIndent()
             val r = RootHelper.runSu(script, 15L)
-            main.post { android.widget.Toast.makeText(ctx, r.output.ifBlank { r.error }, android.widget.Toast.LENGTH_SHORT).show(); refresh() }
+            main.post { cb.showToast(r.output.ifBlank { r.error }, isError = !r.ok); refresh() }
+        }
+    }
+
+    /** Manual recovery, so forced (see [RootHelper.clearStaleRuntimeImages]); a root shell, so on the worker. */
+    private fun clearRuntimeImages() {
+        worker.execute {
+            val r = RootHelper.clearStaleRuntimeImages(ctx, true)
+            main.post { cb.showToast(r.output.ifBlank { r.error.ifBlank { "Təmizləndi" } }, isError = !r.ok); refresh() }
         }
     }
 
     private fun reinjectGms() {
         worker.execute {
             RootHelper.reinjectHookedProcesses(ctx)
-            main.post { android.widget.Toast.makeText(ctx, "GMS reinject tamamlandı", android.widget.Toast.LENGTH_SHORT).show(); refresh() }
+            main.post { cb.showToast("GMS reinject tamamlandı"); refresh() }
         }
     }
 

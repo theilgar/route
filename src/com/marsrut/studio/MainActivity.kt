@@ -444,7 +444,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     /** The engine section's name for a save: marks the workspace dirty, and [WorkspaceStore] writes it 400 ms later. */
     private fun saveWorkspaceToDisk() = workspaceStore.markDirty()
 
-    private fun showToast(msg: String, isError: Boolean = false) {
+    override fun showToast(msg: String, isError: Boolean) {
         runOnUiThread {
             toastOverlay.show(msg, palette, isError)
         }

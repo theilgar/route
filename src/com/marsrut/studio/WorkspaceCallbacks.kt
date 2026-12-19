@@ -73,4 +73,6 @@ interface WorkspaceCallbacks {
     fun onRefreshEngineStatus()
     fun onRequestRootAccess()
     fun onMonitorStartService()
+    /** The app's own toast pill; tabs use it instead of platform Toasts. */
+    fun showToast(msg: String, isError: Boolean = false)
 }
