@@ -18,8 +18,8 @@ Leave those files byte-for-byte as they are, renames included. When UI code move
 
 UI code sits flat in package `com.marsrut.studio`; the sub-packages are the engine.
 
-- `MainActivity.kt`: the map overlay, the bottom dock's route card and A → B planner (with the Konum tab's point handlers), every `WorkspaceCallbacks` handler, and the activity results. It delegates to `MapOverlayBuilder` (what the map draws for the current state), `UndoHistory`, `WorkspaceOps` (active profile and route lookups, first-launch workspace, file import), `SafFiles` (file-picker documents), `AppPermissions` and `DeviceLocation`.
-- The bottom dock shows one `DockMode` at a time (`MainActivity.dock`). The Optimal preview and the route editor are controllers in their own files (`OptimalPreviewController`, `RouteEditorController`); each owns its state, panel and map gestures and reaches the screen through `DockHost`. The dock's buttons and chip strips come from `DockKit`. The A → B planner stays in `MainActivity` because it drives the simulation engine directly.
+- `MainActivity.kt`: the map overlay, the bottom dock's route card, every `WorkspaceCallbacks` handler, and the activity results. It delegates to `MapOverlayBuilder` (what the map draws for the current state), `UndoHistory`, `WorkspaceOps` (active profile and route lookups, first-launch workspace, file import), `SafFiles` (file-picker documents), `AppPermissions` and `DeviceLocation`.
+- The bottom dock shows one `DockMode` at a time (`MainActivity.dock`). The Optimal preview, the route editor and the A → B planner are controllers in their own files (`OptimalPreviewController`, `RouteEditorController`, `NavPlannerController`); each owns its state, panel and map gestures and reaches the screen through `DockHost`. The dock's buttons and chip strips come from `DockKit`. `NavPlannerController` also holds the Konum tab's point handlers; the engine calls it makes (point simulation, playing and stopping the A → B route) stay in `MainActivity` behind `NavPlannerHost`.
 - `WorkspaceScreens.kt`: top bar, drawer, FAB, `render()`, Ayarlar tab. The other tabs are `LocationsTab`, `RoutesTab` and `FileTab`; they share builders from `WorkspaceKit` and the `LiveControlCard`.
 - Route helpers: `RouteOps`, `RouteGeometry`, `RouteFormat`, `InputParsers`. File formats: `BakCodec` (.bak), `GpxGeoJsonCodec`, `AppStateJson`. `WorkspaceStore` saves `workspace.json`.
 
@@ -42,7 +42,18 @@ CP=sdk/android_framework.jar:sdk/android_location.jar:sdk/android_wifi.jar:sdk/a
 kotlinc -jvm-target 11 -nowarn -cp "$CP" -d "$(mktemp -d)" $(find src -name '*.kt') $(find src -name '*.java') 2>&1 | grep 'error:'
 ```
 
-The baseline is no output, so any error line is new. A run takes about two minutes. `kotlinc` is not installed in the dev chroot; use the 2.1.0 compiler from https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip.
+The baseline is no output, so any error line is new. A run takes about two minutes. Kotlin 2.1.0 (`/usr/local/bin/kotlinc`) crashes on JDK 25: run it with `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-arm64`, and check that it exits 0, because a crash prints no `error:` line.
+
+That command resolves Java symbols but does not check Java bodies, and the engine's LSPosed classes need the Xposed API stubs. When Java changes, also compile the stubs into a jar and run `javac` the way `build.sh` does:
+
+```bash
+O=$(mktemp -d); mkdir -p $O/stubs $O/classes
+javac -nowarn -cp "$CP" -d $O/stubs $(find stubs -name '*.java') && (cd $O/stubs && jar cf ../stubs.jar .)
+kotlinc -jvm-target 11 -nowarn -cp "$CP:$O/stubs.jar" -d $O/classes $(find src -name '*.kt') $(find src -name '*.java')
+javac -source 11 -target 11 -nowarn -implicit:none -cp "$CP:$O/stubs.jar:$O/classes:/opt/kotlin-2.1.0/lib/kotlin-stdlib.jar" -d $O/classes $(find src -name '*.java') 2>&1 | grep error
+```
+
+The stubs are compile-only: LSPosed refuses a module whose APK contains `de.robv.android.xposed` classes, and `build.sh` stops if any reach the dex.
 
 ## Committing
 

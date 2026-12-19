@@ -81,8 +81,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     // Background requests, one channel per kind: a newer request drops the older one's result.
     private val searchTask = LatestTask { !isDestroyed }
-    private val navPlanTask = LatestTask { !isDestroyed }
-    private val moveAToBTask = LatestTask { !isDestroyed }
     private val geminiVerifyTask = LatestTask { !isDestroyed }
     private val mergeRoutesTask = LatestTask { !isDestroyed }
     private val undo = UndoHistory()
@@ -218,7 +216,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private var dock: DockMode = DockMode.RouteCard
     private val editorMode: EditMode? get() = (dock as? DockMode.Editor)?.mode
     private val dockKit by lazy { DockKit(this) { palette } }
-    private val dockHost = object : DockHost {
+    private val dockHost = object : NavPlannerHost {
         override val activity: Activity get() = this@MainActivity
         override val palette: ThemePalette get() = this@MainActivity.palette
         override val kit: DockKit get() = dockKit
@@ -235,9 +233,47 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         override fun showToast(msg: String, isError: Boolean) = this@MainActivity.showToast(msg, isError)
         override fun showUndoToast(msg: String, routeId: String) = this@MainActivity.showUndoToast(msg, routeId)
         override fun performStepUndo(routeId: String) = this@MainActivity.performStepUndo(routeId)
+
+        // NavPlannerHost
+        override val prefs: PrefsStore get() = prefsStore
+        override val simStatus: SimUiStatus get() = this@MainActivity.simStatus
+        override val simAltitude: Double get() = simState.alt
+        override val map: MapCanvasView get() = mapCanvas
+        override val mapOpen: Boolean get() = this@MainActivity.mapOpen
+        override var mapOpenedDirectlyForNav: Boolean
+            get() = this@MainActivity.mapOpenedDirectlyForNav
+            set(value) { this@MainActivity.mapOpenedDirectlyForNav = value }
+        override var cardCollapsed: Boolean
+            get() = this@MainActivity.cardCollapsed
+            set(value) { this@MainActivity.cardCollapsed = value }
+        override fun fallbackPointA(): RouteWaypoint? =
+            teleportPin?.let { RouteWaypoint(it.first, it.second, it.third) }
+                ?: myLocation?.let { RouteWaypoint(it.latitude, it.longitude, "Real Konumum") }
+        override fun clearSearchPin() { searchPin = null }
+        override fun openMap() = openMapOverlay(fitToRoute = false)
+        override fun closeMap() = closeMapOverlay()
+        override fun postOnMap(action: () -> Unit) { mapOverlay.post { action() } }
+        override fun fitCamera() = fitCameraToSelectedRoute(animate = true)
+        override fun reloadSavedLocations() = reloadSavedLocationsCache()
+        override fun renderWorkspaceWithStatus() =
+            workspaceScreens.render(state, buildUndoCountsMap(), this@MainActivity.simStatus)
+        override fun refreshStatusAndWorkspace() {
+            refreshSimStatusSnapshot()
+            workspaceScreens.render(state, buildUndoCountsMap(), this@MainActivity.simStatus)
+        }
+        override fun startPointSimulation(lat: Double, lon: Double, label: String, promoteFavorite: Boolean) =
+            this@MainActivity.startPointSimulation(lat, lon, label, alsoJoystick = false, promoteFavorite = promoteFavorite)
+        override fun startNavRoute(
+            a: RouteWaypoint, b: RouteWaypoint, coords: List<RouteWaypoint>, aLabel: String, bLabel: String, stayAtB: Boolean
+        ) = this@MainActivity.startNavRoute(a, b, coords, aLabel, bLabel, stayAtB)
+        override fun stopNavRouteIfPlaying() = this@MainActivity.stopNavRouteIfPlaying()
+        override fun pauseResumeSimulation() = onPauseResumeSimulation()
+        override fun stopSimulation() = onStopSimulation()
+        override fun buildLiveSimBanner(palette: ThemePalette): View = this@MainActivity.buildLiveSimBanner(palette)
     }
     private val optimal = OptimalPreviewController(dockHost)
     private val editor = RouteEditorController(dockHost)
+    private val navPlanner = NavPlannerController(dockHost)
 
     // The engine section leaves the editor and the preview with `editActive = false` and
     // `optPreview = OptPreviewState()`. These two keep that working on top of [dock]; UI code sets [dock].
@@ -253,7 +289,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             optimal.preview = value
             if (dock == DockMode.OptimalPreview) dock = DockMode.RouteCard
         }
-    private var navPlan = NavPlanState()
     private var cardCollapsed = false
     private var lastDockProgressRenderMs = 0L
 
@@ -351,7 +386,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         when {
             searchDropdown.visibility == View.VISIBLE -> searchDropdown.visibility = View.GONE
             workspaceScreens.isDrawerOpen() -> workspaceScreens.closeDrawer()
-            dock == DockMode.NavPlanner -> exitNavPlannerMode()
+            dock == DockMode.NavPlanner -> navPlanner.exit()
             dock is DockMode.Editor -> editor.exit()
             dock == DockMode.OptimalPreview -> optimal.cancel()
             mapOpen -> closeMapOverlay()
@@ -603,10 +638,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (::mapCanvas.isInitialized) mapCanvas.removeCallbacks(viewportSyncRunnable)
         hideKeyboard()
         dock = DockMode.RouteCard
-        navPlan.pickTarget = MapPickTarget.NONE
-        navPlan.pendingAddPoint = null
-        navPlan.pendingAddLabel = ""
-        navPlan.pendingAddStartNow = false
+        navPlanner.onMapClosed()
         mapOpenedDirectlyForNav = false
         searchDropdown.visibility = View.GONE
         mapOpen = false
@@ -622,16 +654,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         val r = selectedRoute()
         val pts = when {
             dock == DockMode.NavPlanner -> {
-                val chosenCoords = if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
-                    listOfNotNull(navPlan.pendingAddPoint)
-                } else {
-                    navPlan.candidates.getOrNull(navPlan.selectedIdx)?.coords
-                }
-                when {
-                    !chosenCoords.isNullOrEmpty() -> chosenCoords
-                    navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A -> listOfNotNull(navPlan.pendingAddPoint)
-                    else -> listOfNotNull(navPlan.pointA, navPlan.pointB)
-                }.ifEmpty {
+                navPlanner.cameraPoints().ifEmpty {
                     listOfNotNull(myLocation?.let { RouteWaypoint(it.latitude, it.longitude) })
                         .ifEmpty { listOf(RouteWaypoint(40.4093, 49.8671)) }
                 }
@@ -742,23 +765,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                     searchDropdown.visibility = View.GONE
                     if (dock == DockMode.NavPlanner) {
                         searchPin = null
-                        when (navPlan.pickTarget) {
-                            MapPickTarget.SIMPLE_ADD_A -> {
-                                navPlan.pendingAddLabel = item.shortName
-                                navPlan.pendingAddPoint = RouteWaypoint(item.latitude, item.longitude, item.shortName)
-                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.6))
-                                renderBottomDock()
-                                syncMapOverlays()
-                            }
-                            MapPickTarget.PICK_A -> {
-                                setNavPointA(item.latitude, item.longitude, item.shortName)
-                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
-                            }
-                            else -> {
-                                setNavPointB(item.latitude, item.longitude, item.shortName)
-                                mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.2))
-                            }
-                        }
+                        navPlanner.onSearchResult(item)
                     } else {
                         searchPin = item
                         mapCanvas.animateTo(item.latitude, item.longitude, maxOf(mapCanvas.zoom, 15.5))
@@ -861,7 +868,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
         val mode = dock
         when {
-            mode == DockMode.NavPlanner -> buildNavPlannerDockContent(card, palette)
+            mode == DockMode.NavPlanner -> navPlanner.buildDock(card, palette)
             mode is DockMode.Editor && route != null -> editor.buildDock(card, palette, route, mode.mode)
             mode == DockMode.OptimalPreview && route != null -> optimal.buildDock(card, palette, route)
             route != null -> buildRouteInfoCardContent(card, palette, route)
@@ -1100,274 +1107,22 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     // ---------------------------------------------------------------------
     // Fixed A -> Destination B Navigation Planner ("A → B Ünvana Get")
     // ---------------------------------------------------------------------
+    // The planner and the Konum tab's point actions live in NavPlannerController. Below: the engine
+    // calls it makes through NavPlannerHost, and the names the engine section still calls.
 
-    private fun resolveCurrentNavPointA(): RouteWaypoint? {
-        return when {
-            simStatus.active -> RouteWaypoint(
-                simStatus.lat, simStatus.lon,
-                SimForegroundService.sActiveRouteName.ifBlank { "Cari Sabit Konum" }
-            )
-            navPlan.pointA != null -> navPlan.pointA
-            prefsStore.hasNavPointA() -> RouteWaypoint(
-                prefsStore.getNavPointALat(),
-                prefsStore.getNavPointALon(),
-                prefsStore.getNavPointALabel()
-            )
-            teleportPin != null -> teleportPin!!.let { RouteWaypoint(it.first, it.second, it.third) }
-            myLocation != null -> RouteWaypoint(myLocation!!.latitude, myLocation!!.longitude, "Real Konumum")
-            else -> null
-        }
-    }
+    override fun onOpenNavPlanner() = navPlanner.open()
+    private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) = navPlanner.enterWithA(lat, lon, label)
+    private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) = navPlanner.enterWithB(lat, lon, label)
 
-    override fun onOpenNavPlanner() {
-        searchPin = null
-        if (!mapOpen) mapOpenedDirectlyForNav = true
-        dock = DockMode.NavPlanner
-        navPlan.holdAtA = prefsStore.isNavHoldAtA()
-        navPlan.stayAtB = prefsStore.isNavStayAtB()
-        val defaultA = resolveCurrentNavPointA()
-        if (defaultA != null) {
-            navPlan.pointA = defaultA
-            navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
-        } else {
-            navPlan.pickTarget = MapPickTarget.PICK_A
-        }
-        openMapOverlay(fitToRoute = false)
-        if (navPlan.pointA != null && navPlan.pointB != null && navPlan.candidates.isEmpty()) {
-            fetchNavPlanCandidates()
-        } else if (navPlan.pointA != null) {
-            mapOverlay.post {
-                mapCanvas.animateTo(navPlan.pointA!!.latitude, navPlan.pointA!!.longitude, maxOf(mapCanvas.zoom, 15.2))
-            }
-        }
-    }
-
-    private fun enterNavPlannerModeWithA(lat: Double, lon: Double, label: String) {
-        searchPin = null
-        dock = DockMode.NavPlanner
-        navPlan.holdAtA = true
-        prefsStore.setNavHoldAtA(true)
-        navPlan.stayAtB = prefsStore.isNavStayAtB()
-        if (!mapOpen) openMapOverlay(fitToRoute = false)
-        setNavPointA(lat, lon, label, forceAnchor = true)
-    }
-
-    private fun enterNavPlannerModeWithB(lat: Double, lon: Double, label: String) {
-        searchPin = null
-        dock = DockMode.NavPlanner
-        navPlan.holdAtA = prefsStore.isNavHoldAtA()
-        navPlan.stayAtB = prefsStore.isNavStayAtB()
-        if (navPlan.pointA == null) {
-            val a = resolveCurrentNavPointA()
-                ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Başlanğıc A")
-            navPlan.pointA = a
-            prefsStore.setNavPointA(a.latitude, a.longitude, a.name)
-        }
-        if (!mapOpen) openMapOverlay(fitToRoute = false)
-        setNavPointB(lat, lon, label)
-    }
-
-    /** Back to the route card if the A → B planner is showing; any other mode stays as it is. */
-    private fun leaveNavPlanner() {
-        if (dock == DockMode.NavPlanner) dock = DockMode.RouteCard
-    }
-
-    private fun exitNavPlannerMode() {
-        leaveNavPlanner()
-        navPlan.pickTarget = MapPickTarget.NONE
-        navPlan.pendingAddPoint = null
-        navPlan.pendingAddLabel = ""
-        navPlan.pendingAddStartNow = false
-        if (SimForegroundService.sActiveRouteId != "__nav_ab__") {
-            navPlan.pointB = null
-            navPlan.candidates = emptyList()
-            navPlan.selectedIdx = 0
-        }
-        if (mapOpenedDirectlyForNav && mapOpen) {
-            closeMapOverlay()
-            return
-        }
-        renderBottomDock()
-        syncMapOverlays()
-        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-    }
-
-    private fun clearNavPointB() {
-        navPlanTask.cancel()
-        navPlan.loading = false
-        navPlan.pointB = null
-        navPlan.candidates = emptyList()
-        navPlan.selectedIdx = 0
-        if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__") {
-            sendSimServiceAction(SimForegroundService.ACTION_STOP_SIM)
-            simState.active = false
-            prefsStore.saveState(simState)
-            refreshSimStatusSnapshot(activeOverride = false, routePlaying = false, routePaused = false, activeRouteId = "")
-            workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-        }
-        if (dock == DockMode.NavPlanner) {
-            navPlan.pickTarget = MapPickTarget.PICK_B
-            renderBottomDock()
-            syncMapOverlays()
-        }
-        showToast("B nöqtəsi silindi")
-    }
-
-    /**
-     * A selected fixed location stays ONE entry in the saved list. When its address (coordinates)
-     * changes, move that entry instead of letting a teleport promote a second "Konum".
-     * Returns the label to use, or null when no saved location existed at the old coordinates.
-     */
-    private fun reconcileFixedAFavorite(
-        oldLat: Double,
-        oldLon: Double,
-        newLat: Double,
-        newLon: Double,
-        proposedLabel: String
-    ): String? {
-        val old = prefsStore.loadFavorites().firstOrNull {
-            kotlin.math.abs(it.lat - oldLat) < 0.00002 && kotlin.math.abs(it.lon - oldLon) < 0.00002
-        }
-        if (kotlin.math.abs(oldLat - newLat) < 0.00002 && kotlin.math.abs(oldLon - newLon) < 0.00002) {
-            // Same address: a typed name renames the existing entry in place, a generated
-            // label (map pick / coordinate fallback) keeps its name.
-            val generated = proposedLabel.startsWith("Sabit A: ") ||
-                proposedLabel.matches(Regex("^-?\\d+\\.\\d+, -?\\d+\\.\\d+$"))
-            if (!generated && old != null && old.name != proposedLabel) {
-                prefsStore.renameFavorite(old.lat, old.lon, proposedLabel)
-                reloadSavedLocationsCache()
-            }
-            return proposedLabel
-        }
-        val moved = old ?: return null
-        // Coordinate-only picks (map tap / marker drag) get a generated "Sabit A: ..." label;
-        // keep the location's own name when moving it.
-        val label = if (proposedLabel.startsWith("Sabit A: ") && moved.name.isNotBlank()) moved.name else proposedLabel
-        prefsStore.deleteFavorite(moved.lat, moved.lon)
-        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(newLat, newLon, simState.alt, 0, label, ""))
-        reloadSavedLocationsCache()
-        return label
-    }
-
-    private fun selectedFixedACoords(): Pair<Double, Double> =
-        if (prefsStore.hasNavPointA()) prefsStore.getNavPointALat() to prefsStore.getNavPointALon()
-        else Double.NaN to Double.NaN
-
-    private fun refreshWorkspaceAfterLocationEdit() {
-        refreshSimStatusSnapshot()
-        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-    }
-
-    private fun setNavPointA(lat: Double, lon: Double, label: String, forceAnchor: Boolean = navPlan.holdAtA) {
-        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        val (oldLat, oldLon) = selectedFixedACoords()
-        val finalLbl = reconcileFixedAFavorite(oldLat, oldLon, lat, lon, cleanLbl) ?: cleanLbl
-        val wp = RouteWaypoint(lat, lon, finalLbl)
-        navPlan.pointA = wp
-        prefsStore.setNavPointA(lat, lon, finalLbl)
-        navPlan.pickTarget = if (navPlan.pointB == null) MapPickTarget.PICK_B else MapPickTarget.NONE
-        if (forceAnchor) {
-            // The favorite was already moved above; promoting again would add a new Konum.
-            startPointSimulation(lat, lon, finalLbl, alsoJoystick = false, promoteFavorite = false)
-        }
-        if (navPlan.pointB != null) {
-            fetchNavPlanCandidates()
-        } else {
-            renderBottomDock()
-            syncMapOverlays()
-            if (!forceAnchor) {
-                showToast("Sabit A təyin edildi — indi hədəf B ünvanını seçin")
-            }
-        }
-    }
-
-    private fun setNavPointB(lat: Double, lon: Double, label: String) {
-        val cleanLbl = label.ifBlank { "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon) }
-        if (navPlan.pointA == null) {
-            val a = resolveCurrentNavPointA()
-                ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Başlanğıc A")
-            navPlan.pointA = a
-            prefsStore.setNavPointA(a.latitude, a.longitude, a.name)
-        }
-        navPlan.pointB = RouteWaypoint(lat, lon, cleanLbl)
-        navPlan.pickTarget = MapPickTarget.NONE
-        fetchNavPlanCandidates()
-    }
-
-    private fun swapNavEndpoints() {
-        val a = navPlan.pointA ?: return
-        val b = navPlan.pointB ?: return
-        navPlan.pointA = b
-        navPlan.pointB = a
-        prefsStore.setNavPointA(b.latitude, b.longitude, b.name)
-        if (navPlan.holdAtA && !(simStatus.active && simStatus.routePlaying)) {
-            startPointSimulation(b.latitude, b.longitude, b.name, alsoJoystick = false)
-        }
-        fetchNavPlanCandidates()
-    }
-
-    private fun fetchNavPlanCandidates() {
-        val a = navPlan.pointA ?: return
-        val b = navPlan.pointB ?: return
-        val prof = navPlan.profile
-        if (prof == TransportProfile.STRAIGHT) {
-            navPlanTask.cancel()
-            val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-            navPlan.loading = false
-            navPlan.candidates = listOf(
-                RouteCandidate("Birbaşa xətt", prof.labelAz, d, d / 10.0, listOf(a, b))
-            )
-            navPlan.selectedIdx = 0
-            renderBottomDock()
-            syncMapOverlays()
-            mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
-            return
-        }
-        navPlan.loading = true
-        navPlan.candidates = emptyList()
-        renderBottomDock()
-        syncMapOverlays()
-
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        navPlanTask.launch({
-            NetworkEngines.computeOptimalCandidates(
-                waypoints = listOf(a, b),
-                profile = prof,
-                strategy = RouteStrategy.FASTEST,
-                googleKey = googleKey,
-                routeEngine = engine
-            )
-        }, recover = { emptyList() }) { cands ->
-            if (dock != DockMode.NavPlanner) return@launch
-            val resolved = if (cands.isNotEmpty()) cands else {
-                val d = RouteGeometry.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                listOf(RouteCandidate("Birbaşa yol", prof.labelAz, d, d / 10.0, listOf(a, b)))
-            }
-            navPlan.loading = false
-            navPlan.candidates = resolved
-            navPlan.selectedIdx = 0
-            renderBottomDock()
-            syncMapOverlays()
-            mapOverlay.post { fitCameraToSelectedRoute(animate = true) }
-        }
-    }
-
-    private fun startNavPlanPlayback() {
-        val a = navPlan.pointA
-        val b = navPlan.pointB
-        if (a == null || b == null) {
-            showToast("Əvvəlcə A və B nöqtələrini təyin edin", isError = true)
-            return
-        }
-        val chosen = navPlan.candidates.getOrNull(navPlan.selectedIdx)
-        val coords = if (chosen != null && chosen.coords.size >= 2) chosen.coords else listOf(a, b)
-        startNavPlanPlaybackWithCoords(a, b, coords)
-    }
-
-    private fun startNavPlanPlaybackWithCoords(a: RouteWaypoint, b: RouteWaypoint, coords: List<RouteWaypoint>) {
-        val aLbl = a.name.ifBlank { "Sabit A" }
-        val bLbl = b.name.ifBlank { "%.4f, %.4f".format(Locale.US, b.latitude, b.longitude) }
+    /** Plays the planner's A → B route in the engine; see [NavPlannerHost.startNavRoute]. */
+    private fun startNavRoute(
+        a: RouteWaypoint,
+        b: RouteWaypoint,
+        coords: List<RouteWaypoint>,
+        aLbl: String,
+        bLbl: String,
+        stayAtB: Boolean
+    ) {
         val routeName = "$aLbl → $bLbl"
         val geoPts = coords.mapIndexed { idx, wp ->
             val pName = when (idx) {
@@ -1378,14 +1133,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             SimState.GeoPoint(wp.latitude, wp.longitude, simState.alt, 0, pName, "")
         }
         runWithLocationPermission {
-            SimForegroundService.setActiveRoutePoints("__nav_ab__", routeName, geoPts)
+            SimForegroundService.setActiveRoutePoints(NavPlannerController.NAV_ROUTE_ID, routeName, geoPts)
             simState.lat = a.latitude
             simState.lon = a.longitude
             simState.active = true
             syncSettingsToEngine(pushIfActive = false, syncStepFromProfile = false)
             prefsStore.addOrPromoteFavorite(SimState.GeoPoint(b.latitude, b.longitude, simState.alt, 0, bLbl, ""))
             reloadSavedLocationsCache()
-            val repOverride = if (navPlan.stayAtB) 1 else -1
+            val repOverride = if (stayAtB) 1 else -1
             sendSimServiceAction(SimForegroundService.ACTION_START_ROUTE) {
                 putExtra(SimForegroundService.EXTRA_REPEAT_OVERRIDE, repOverride)
             }
@@ -1395,7 +1150,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
                 lonOverride = a.longitude,
                 routePlaying = true,
                 routePaused = false,
-                activeRouteId = "__nav_ab__",
+                activeRouteId = NavPlannerController.NAV_ROUTE_ID,
                 activeRouteName = routeName
             )
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
@@ -1407,148 +1162,28 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    private fun completeSimplePickA(
-        lat: Double,
-        lon: Double,
-        label: String,
-        startNowOverride: Boolean = navPlan.holdAtA
-    ) {
-        val cleanLbl = label.trim().ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        val (oldLat, oldLon) = selectedFixedACoords()
-        // Editing the address of the selected fixed location moves its existing saved entry;
-        // only a brand-new point (nothing selected at the old coordinates) is added.
-        val finalLbl = reconcileFixedAFavorite(oldLat, oldLon, lat, lon, cleanLbl) ?: run {
-            prefsStore.addOrPromoteFavorite(SimState.GeoPoint(lat, lon, simState.alt, 0, cleanLbl, ""))
-            reloadSavedLocationsCache()
-            cleanLbl
-        }
-        navPlan.pointA = RouteWaypoint(lat, lon, finalLbl)
-        prefsStore.setNavPointA(lat, lon, finalLbl)
-        leaveNavPlanner()
-        navPlan.pickTarget = MapPickTarget.NONE
-        navPlan.pendingAddPoint = null
-        navPlan.pendingAddLabel = ""
-        navPlan.pendingAddStartNow = false
-        if (mapOpen) closeMapOverlay()
-        if (startNowOverride) {
-            startPointSimulation(lat, lon, finalLbl, alsoJoystick = false)
-        } else {
-            refreshSimStatusSnapshot()
+    /** Stops the engine if it is playing the planner's route; see [NavPlannerHost.stopNavRouteIfPlaying]. */
+    private fun stopNavRouteIfPlaying() {
+        if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == NavPlannerController.NAV_ROUTE_ID) {
+            sendSimServiceAction(SimForegroundService.ACTION_STOP_SIM)
+            simState.active = false
+            prefsStore.saveState(simState)
+            refreshSimStatusSnapshot(activeOverride = false, routePlaying = false, routePaused = false, activeRouteId = "")
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-            showToast("Sabit A yeniləndi: $finalLbl")
         }
     }
 
-    private fun executeMoveSimpleAToB(
-        aLat: Double,
-        aLon: Double,
-        aLabel: String,
-        bLat: Double,
-        bLon: Double,
-        bLabel: String,
-        profile: TransportProfile
-    ) {
-        val wpA = RouteWaypoint(aLat, aLon, aLabel)
-        val wpB = RouteWaypoint(bLat, bLon, bLabel)
-        navPlan.pointA = wpA
-        navPlan.pointB = wpB
-        navPlan.profile = profile
-        navPlan.holdAtA = true
-        navPlan.stayAtB = true
-        prefsStore.setNavPointA(aLat, aLon, aLabel)
-        prefsStore.addOrPromoteFavorite(SimState.GeoPoint(aLat, aLon, simState.alt, 0, aLabel, ""))
-        reloadSavedLocationsCache()
+    override fun onOpenAddPointA() = navPlanner.openAddPointA()
 
-        if (profile == TransportProfile.STRAIGHT) {
-            moveAToBTask.cancel()
-            startNavPlanPlaybackWithCoords(wpA, wpB, listOf(wpA, wpB))
-            return
-        }
-        showToast("Yol hesablanır: $aLabel → $bLabel...")
-        val googleKey = state.ui.googleRoutesKey
-        val engine = state.ui.routeEngine
-        moveAToBTask.launch({
-            NetworkEngines.computeQuickRoute(
-                waypoints = listOf(wpA, wpB),
-                profile = profile,
-                googleKey = googleKey,
-                routeEngine = engine
-            )
-        }, recover = { emptyList() }) { coords ->
-            val resolved = if (coords.size >= 2) coords else listOf(wpA, wpB)
-            startNavPlanPlaybackWithCoords(wpA, wpB, resolved)
-        }
-    }
+    override fun onSelectSavedPointA(lat: Double, lon: Double, label: String) = navPlanner.selectSavedPointA(lat, lon, label)
 
-    override fun onOpenAddPointA() {
-        val initLat = if (simStatus.active) simStatus.lat else simStatus.fixedALat
-        val initLon = if (simStatus.active) simStatus.lon else simStatus.fixedALon
-        SimEngineDialogs.showAddPointADialog(
-            this,
-            palette,
-            initLat,
-            initLon,
-            onSavePointA = { lat, lon, label, startNow ->
-                navPlan.holdAtA = startNow
-                completeSimplePickA(lat, lon, label, startNow)
-            },
-            onPickFromMap = { prefillLabel, startNow ->
-                searchPin = null
-                mapOpenedDirectlyForNav = !mapOpen
-                dock = DockMode.NavPlanner
-                navPlan.holdAtA = startNow
-                navPlan.pickTarget = MapPickTarget.SIMPLE_ADD_A
-                navPlan.pendingAddPoint = null
-                navPlan.pendingAddLabel = prefillLabel
-                navPlan.pendingAddStartNow = startNow
-                openMapOverlay(fitToRoute = false)
-                mapOverlay.post { mapCanvas.animateTo(initLat, initLon, maxOf(mapCanvas.zoom, 15.2)) }
-            }
-        )
-    }
+    override fun onStartPointA(lat: Double, lon: Double, label: String) = navPlanner.startPointA(lat, lon, label)
 
-    override fun onSelectSavedPointA(lat: Double, lon: Double, label: String) {
-        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
-        prefsStore.setNavPointA(lat, lon, cleanLbl)
-        refreshSimStatusSnapshot()
-        workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
-        showToast("Seçildi: $cleanLbl · Başlamaq üçün 'Başlat' vurun")
-    }
+    override fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String) = navPlanner.openGoToB(aLat, aLon, aLabel)
 
-    override fun onStartPointA(lat: Double, lon: Double, label: String) {
-        val cleanLbl = label.ifBlank { "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon) }
-        navPlan.pointA = RouteWaypoint(lat, lon, cleanLbl)
-        prefsStore.setNavPointA(lat, lon, cleanLbl)
-        startPointSimulation(lat, lon, cleanLbl, alsoJoystick = false, promoteFavorite = false)
-    }
+    override fun onEditSavedPointA(lat: Double, lon: Double, curName: String) = navPlanner.editSavedPointA(lat, lon, curName)
 
-    override fun onOpenGoToBFromPointA(aLat: Double, aLon: Double, aLabel: String) {
-        val cleanA = aLabel.ifBlank { "Sabit A" }
-        navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
-        prefsStore.setNavPointA(aLat, aLon, cleanA)
-        SimEngineDialogs.showGoToDestinationBDialog(
-            this,
-            palette,
-            prefsStore,
-            aLat, aLon, cleanA,
-            onStartMoveToB = { bLat, bLon, bLabel, profile ->
-                executeMoveSimpleAToB(aLat, aLon, cleanA, bLat, bLon, bLabel, profile)
-            },
-            onPickBFromMap = { profile ->
-                searchPin = null
-                mapOpenedDirectlyForNav = !mapOpen
-                dock = DockMode.NavPlanner
-                navPlan.pointA = RouteWaypoint(aLat, aLon, cleanA)
-                navPlan.pointB = null
-                navPlan.profile = profile
-                navPlan.stayAtB = true
-                navPlan.pickTarget = MapPickTarget.SIMPLE_PICK_B
-                openMapOverlay(fitToRoute = false)
-                mapOverlay.post { mapCanvas.animateTo(aLat, aLon, maxOf(mapCanvas.zoom, 14.8)) }
-            }
-        )
-    }
+    override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) = navPlanner.pickSavedPointAOnMap(lat, lon, label)
 
     override fun onRenameSavedPointA(lat: Double, lon: Double, curName: String) {
         UiKit.showPromptDialog(this, palette, "Nöqtənin Adı", "Yeni ad", curName) { name ->
@@ -1568,42 +1203,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         }
     }
 
-    override fun onEditSavedPointA(lat: Double, lon: Double, curName: String) {
-        SimEngineDialogs.showAddPointADialog(
-            this,
-            palette,
-            lat,
-            lon,
-            onSavePointA = { nLat, nLon, nLabel, startNow ->
-                val entered = nLabel.trim()
-                // The dialog fills "lat, lon" when no name is typed; keep the old name then.
-                val generated = entered.matches(Regex("^-?\\d+\\.\\d+, -?\\d+\\.\\d+$"))
-                val label = if (entered.isBlank() || generated) curName else entered
-                val finalLbl = reconcileFixedAFavorite(lat, lon, nLat, nLon, label) ?: label
-                navPlan.pointA = RouteWaypoint(nLat, nLon, finalLbl)
-                prefsStore.setNavPointA(nLat, nLon, finalLbl)
-                refreshWorkspaceAfterLocationEdit()
-                if (startNow) {
-                    onStartPointA(nLat, nLon, finalLbl)
-                } else {
-                    showToast("Konum yeniləndi: $finalLbl")
-                }
-            },
-            onPickFromMap = { prefillLabel, startNow ->
-                val label = prefillLabel.trim().ifBlank { curName }
-                // Make this saved location the selected fixed A, so a map pick moves it
-                // in place instead of creating another Konum.
-                navPlan.pointA = RouteWaypoint(lat, lon, label)
-                prefsStore.setNavPointA(lat, lon, label)
-                navPlan.holdAtA = startNow
-                navPlan.pickTarget = MapPickTarget.PICK_A
-                dock = DockMode.NavPlanner
-                openMapOverlay(fitToRoute = false)
-                mapOverlay.post { mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.2)) }
-            }
-        )
-    }
-
     override fun onDeleteSavedPointsBatch(items: List<SavedLocationItem>) {
         if (items.isEmpty()) return
         UiKit.showConfirmDialog(
@@ -1619,411 +1218,6 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             refreshSimStatusSnapshot()
             workspaceScreens.render(state, buildUndoCountsMap(), simStatus)
             showToast("${items.size} konum silindi")
-        }
-    }
-
-    override fun onPickSavedPointAOnMap(lat: Double, lon: Double, label: String) {
-        searchPin = null
-        mapOpenedDirectlyForNav = !mapOpen
-        dock = DockMode.NavPlanner
-        navPlan.pointA = RouteWaypoint(lat, lon, label)
-        if (SimForegroundService.sActiveRouteId != "__nav_ab__") {
-            navPlan.pointB = null
-            navPlan.candidates = emptyList()
-            navPlan.selectedIdx = 0
-        }
-        navPlan.pickTarget = MapPickTarget.NONE
-        openMapOverlay(fitToRoute = false)
-        mapOverlay.post { mapCanvas.animateTo(lat, lon, maxOf(mapCanvas.zoom, 15.4)) }
-    }
-
-    private fun saveNavPlanAsRoute() {
-        val a = navPlan.pointA
-        val b = navPlan.pointB
-        if (a == null || b == null) {
-            showToast("Yadda saxlamaq üçün A və B təyin olunmalıdır", isError = true)
-            return
-        }
-        val chosen = navPlan.candidates.getOrNull(navPlan.selectedIdx)
-        val coords = if (chosen != null && chosen.coords.size >= 2) chosen.coords else listOf(a, b)
-        val aLbl = a.name.ifBlank { "Başlanğıc A" }
-        val bLbl = b.name.ifBlank { "Ünvan B" }
-        val pts = coords.mapIndexed { i, c ->
-            RoutePoint(c.latitude, c.longitude, id = RouteOps.generateId(i), name = c.name)
-        }
-        val prof = activeProfile()
-        val newRoute = RouteOps.createEmptyRoute("$aLbl → $bLbl", pts)
-        newRoute.waypoints = mutableListOf(a.copy(), b.copy())
-        RouteOps.syncRouteEndpoints(newRoute)
-        prof.routes.add(0, newRoute)
-        prof.selectedRouteId = newRoute.id
-        if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
-        leaveNavPlanner()
-        navPlan.pickTarget = MapPickTarget.NONE
-        refreshWorkspaceAndMap()
-        showToast("Marşrut siyahıya saxlanıldı")
-    }
-
-    private fun buildSimpleAddPointADockContent(box: LinearLayout, palette: ThemePalette) {
-        val hdr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8f)
-            }
-            addView(UiKit.makeText(this@MainActivity, "Yeni Sabit A Nöqtəsi", TextSize.LARGE, palette.text, bold = true))
-            addView(UiKit.makeText(this@MainActivity, "Xəritəyə toxunun, pini sürüşdürün və ya ünvan axtarın", TextSize.CAPTION, palette.textMuted, maxLines = 1))
-        }
-        hdr.addView(titleCol)
-        hdr.addView(dockKit.chip("Ləğv et", AppIcon.CLOSE, DockBtn.SECONDARY) { exitNavPlannerMode() })
-        box.addView(hdr)
-
-        val picked = navPlan.pendingAddPoint
-        val statusRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.roundBox(this@MainActivity, if (picked != null) palette.accentSoft else palette.cardElevated, 11f, if (picked != null) palette.accent else palette.border, 0.9f)
-            setPadding(dp(10f), dp(7f), dp(8f), dp(7f))
-        }
-        statusRow.addView(UiKit.makeText(this, TextSize.CAPTION, if (picked != null) palette.accent else palette.textMuted, bold = true, maxLines = 1).apply {
-            text = if (picked != null) {
-                "Seçilmiş: %.5f, %.5f".format(Locale.US, picked.latitude, picked.longitude)
-            } else {
-                "Məkan seçilməyib — xəritəyə toxunun"
-            }
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6f)
-            }
-        })
-        statusRow.addView(dockKit.chip("Mərkəzi seç", AppIcon.GPS, DockBtn.SECONDARY) {
-            navPlan.pendingAddPoint = RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, navPlan.pendingAddLabel)
-            renderBottomDock()
-            syncMapOverlays()
-        })
-        box.addView(statusRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8f)
-        })
-
-        val etName = UiKit.makeEditText(this, palette, "Məkan adı (məs: Ev, İş, Metro)", navPlan.pendingAddLabel).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.SMALL.sp)
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    navPlan.pendingAddLabel = s?.toString() ?: ""
-                }
-            })
-        }
-        box.addView(etName, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(7f)
-        })
-
-        // An option (checkbox-like chip), then the one primary action: they used to sit side by side
-        // as two look-alike buttons.
-        box.addView(UiKit.makeFilterChip(this, palette, "Saxlayan kimi başlat", AppIcon.PLAY, navPlan.pendingAddStartNow) {
-            navPlan.pendingAddStartNow = !navPlan.pendingAddStartNow
-            renderBottomDock()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8f)
-        })
-        dockKit.addButtonRow(box, 8f, dockKit.button("Sabit A saxla", AppIcon.CHECK, DockBtn.PRIMARY, enabled = picked != null) {
-            val pt = navPlan.pendingAddPoint
-            if (pt == null) {
-                showToast("Əvvəlcə xəritədən nöqtə seçin", isError = true)
-            } else {
-                completeSimplePickA(pt.latitude, pt.longitude, navPlan.pendingAddLabel, navPlan.pendingAddStartNow)
-            }
-        } to 1f)
-    }
-
-    private fun buildNavPlannerDockContent(box: LinearLayout, palette: ThemePalette) {
-        if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
-            buildSimpleAddPointADockContent(box, palette)
-            return
-        }
-        val hdr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isClickable = true
-            setOnClickListener {
-                cardCollapsed = !cardCollapsed
-                state.ui.cardCollapsed = cardCollapsed
-                renderBottomDock()
-            }
-        }
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(UiKit.makeText(this@MainActivity, "Sabit A → B Ünvana Get", TextSize.LARGE, palette.text, bold = true))
-            if (cardCollapsed) {
-                val bTxt = navPlan.pointB?.name?.ifBlank { "B" } ?: "B seçilməyib"
-                addView(UiKit.makeText(this@MainActivity, "${navPlan.pointA?.name ?: "A"} → $bTxt", TextSize.CAPTION, palette.textMuted, maxLines = 1))
-            }
-        }
-        hdr.addView(titleCol)
-        if (navPlan.pointA != null && navPlan.pointB != null) {
-            hdr.addView(
-                dockKit.chip("A↔B", AppIcon.REVERSE, DockBtn.SECONDARY) { swapNavEndpoints() },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(5f)
-                }
-            )
-        }
-        hdr.addView(
-            ImageView(this).apply {
-                setImageDrawable(VectorIconDrawable(if (cardCollapsed) AppIcon.CHEVRON_UP else AppIcon.CHEVRON_DOWN, palette.textMuted, 2.2f))
-            },
-            LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(6f) }
-        )
-        hdr.addView(dockKit.chip("Çıx", AppIcon.CLOSE, DockBtn.SECONDARY) { exitNavPlannerMode() })
-        box.addView(hdr)
-
-        if (cardCollapsed) return
-
-        if (simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__") {
-            box.addView(buildLiveSimBanner(palette), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(7f)
-            })
-        }
-
-        if (navPlan.pickTarget != MapPickTarget.NONE) {
-            val isSimpleAdd = navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A
-            val isA = isSimpleAdd || navPlan.pickTarget == MapPickTarget.PICK_A
-            val targetName = if (isA) "Sabit A nöqtəsi" else "Hədəf B ünvanı"
-            val pickClr = if (isA) palette.accent else palette.danger
-            val bannerRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = UiKit.roundBox(this@MainActivity, if (isA) palette.accentSoft else palette.dangerSoft, 10f)
-                setPadding(dp(10f), dp(5f), dp(6f), dp(5f))
-            }
-            bannerRow.addView(UiKit.makeText(this, "$targetName üçün xəritəyə toxun və ya axtar", TextSize.CAPTION, pickClr, bold = true, maxLines = 1).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (!isSimpleAdd) {
-                bannerRow.addView(UiKit.makeChipButton(this, palette, "Hazır", null, palette.surface, pickClr, pickClr, 8f, 8f, 3f, 11f) {
-                    navPlan.pickTarget = MapPickTarget.NONE
-                    renderBottomDock()
-                    syncMapOverlays()
-                })
-            }
-            box.addView(bannerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6f)
-            })
-            if (isSimpleAdd) return
-        }
-
-        // Compact Single-Line Point A Row (tap row = search/pick/coords, GPS icon = tap map)
-        val aRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(this@MainActivity, palette.cardElevated, palette.ripple, 11f, if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.border, 1f)
-            setPadding(dp(9f), dp(7f), dp(6f), dp(7f))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                SimEngineDialogs.showAddPointADialog(
-                    this@MainActivity,
-                    palette,
-                    navPlan.pointA?.latitude ?: simStatus.fixedALat,
-                    navPlan.pointA?.longitude ?: simStatus.fixedALon,
-                    onSavePointA = { lat, lon, label, startNow ->
-                        navPlan.holdAtA = startNow
-                        prefsStore.setNavHoldAtA(startNow)
-                        setNavPointA(lat, lon, label, forceAnchor = startNow)
-                    },
-                    onPickFromMap = { _, startNow ->
-                        navPlan.holdAtA = startNow
-                        prefsStore.setNavHoldAtA(startNow)
-                        navPlan.pickTarget = MapPickTarget.PICK_A
-                        renderBottomDock()
-                        syncMapOverlays()
-                    }
-                )
-            }
-        }
-        aRow.addView(UiKit.makeBadge(this, "A", palette.accent, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = dp(8f)
-        })
-        aRow.addView(TextView(this).apply {
-            val a = navPlan.pointA
-            text = if (a != null) {
-                "${a.name.ifBlank { "Sabit A" }} · %.4f, %.4f".format(Locale.US, a.latitude, a.longitude)
-            } else "Sabit A nöqtəsini seçin..."
-            setTextColor(if (a != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6f)
-            }
-        })
-        aRow.addView(UiKit.makeFilterChip(this, palette, "Sabit qal", null, navPlan.holdAtA) {
-            navPlan.holdAtA = !navPlan.holdAtA
-            prefsStore.setNavHoldAtA(navPlan.holdAtA)
-            if (navPlan.holdAtA && navPlan.pointA != null && !(simStatus.active && simStatus.routePlaying)) {
-                val pt = navPlan.pointA!!
-                startPointSimulation(pt.latitude, pt.longitude, pt.name, alsoJoystick = false)
-            }
-            renderBottomDock()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = dp(5f)
-        })
-        aRow.addView(UiKit.makeCircleIconButton(
-            this, palette, AppIcon.GPS, 30f,
-            if (navPlan.pickTarget == MapPickTarget.PICK_A) palette.accent else palette.surface,
-            if (navPlan.pickTarget == MapPickTarget.PICK_A) UiKit.WHITE else palette.accent,
-            if (navPlan.pickTarget == MapPickTarget.PICK_A) 0 else palette.border
-        ) {
-            navPlan.pickTarget = if (navPlan.pickTarget == MapPickTarget.PICK_A) MapPickTarget.NONE else MapPickTarget.PICK_A
-            renderBottomDock()
-            syncMapOverlays()
-        })
-        box.addView(aRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(7f)
-        })
-
-        // Compact Single-Line Point B Row (tap row = search/saved dialog, X = CLEAR B, GPS icon = tap map)
-        val bRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.rippleBox(this@MainActivity, palette.cardElevated, palette.ripple, 11f, if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.border, 1f)
-            setPadding(dp(9f), dp(7f), dp(6f), dp(7f))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val curA = navPlan.pointA ?: resolveCurrentNavPointA()
-                    ?: RouteWaypoint(mapCanvas.centerLat, mapCanvas.centerLon, "Sabit A")
-                SimEngineDialogs.showGoToDestinationBDialog(
-                    this@MainActivity,
-                    palette,
-                    prefsStore,
-                    curA.latitude, curA.longitude, curA.name,
-                    onStartMoveToB = { bLat, bLon, bLbl, prof ->
-                        navPlan.profile = prof
-                        navPlan.pointA = curA
-                        setNavPointB(bLat, bLon, bLbl)
-                    },
-                    onPickBFromMap = { prof ->
-                        navPlan.profile = prof
-                        navPlan.pickTarget = MapPickTarget.PICK_B
-                        renderBottomDock()
-                        syncMapOverlays()
-                    }
-                )
-            }
-        }
-        bRow.addView(UiKit.makeBadge(this, "B", palette.danger, UiKit.WHITE, 99f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = dp(8f)
-        })
-        bRow.addView(TextView(this).apply {
-            val b = navPlan.pointB
-            text = if (b != null) {
-                "${b.name.ifBlank { "Hədəf B" }} · %.4f, %.4f".format(Locale.US, b.latitude, b.longitude)
-            } else "Ünvan axtarın və ya xəritədən B seçin..."
-            setTextColor(if (b != null) palette.text else palette.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, TextSize.CAPTION.sp)
-            typeface = UiKit.font(Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(5f)
-            }
-        })
-        if (navPlan.pointB != null) {
-            bRow.addView(UiKit.makeCircleIconButton(
-                this, palette, AppIcon.CLOSE, 30f,
-                palette.dangerSoft, palette.danger, palette.danger
-            ) {
-                clearNavPointB()
-            }, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply {
-                marginEnd = dp(5f)
-            })
-        }
-        bRow.addView(UiKit.makeCircleIconButton(
-            this, palette, AppIcon.GPS, 30f,
-            if (navPlan.pickTarget == MapPickTarget.PICK_B) palette.danger else palette.surface,
-            if (navPlan.pickTarget == MapPickTarget.PICK_B) UiKit.WHITE else palette.danger,
-            if (navPlan.pickTarget == MapPickTarget.PICK_B) 0 else palette.border
-        ) {
-            navPlan.pickTarget = if (navPlan.pickTarget == MapPickTarget.PICK_B) MapPickTarget.NONE else MapPickTarget.PICK_B
-            renderBottomDock()
-            syncMapOverlays()
-        })
-        box.addView(bRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(5f)
-        })
-
-        // Transport, then what happens at B on its own row (it used to hide among the transport chips).
-        dockKit.addChipStrip(box, 7f, dockKit.transportChips(navPlan.profile) { p ->
-            navPlan.profile = p
-            if (navPlan.pointA != null && navPlan.pointB != null) fetchNavPlanCandidates() else renderBottomDock()
-        })
-        val endRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6f), 0, dp(2f))
-        }
-        endRow.addView(UiKit.makeText(this, "Sonda:", TextSize.CAPTION, palette.textMuted, bold = true), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) })
-        for ((stay, label) in listOf(true to "B-də sabit qal", false to "Dövr (sonsuz)")) {
-            endRow.addView(UiKit.makeFilterChip(this, palette, label, if (stay) AppIcon.PIN else AppIcon.REVERSE, navPlan.stayAtB == stay) {
-                if (navPlan.stayAtB != stay) {
-                    navPlan.stayAtB = stay
-                    prefsStore.setNavStayAtB(stay)
-                    renderBottomDock()
-                }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
-        }
-        box.addView(endRow)
-
-        if (navPlan.pointA != null && navPlan.pointB == null) {
-            dockKit.addButtonRow(box, 6f, dockKit.button("Bu A nöqtəsində sabit başlat", AppIcon.SHIELD, DockBtn.PRIMARY) {
-                val a = navPlan.pointA!!
-                startPointSimulation(a.latitude, a.longitude, a.name, alsoJoystick = false)
-            } to 1f)
-            return
-        }
-
-        // Route Candidates strip when A and B are set
-        if (navPlan.pointA != null && navPlan.pointB != null) {
-            if (navPlan.loading) {
-                box.addView(UiKit.makeText(this, "A → B yolu hesablanır...", TextSize.CAPTION, palette.info).apply {
-                    setPadding(0, dp(3f), 0, dp(5f))
-                })
-            } else if (navPlan.candidates.isNotEmpty()) {
-                dockKit.addChipStrip(box, 2f, navPlan.candidates.mapIndexed { idx, cand ->
-                    val durS = cand.distanceMeters / (activeProfile().settings.workingSpeed / 3.6).coerceAtLeast(3.0)
-                    UiKit.makeFilterChip(this, palette,
-                        "${cand.label} · ${RouteFormat.formatDistance(cand.distanceMeters)} · ~${RouteFormat.formatDuration(durS)}",
-                        null, idx == navPlan.selectedIdx
-                    ) {
-                        navPlan.selectedIdx = idx
-                        renderBottomDock()
-                        syncMapOverlays()
-                    }
-                })
-            }
-
-            // Primary action row
-            val isNavPlaying = simStatus.active && simStatus.routePlaying && simStatus.activeRouteId == "__nav_ab__"
-            val save = dockKit.button("Marşrut kimi saxla", AppIcon.SAVE, DockBtn.SECONDARY) { saveNavPlanAsRoute() }
-            if (isNavPlaying) {
-                dockKit.addButtonRow(box, 6f,
-                    dockKit.button(if (simStatus.routePaused) "Davam" else "Pauza", if (simStatus.routePaused) AppIcon.PLAY else AppIcon.PAUSE,
-                        DockBtn.WARNING) { onPauseResumeSimulation() } to 1f,
-                    dockKit.button("Dayandır", AppIcon.STOP, DockBtn.DANGER) { onStopSimulation() } to 1f,
-                    save to 1f)
-            } else {
-                dockKit.addButtonRow(box, 6f,
-                    dockKit.button("B-yə get · Başlat", AppIcon.PLAY, DockBtn.PRIMARY) { startNavPlanPlayback() } to 1.45f,
-                    save to 1f)
-            }
         }
     }
 
@@ -2056,7 +1250,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     private fun syncMapOverlays() {
         val route = selectedRoute()
         val o = MapOverlayBuilder.build(
-            route, dock, navPlan, editor.routeWaypoints, editor.selectedVertexIdx, editor.shortcut, optimal.preview,
+            route, dock, navPlanner.plan, editor.routeWaypoints, editor.selectedVertexIdx, editor.shortcut, optimal.preview,
             myLocation, teleportPin, searchPin, mapCanvas.zoom
         ) { points, waypoints -> mapCanvas.computeVisibleReshapeHandles(points, waypoints, maxHandles = 5) }
         mapCanvas.setLiveCursorTarget(
@@ -2077,16 +1271,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onMapTap(lat: Double, lon: Double) {
         searchDropdown.visibility = View.GONE
         if (dock == DockMode.NavPlanner) {
-            when (navPlan.pickTarget) {
-                MapPickTarget.SIMPLE_ADD_A -> {
-                    navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
-                    renderBottomDock()
-                    syncMapOverlays()
-                }
-                MapPickTarget.PICK_A -> setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
-                MapPickTarget.PICK_B, MapPickTarget.SIMPLE_PICK_B -> setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
-                MapPickTarget.NONE -> Unit
-            }
+            navPlanner.onMapTap(lat, lon)
             return
         }
         val route = selectedRoute() ?: return
@@ -2111,44 +1296,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             when (marker.kind) {
                 MapMarkerKind.ALT_BADGE -> onAlternativeLineTap(marker.index)
                 MapMarkerKind.SEARCH_PIN -> searchPin?.let { openTeleportDialog(it.latitude, it.longitude, it.shortName) }
-                MapMarkerKind.START_A -> {
-                    if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
-                        showToast("Pini sürüşdürün və ya altda 'Sabit A Saxla' vurun")
-                        return
-                    }
-                    val a = navPlan.pointA ?: return
-                    SimEngineDialogs.showNavEndpointActionDialog(
-                        this, palette,
-                        isEndpointB = false, label = a.name, lat = a.latitude, lon = a.longitude,
-                        onRepositionOnMap = {
-                            navPlan.pickTarget = MapPickTarget.PICK_A
-                            renderBottomDock()
-                            syncMapOverlays()
-                            showToast("Sabit A üçün xəritəyə toxunun")
-                        },
-                        onTeleportAsFixedA = { startPointSimulation(a.latitude, a.longitude, a.name, alsoJoystick = false) },
-                        onDeletePoint = null
-                    )
-                }
-                MapMarkerKind.END_B -> {
-                    val b = navPlan.pointB ?: return
-                    SimEngineDialogs.showNavEndpointActionDialog(
-                        this, palette,
-                        isEndpointB = true, label = b.name, lat = b.latitude, lon = b.longitude,
-                        onRepositionOnMap = {
-                            navPlan.pickTarget = MapPickTarget.PICK_B
-                            renderBottomDock()
-                            syncMapOverlays()
-                            showToast("Hədəf B üçün xəritəyə toxunun")
-                        },
-                        onTeleportAsFixedA = {
-                            clearNavPointB()
-                            enterNavPlannerModeWithA(b.latitude, b.longitude, b.name)
-                        },
-                        onDeletePoint = { clearNavPointB() }
-                    )
-                }
-                else -> Unit
+                else -> navPlanner.onMarkerTap(marker)
             }
             return
         }
@@ -2174,20 +1322,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onMarkerDragMove(marker: MapMarker, lat: Double, lon: Double) {
         if (dock == DockMode.NavPlanner) {
-            if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
-                if (marker.kind == MapMarkerKind.START_A) {
-                    navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
-                    syncMapOverlays()
-                }
-                return
-            }
-            if (marker.kind == MapMarkerKind.START_A) {
-                navPlan.pointA = RouteWaypoint(lat, lon, navPlan.pointA?.name ?: "Sabit A")
-                syncMapOverlays()
-            } else if (marker.kind == MapMarkerKind.END_B) {
-                navPlan.pointB = RouteWaypoint(lat, lon, navPlan.pointB?.name ?: "Hədəf B")
-                syncMapOverlays()
-            }
+            navPlanner.onMarkerDragMove(marker, lat, lon)
             return
         }
         val route = selectedRoute() ?: return
@@ -2197,19 +1332,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
 
     override fun onMarkerDragEnd(marker: MapMarker, lat: Double, lon: Double) {
         if (dock == DockMode.NavPlanner) {
-            if (navPlan.pickTarget == MapPickTarget.SIMPLE_ADD_A) {
-                if (marker.kind == MapMarkerKind.START_A) {
-                    navPlan.pendingAddPoint = RouteWaypoint(lat, lon, navPlan.pendingAddLabel)
-                    renderBottomDock()
-                    syncMapOverlays()
-                }
-                return
-            }
-            if (marker.kind == MapMarkerKind.START_A) {
-                setNavPointA(lat, lon, "Sabit A: %.5f, %.5f".format(Locale.US, lat, lon))
-            } else if (marker.kind == MapMarkerKind.END_B) {
-                setNavPointB(lat, lon, "Hədəf B: %.5f, %.5f".format(Locale.US, lat, lon))
-            }
+            navPlanner.onMarkerDragEnd(marker, lat, lon)
             return
         }
         val route = selectedRoute() ?: return
@@ -2221,11 +1344,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         if (dock == DockMode.OptimalPreview) {
             optimal.selectCandidate(candidateIndex)
         } else if (dock == DockMode.NavPlanner) {
-            if (candidateIndex in navPlan.candidates.indices) {
-                navPlan.selectedIdx = candidateIndex
-                renderBottomDock()
-                syncMapOverlays()
-            }
+            navPlanner.selectCandidate(candidateIndex)
         }
     }
 
@@ -2304,7 +1423,7 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
             onOpenMapForRoute(route.id)
         } else {
             dock = DockMode.RouteCard
-            navPlan.pickTarget = MapPickTarget.NONE
+            navPlanner.stopPicking()
             openMapOverlay(fitToRoute = false)
         }
     }
@@ -2312,14 +1431,14 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
     override fun onOpenMapForRoute(routeId: String) {
         activeProfile().selectedRouteId = routeId
         dock = DockMode.RouteCard
-        navPlan.pickTarget = MapPickTarget.NONE
+        navPlanner.stopPicking()
         openMapOverlay(fitToRoute = true)
     }
 
     override fun onOpenMapForShortcut(routeId: String) {
         activeProfile().selectedRouteId = routeId
-        leaveNavPlanner()
-        navPlan.pickTarget = MapPickTarget.NONE
+        navPlanner.leave()
+        navPlanner.stopPicking()
         openMapOverlay(fitToRoute = true)
         editor.enter(EditMode.SHORTCUT)
     }
@@ -2330,8 +1449,8 @@ class MainActivity : Activity(), WorkspaceCallbacks, MapCanvasListener {
         prof.routes.add(0, newRoute)
         prof.selectedRouteId = newRoute.id
         if (prof.activeRouteId == null) prof.activeRouteId = newRoute.id
-        leaveNavPlanner()
-        navPlan.pickTarget = MapPickTarget.NONE
+        navPlanner.leave()
+        navPlanner.stopPicking()
         openMapOverlay(fitToRoute = false)
         editor.enter(EditMode.ROUTE)
     }
