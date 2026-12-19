@@ -112,8 +112,10 @@ public final class NativeHookBridge implements HookApi.Backend {
                 safeLogInfo("Skipping com.android.phone hooks (runtime app image corruption)");
             } else if (HookApi.GMS_PKG.equals(targetPkg)
                     || "com.google.android.gms.persistent".equals(targetPkg)) {
-                GmsHooks.init(cl);
-                safeLogInfo("GmsHooks active via native ptrace ART engine for " + targetPkg);
+                // GMS ART hooking crash-loops GMS on Android 16 (Parcel/Binder state
+                // corruption). Stable mode is the default; experimental hooks can be
+                // re-enabled here only after the native hook engine is rewritten.
+                safeLogInfo("GMS hooks disabled (stable mode) for " + targetPkg);
             } else if (targetPkg != null && !targetPkg.isEmpty()) {
                 AppHooks.init(cl, targetPkg);
                 safeLogInfo("AppHooks active via native ptrace ART engine for " + targetPkg);

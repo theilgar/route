@@ -45,6 +45,10 @@ public final class RootHelper {
      * Already-injected PIDs are remembered so a process is never hooked twice.
      */
     public static synchronized RootResult reinjectHookedProcesses(Context ctx) {
+        // Stable mode: no GMS ptrace injection and no background reinject monitor.
+        // Device-isolation test proved our GMS hooks cause a crash loop on Android 16.
+        return new RootResult(true, 0, "STABLE_MODE_NO_GMS_HOOKS", "");
+        /*
         if (ctx == null) return new RootResult(false, -1, "", "Context null");
         ApplicationInfo ai = ctx.getApplicationInfo();
         String nativeDir = ai != null ? ai.nativeLibraryDir : null;
@@ -110,6 +114,7 @@ public final class RootHelper {
         sb.append("fi\n");
         sb.append("exit 0\n");
         return runSu(sb.toString(), 20L);
+        */
     }
 
     /**
