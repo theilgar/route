@@ -222,7 +222,9 @@ object BakCodec {
         val knownRouteKeys = setOf(
             "history_route", "current_route",
             "working_speed", "mock_stride_frequency", "mock_floating_speed",
-            "is_mock_step", "mock_repeat_count", "mock_repeat_interval"
+            "is_mock_step", "mock_repeat_count", "mock_repeat_interval",
+            "speed_profile", "corner_slowdown", "corner_slowdown_pct", "straight_boost",
+            "straight_boost_pct", "natural_wave_pct", "launch_ramp"
         )
         val extraRouteKeys = mutableMapOf<String, Any>()
         val rbKeys = routeBlock.keys()

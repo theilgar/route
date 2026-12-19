@@ -628,7 +628,8 @@ object NetworkEngines {
 
         val out = mutableListOf<SearchResultItem>()
         InputParsers.parseCoordInput(trimmed)?.let { (lat, lon) ->
-            val label = "Koordinat: %.5f, %.5f".format(lat, lon)
+            // Locale.US: in the Azerbaijani locale %f writes a decimal comma, which reads as a separator here.
+            val label = "Koordinat: %.5f, %.5f".format(java.util.Locale.US, lat, lon)
             out.add(SearchResultItem(title = label, shortName = "Koordinat", latitude = lat, longitude = lon))
         }
 

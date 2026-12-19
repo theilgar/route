@@ -30,12 +30,10 @@ object GpxGeoJsonCodec {
             val pts = mutableListOf<RoutePoint>()
             for (j in 0 until trkpts.length) {
                 val pt = trkpts.item(j) as? Element ?: continue
-                val lat = pt.getAttribute("lat").toDoubleOrNull()
-                val lon = pt.getAttribute("lon").toDoubleOrNull()
-                if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
-                    val ele = pt.getElementsByTagName("ele").item(0)?.textContent?.toDoubleOrNull() ?: 0.0
-                    pts.add(RoutePoint(latitude = lat, longitude = lon, altitude = ele, id = RouteOps.generateId(i * 1000 + j)))
-                }
+                val (lat, lon) = latLonOf(pt) ?: continue
+                val ele = pt.getElementsByTagName("ele").item(0)?.textContent?.trim()?.toDoubleOrNull()
+                    ?.takeIf { it.isFinite() } ?: 0.0
+                pts.add(RoutePoint(latitude = lat, longitude = lon, altitude = ele, name = pointName(pt), id = RouteOps.generateId(i * 1000 + j)))
             }
             if (pts.isNotEmpty()) routes.add(RouteOps.createEmptyRoute(name, pts, idOffset = i))
         }
@@ -50,11 +48,8 @@ object GpxGeoJsonCodec {
                 val pts = mutableListOf<RoutePoint>()
                 for (j in 0 until rtepts.length) {
                     val pt = rtepts.item(j) as? Element ?: continue
-                    val lat = pt.getAttribute("lat").toDoubleOrNull()
-                    val lon = pt.getAttribute("lon").toDoubleOrNull()
-                    if (lat != null && lon != null) {
-                        pts.add(RoutePoint(latitude = lat, longitude = lon, id = RouteOps.generateId(i * 1000 + j)))
-                    }
+                    val (lat, lon) = latLonOf(pt) ?: continue
+                    pts.add(RoutePoint(latitude = lat, longitude = lon, name = pointName(pt), id = RouteOps.generateId(i * 1000 + j)))
                 }
                 if (pts.isNotEmpty()) routes.add(RouteOps.createEmptyRoute(name, pts, idOffset = i))
             }
@@ -65,16 +60,34 @@ object GpxGeoJsonCodec {
             val pts = mutableListOf<RoutePoint>()
             for (j in 0 until wpts.length) {
                 val pt = wpts.item(j) as? Element ?: continue
-                val lat = pt.getAttribute("lat").toDoubleOrNull()
-                val lon = pt.getAttribute("lon").toDoubleOrNull()
-                val nm = pt.getElementsByTagName("name").item(0)?.textContent?.trim() ?: ""
-                if (lat != null && lon != null) pts.add(RoutePoint(latitude = lat, longitude = lon, name = nm, id = RouteOps.generateId(j)))
+                val (lat, lon) = latLonOf(pt) ?: continue
+                pts.add(RoutePoint(latitude = lat, longitude = lon, name = pointName(pt), id = RouteOps.generateId(j)))
             }
             if (pts.isNotEmpty()) routes.add(RouteOps.createEmptyRoute(fallbackName.ifBlank { "GPX Marşrut" }, pts))
         }
 
         if (routes.isEmpty()) throw IllegalArgumentException("GPX faylında marşrut nöqtələri tapılmadı.")
         return routes
+    }
+
+    /** The point's coordinates, or null when either is missing, not a number or out of range. */
+    private fun latLonOf(pt: Element): Pair<Double, Double>? {
+        val lat = pt.getAttribute("lat").trim().toDoubleOrNull() ?: return null
+        val lon = pt.getAttribute("lon").trim().toDoubleOrNull() ?: return null
+        if (!lat.isFinite() || !lon.isFinite() || kotlin.math.abs(lat) > 90.0 || kotlin.math.abs(lon) > 180.0) return null
+        return lat to lon
+    }
+
+    /** A point's own <name>, else its <desc> (where [buildGpx] stores point names). */
+    private fun pointName(pt: Element): String {
+        for (tag in arrayOf("name", "desc")) {
+            val nodes = pt.getElementsByTagName(tag)
+            for (k in 0 until nodes.length) {
+                val el = nodes.item(k) as? Element ?: continue
+                if (el.parentNode === pt) return el.textContent?.trim().orEmpty()
+            }
+        }
+        return ""
     }
 
     fun parseGeoJsonText(text: String, fallbackName: String = "GeoJSON"): MutableList<RouteModel> {
@@ -106,8 +119,8 @@ object GpxGeoJsonCodec {
                     val pair = arr.optJSONArray(i) ?: continue
                     val lon = pair.optDouble(0, Double.NaN)
                     val lat = pair.optDouble(1, Double.NaN)
-                    val alt = if (pair.length() > 2) pair.optDouble(2, 0.0) else 0.0
-                    if (lat.isFinite() && lon.isFinite()) {
+                    val alt = (if (pair.length() > 2) pair.optDouble(2, 0.0) else 0.0).takeIf { it.isFinite() } ?: 0.0
+                    if (lat.isFinite() && lon.isFinite() && kotlin.math.abs(lat) <= 90.0 && kotlin.math.abs(lon) <= 180.0) {
                         pts.add(RoutePoint(latitude = lat, longitude = lon, altitude = alt, id = RouteOps.generateId(idx * 1000 + i)))
                     }
                 }
@@ -143,6 +156,9 @@ object GpxGeoJsonCodec {
         }
     }
 
+    /** Decimal text without exponent: GPX readers reject "1.0E-4", which Double.toString writes near 0. */
+    private fun plain(d: Double): String = java.math.BigDecimal.valueOf(d).toPlainString()
+
     /** Serializes [routes] as GPX 1.1 tracks; empty routes are skipped. */
     fun buildGpx(routes: List<RouteModel>, creator: String = "Marsrut Studiyasi"): String {
         val usable = routes.filter { it.points.isNotEmpty() }
@@ -158,9 +174,9 @@ object GpxGeoJsonCodec {
                 append("    <trkseg>\n")
                 for (p in route.points) {
                     if (!p.latitude.isFinite() || !p.longitude.isFinite()) continue
-                    append("      <trkpt lat=\"").append(p.latitude).append("\" lon=\"").append(p.longitude).append("\">")
+                    append("      <trkpt lat=\"").append(plain(p.latitude)).append("\" lon=\"").append(plain(p.longitude)).append("\">")
                     if (p.altitude.isFinite()) {
-                        append("<ele>").append(p.altitude).append("</ele>")
+                        append("<ele>").append(plain(p.altitude)).append("</ele>")
                     }
                     if (p.name.isNotBlank()) {
                         append("<desc>").append(xmlEscape(p.name)).append("</desc>")

@@ -52,9 +52,33 @@ object WorkspaceOps {
     fun parseRouteFile(text: String, name: String, uriStr: String): ImportedBundle = when {
         name.endsWith(".gpx", true) || text.trimStart().startsWith("<") ->
             ImportedBundle("routes", name, uriStr, GpxGeoJsonCodec.parseGpxText(text, name))
-        name.endsWith(".geojson", true) || text.contains("\"FeatureCollection\"") ->
+        name.endsWith(".geojson", true) || looksLikeGeoJson(text) ->
             ImportedBundle("routes", name, uriStr, GpxGeoJsonCodec.parseGeoJsonText(text, name))
         else -> BakCodec.parseBakText(text, name, uriStr)
+    }
+
+    /** A GeoJSON file saved as .json: a Feature/FeatureCollection or a bare line geometry, not a .bak. */
+    private fun looksLikeGeoJson(text: String): Boolean {
+        if (text.contains("\"FeatureCollection\"")) return true
+        if (text.contains("\"data\"") && text.contains("\"route\"")) return false
+        return text.contains("\"coordinates\"") &&
+            Regex("\"type\"\\s*:\\s*\"(Feature|LineString|MultiLineString)\"").containsMatchIn(text)
+    }
+
+    /**
+     * Gives each route that would share an id with a route already in [existing] (or with an
+     * earlier one of [incoming]) a fresh id, so re-importing the same file cannot leave two
+     * routes that selection, deletion and the simulation cannot tell apart.
+     */
+    private fun withUniqueIds(existing: List<RouteModel>, incoming: List<RouteModel>): List<RouteModel> {
+        val taken = existing.mapTo(HashSet()) { it.id }
+        incoming.forEachIndexed { i, r ->
+            if (!taken.add(r.id)) {
+                r.id = RouteOps.generateId(i + 1)
+                taken.add(r.id)
+            }
+        }
+        return incoming
     }
 
     /**
@@ -75,7 +99,8 @@ object WorkspaceOps {
                     routes = bundle.routes,
                     activeRouteId = bundle.activeRouteId ?: bundle.routes.firstOrNull()?.id,
                     selectedRouteId = bundle.routes.firstOrNull()?.id,
-                    lastBakName = bundle.fileName,
+                    // A GPX/GeoJSON import has no .bak yet: saving suggests one named after the profile.
+                    lastBakName = if (bundle.kind == "bak") bundle.fileName else BakCodec.suggestedBakFilename(baseTitle),
                     lastBakUri = if (bundle.kind == "bak") bundle.uriStr else ""
                 )
                 state.profiles.add(np)
@@ -83,8 +108,9 @@ object WorkspaceOps {
             }
             ImportMode.APPEND_CURRENT -> {
                 val prof = activeProfile(state)
-                for (r in bundle.routes) prof.routes.add(r)
-                prof.selectedRouteId = bundle.routes.firstOrNull()?.id
+                val added = withUniqueIds(prof.routes, bundle.routes)
+                for (r in added) prof.routes.add(r)
+                prof.selectedRouteId = added.firstOrNull()?.id
                 if (prof.activeRouteId == null) prof.activeRouteId = prof.selectedRouteId
             }
             ImportMode.REPLACE_CURRENT -> {

@@ -18,9 +18,11 @@ object InputParsers {
 
     fun parseCoordInput(raw: String?): RouteWaypoint? {
         val s = raw?.trim() ?: return null
+        // A place link carries both the place's pin (!3d…!4d…) and the viewport centre (@lat,lon);
+        // the pin comes first because the centre can sit hundreds of metres away from the place.
         val patterns = listOf(
-            Regex("@(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)"),
             Regex("!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)"),
+            Regex("@(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)"),
             Regex("[?&](?:q|ll|query|destination|origin)=(-?\\d+(?:\\.\\d+)?)\\s*(?:,|%2C)\\s*(-?\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE),
             Regex("^(-?\\d+(?:\\.\\d+)?)\\s*[,;\\s]+\\s*(-?\\d+(?:\\.\\d+)?)$")
         )
