@@ -2,6 +2,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+# Kotlin 2.1.0 cannot parse some JDK 25 version strings. Prefer JDK 21 when available.
+if [ -z "${JAVA_HOME:-}" ]; then
+  for jdk in /usr/lib/jvm/java-21-* /data/data/com.termux/files/usr/lib/jvm/java-21-*; do
+    if [ -d "$jdk" ]; then export JAVA_HOME="$jdk"; break; fi
+  done
+fi
+
 SDK_JAR="${ANDROID_JAR:-$ROOT/sdk/android.jar}"
 BUILD="$ROOT/build"
 OUT_APK="$ROOT/MarsrutStudiyasi.apk"
@@ -61,7 +69,7 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
 fi
 
 echo "[3/6] Compiling Kotlin & Java sources..."
-JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" -name "*.java")"
+JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" "$ROOT/stubs" -name "*.java")"
 KT_SRCS="$(find "$ROOT/src" -name "*.kt")"
 
 kotlinc \
