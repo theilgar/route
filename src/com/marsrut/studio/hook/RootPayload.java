@@ -28,12 +28,12 @@ public final class RootPayload {
     private RootPayload() {}
 
     // --- backup containers: native engine borrows the original code into these ---
-    public static Location getLastLocation2Copy(Object thiz, Object request, String pkg) { return null; }
-    public static Location getLastLocation3Copy(Object thiz, Object request, String pkg, String feature) { return null; }
-    public static Location getLastLocation4Copy(Object thiz, Object request, String pkg, String feature, String extra) { return null; }
-    public static void callLocationChangedCopy(Object thiz, Location location) {}
-    public static void requestUpdates4Copy(Object thiz, Object request, Object listener, Object identity, String pkg) {}
-    public static void requestUpdates5Copy(Object thiz, Object request, Object listener, Object identity, Object workSource, String pkg) {}
+    public static Location getLastLocation2Copy(Object thiz, Object a, Object b) { return null; }
+    public static Location getLastLocation3Copy(Object thiz, Object a, Object b, Object c) { return null; }
+    public static Location getLastLocation4Copy(Object thiz, Object a, Object b, Object c, Object d) { return null; }
+    public static void callLocationChangedCopy(Object thiz, Object location) {}
+    public static void requestUpdates4Copy(Object thiz, Object a, Object b, Object c, Object d) {}
+    public static void requestUpdates5Copy(Object thiz, Object a, Object b, Object c, Object d, Object e) {}
     public static void removeUpdatesCopy(Object thiz, Object listener) {}
 
     private static final StringBuilder REPORT = new StringBuilder();
