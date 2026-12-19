@@ -76,6 +76,14 @@
         </receiver>
 
         <receiver
+            android:name=".ipc.LocationTestReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.marsrut.studio.TEST_LOCATION" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".ipc.BootReceiver"
             android:enabled="true"
             android:exported="false"

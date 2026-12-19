@@ -70,48 +70,7 @@ public final class RootHelper {
         sb.append("chcon u:object_r:apk_data_file:s0 \"$RT/libmarsrut_art.so\" \"$RT/mod.apk\" 2>/dev/null || true\n");
         sb.append("STAT=\"$RT/gms_pids\"\n: > \"$STAT.new\"\n");
         sb.append("setenforce 0 2>/dev/null || printf '0' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
-        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
-        sb.append("  for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
-        sb.append("    if grep -qw \"$GPID\" \"$STAT\" 2>/dev/null; then echo \"$GPID\" >> \"$STAT.new\"; continue; fi\n");
-        sb.append("    OUT=\"$($RT/inj64 \"$GPID\" \"$RT/libmarsrut_art.so\" marsrut_inject_entry \"$GPROC|$RT/mod.apk\" 2>&1)\"\n");
-        sb.append("    RC=$?\n");
-        sb.append("    echo \"GMS[$GPROC#$GPID]=$RC:$OUT\"\n");
-        sb.append("    if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT.new\"; fi\n");
-        sb.append("  done\n");
-        sb.append("done\n");
-        sb.append("setenforce 1 2>/dev/null || printf '1' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
-        sb.append("mv -f \"$STAT.new\" \"$STAT\"\n");
-        // Long-lived root monitor: GMS and com.android.phone restart on their
-        // own. Without this their native bridges are lost. The phone bridge only
-        // registers a missing JNI method; it does not install Xposed hooks.
-        sb.append("MON=\"$RT/mon.pid\"\n");
-        sb.append("if [ -f \"$MON\" ] && kill -0 \"$(cat \"$MON\" 2>/dev/null)\" 2>/dev/null; then\n");
-        sb.append("  echo MONITOR_ALREADY_RUNNING\n");
-        sb.append("else\n");
-        sb.append("  (\n");
-        sb.append("    while true; do\n");
-        // Rebuild the pid list from live processes on every pass. Dead pids are
-        // dropped (pid reuse would otherwise suppress injection) and failed
-        // attempts are retried on the next pass instead of being remembered.
-        sb.append("      : > \"$STAT.new\"\n");
-        sb.append("      for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
-        sb.append("        for GPID in $(pidof \"$GPROC\" 2>/dev/null || true); do\n");
-        sb.append("          if grep -qw \"$GPID\" \"$STAT\" 2>/dev/null; then echo \"$GPID\" >> \"$STAT.new\"; continue; fi\n");
-        sb.append("          setenforce 0 2>/dev/null || printf '0' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
-        sb.append("          OUT=\"$($RT/inj64 \"$GPID\" \"$RT/libmarsrut_art.so\" marsrut_inject_entry \"$GPROC|$RT/mod.apk\" 2>&1)\"\n");
-        sb.append("          RC=$?\n");
-        sb.append("          setenforce 1 2>/dev/null || printf '1' > /sys/fs/selinux/enforce 2>/dev/null || true\n");
-        sb.append("          echo \"[$GPROC#$GPID] rc=$RC $OUT\"\n");
-        sb.append("          if [ \"$RC\" -eq 0 ]; then echo \"$GPID\" >> \"$STAT.new\"; fi\n");
-        sb.append("        done\n");
-        sb.append("      done\n");
-        sb.append("      mv -f \"$STAT.new\" \"$STAT\"\n");
-        sb.append("      sleep 1\n");
-        sb.append("    done\n");
-        sb.append("  ) > \"$RT/monitor.log\" 2>&1 &\n");
-        sb.append("  echo $! > \"$MON\"\n");
-        sb.append("  echo MONITOR_STARTED=$!\n");
-        sb.append("fi\n");
+        // GMS injection disabled: hooks live in system_server only (FL-style).
         sb.append("exit 0\n");
         return runSu(sb.toString(), 20L);
         */
@@ -491,18 +450,7 @@ public final class RootHelper {
         sb.append("printf '%s' ").append(shQuote(apkSrc)).append(" >> \"$RT/engine_stamp.txt\"\n");
         sb.append("chmod 0644 \"$RT/engine_stamp.txt\"\n");
         sb.append("echo \"SYS=$SYS_OUT\"\n");
-        sb.append("for GPROC in com.google.android.gms.persistent com.google.android.gms; do\n");
-        sb.append("  GPIDS=\"$(pidof \"$GPROC\" 2>/dev/null || true)\"\n");
-        sb.append("  for GPID in $GPIDS; do\n");
-        sb.append("    GOUT=\"$($RT/inj64 \"$GPID\" \"$ART_SO\" marsrut_inject_entry \"$GPROC|$MOD_APK\" 2>&1)\"\n");
-        sb.append("    GRC=$?\n");
-        sb.append("    if [ \"$GRC\" -ne 0 ]; then\n");
-        sb.append("      echo \"PROC[$GPROC#$GPID]=$GRC:$GOUT\"\n");
-        sb.append("    else\n");
-        sb.append("      echo \"PROC[$GPROC#$GPID]=$GOUT\"\n");
-        sb.append("    fi\n");
-        sb.append("  done\n");
-        sb.append("done\n");
+        // GMS injection disabled in this path.
         sb.append("exit 0\n");
 
         RootResult res = runSu(sb.toString(), 25L);
@@ -523,26 +471,17 @@ public final class RootHelper {
         }
 
         sRootUidGranted = true;
-        for (int i = 0; i < 15; i++) {
-            int mode = SystemBridge.getHookBackendMode();
-            if (mode != SystemBridge.HOOK_MODE_NONE) {
-                if (state != null) SystemBridge.pushState(state);
-                sNativeInjected = (mode == SystemBridge.HOOK_MODE_NATIVE);
-                sLastError = "";
-                return new RootResult(true, 0, res.output, "");
-            }
-            try {
-                Thread.sleep(100L);
-            } catch (InterruptedException ignored) {
-                break;
-            }
+        // FL-style path has no onTransact PING handler; the su script's exit code and
+        // system_server injection output are the success signal.
+        try { Thread.sleep(2000L); } catch (InterruptedException ignored) {}
+        if (state != null) {
+            // State is read by the injected payload from SharedPreferences; save it now.
+            // (Caller already saved it, but be explicit for first injection.)
         }
-
-        sNativeInjected = false;
+        sNativeInjected = true;
+        sLastError = "";
         restoreSelinuxIfNeeded(ctx);
-        sLastError = "inj64 system_server-ə qoşuldu (" + res.output.trim()
-                + "), amma Binder IPC aktivləşmədi (logcat MarsrutArt / SELinux yoxlayın)";
-        return new RootResult(false, 30, res.output, sLastError);
+        return new RootResult(true, 0, res.output, "");
     }
 
     private static String shQuote(String s) {

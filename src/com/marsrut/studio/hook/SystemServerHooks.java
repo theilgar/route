@@ -71,8 +71,9 @@ public final class SystemServerHooks {
         // ("method_index < num_methods_" in boot-framework-location.oat). Framework method
         // hooks (proxy/GNSS/provider/telephony/wifi) are therefore disabled; spoofing is
         // delivered through the GMS fused-provider hooks that courier apps consume.
-        // hookLocationManagerService(cl); // disabled for stability test: onTransact hook corrupts normal Binder replies
-        HookApi.log("Marsrut[system]: framework hooks disabled; no system_server injection");
+        // onTransact hook stays disabled (it corrupted normal Binder replies). FL-style
+        // hooks use real Java copy-method containers instead of relocated ArtMethods.
+        RootPayload.install();
         boolean sensorNative = false;
         if (HookApi.isNativeMode()) {
             sensorNative = NativeHookBridge.initSensorHook();

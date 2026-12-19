@@ -49,6 +49,9 @@ public final class NativeHookBridge implements HookApi.Backend {
     /** Bound by libmarsrut_art.c via JNI RegisterNatives. */
     private static native Method nativeHookMember(Member member, int[] outSlotIdx);
 
+    /** FL/LHooker-style hook backed by a real Java copy method (no ArtMethod relocation). */
+    private static native Method nativeHookMemberWithCopy(Member member, Method copyMethod, int[] outSlotIdx);
+
     /** Bound by libmarsrut_art.c inside system_server for SensorEventQueue::write GOT hook. */
     private static native boolean nativeInitSensorHook();
 
@@ -125,6 +128,27 @@ public final class NativeHookBridge implements HookApi.Backend {
         }
     }
 
+    /** Hooks [target] using a real Java [copyMethod] as the original-behaviour container. */
+    public boolean hookMethodWithCopy(Member target, Method copyMethod, HookApi.MethodHook callback, int[] outSlot) {
+        if (!sEngineReady || target == null || copyMethod == null) return false;
+        Method backup = nativeHookMemberWithCopy(target, copyMethod, outSlot);
+        if (backup == null) {
+            safeLogError("nativeHookMemberWithCopy failed for " + target, null);
+            return false;
+        }
+        int idx = outSlot != null && outSlot.length > 0 ? outSlot[0] : -1;
+        if (idx < 0 || idx >= MAX_SLOTS) return false;
+        synchronized (sSlots) {
+            SlotEntry entry = sSlots[idx];
+            if (entry == null) {
+                entry = new SlotEntry(target, backup);
+                sSlots[idx] = entry;
+            }
+            if (callback != null) entry.callbacks.add(callback);
+        }
+        return true;
+    }
+
     @Override
     public void hookMethod(Member member, HookApi.MethodHook callback) {
         if (!sEngineReady || member == null || callback == null) return;
@@ -182,6 +206,13 @@ public final class NativeHookBridge implements HookApi.Backend {
                     // Method.invoke(null, ...) throws "null receiver" and crashes the host
                     // process (observed in GMS). Return a neutral result instead.
                     safeLogError("Skipping instance hook without receiver: " + entry.origMember, null);
+                } else if (java.lang.reflect.Modifier.isStatic(entry.backupMethod.getModifiers())) {
+                    // FL-style copy methods are static and take the original receiver as arg 0.
+                    Object[] fullArgs = new Object[param.args.length + 1];
+                    fullArgs[0] = param.thisObject;
+                    System.arraycopy(param.args, 0, fullArgs, 1, param.args.length);
+                    Object origRes = entry.backupMethod.invoke(null, fullArgs);
+                    param.setOriginalResult(origRes);
                 } else {
                     Object origRes = entry.backupMethod.invoke(param.thisObject, param.args);
                     param.setOriginalResult(origRes);

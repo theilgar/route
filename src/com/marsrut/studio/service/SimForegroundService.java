@@ -463,15 +463,19 @@ public class SimForegroundService extends Service implements SensorEventListener
     }
 
     private void ensureFallbackReadyIfNeeded() {
-        // system_server is never hooked: its onTransact hook corrupts normal Binder
-        // replies on Android 16. GMS hooks read the world-readable state file instead.
+        // FL-style root path: ptrace-inject system_server with our hook library. GMS is
+        // no longer injected; onTransact hooking is disabled to avoid Binder corruption.
         if (!injectInFlight.compareAndSet(false, true)) {
             return;
         }
         rootExec.execute(() -> {
             try {
                 RootHelper.requestRootAndGrantPermissions(this);
-                RootHelper.reinjectHookedProcesses(getApplicationContext());
+                RootHelper.RootResult inj = RootHelper.injectNativeEngine(this, sLiveState);
+                if (!inj.ok) {
+                    onNativeInjectFailed(inj.error);
+                    return;
+                }
                 sHookMode = SystemBridge.HOOK_MODE_NATIVE;
                 sMockSecurityDenied = false;
                 sLastInjectError = "";

@@ -1155,6 +1155,110 @@ static jobject JNICALL nativeHookMember(JNIEnv* env, jclass cls, jobject member,
     return backupMethod;
 }
 
+/**
+ * FL/LHooker-style hook: patch only the target's JNI/quick entry points, and use a REAL
+ * Java method (declared in our payload) as the backup container. Only the quick entry of
+ * that real method is replaced with the target's original quick entry, so its declaring
+ * class and dex_method_index stay valid -> no ART oat "method_index < num_methods_" abort.
+ * Returns the slot index and the backup Method to invoke for original behaviour.
+ */
+static jobject JNICALL nativeHookMemberWithCopy(JNIEnv* env, jclass cls,
+                                                jobject member, jobject copyMethod, jintArray outSlotIdx) {
+    (void)cls;
+    pthread_mutex_lock(&g_mutex);
+    if (g_next_slot >= MAX_HOOKS || !g_generic_jni_trampoline || !member || !copyMethod ||
+        g_off_jni < 0 || g_off_quick < 0 || g_off_acc < 0) {
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+    uintptr_t origPtr = (uintptr_t)(*env)->GetLongField(env, member, g_art_method_fid);
+    uintptr_t copyPtr = (uintptr_t)(*env)->GetLongField(env, copyMethod, g_art_method_fid);
+    if (!origPtr || !copyPtr) {
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+    int idx = g_next_slot;
+    HookSlot* s = &g_slots[idx];
+    memset(s, 0, sizeof(*s));
+    s->used = 1;
+    s->is_ctor = (*env)->IsInstanceOf(env, member, g_ctor_cls) ? 1 : 0;
+
+    jmethodID getMod = (*env)->GetMethodID(env, g_exec_cls, "getModifiers", "()I");
+    int mods = (*env)->CallIntMethod(env, member, getMod);
+    s->is_static = (!s->is_ctor && (mods & (int)ACC_STATIC)) ? 1 : 0;
+
+    jmethodID getParamTypes = (*env)->GetMethodID(env, g_exec_cls, "getParameterTypes", "()[Ljava/lang/Class;");
+    jobjectArray ptArr = (jobjectArray)(*env)->CallObjectMethod(env, member, getParamTypes);
+    int rawParamCount = ptArr ? (*env)->GetArrayLength(env, ptArr) : 0;
+    if (rawParamCount > MAX_PARAMS) {
+        if (ptArr) (*env)->DeleteLocalRef(env, ptArr);
+        memset(s, 0, sizeof(*s));
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+    s->param_count = rawParamCount;
+    jclass clsCls = (*env)->FindClass(env, "java/lang/Class");
+    jmethodID getNameMid = (*env)->GetMethodID(env, clsCls, "getName", "()Ljava/lang/String;");
+    for (int i = 0; i < s->param_count; i++) {
+        jobject pcls = (*env)->GetObjectArrayElement(env, ptArr, i);
+        jstring pname = (jstring)(*env)->CallObjectMethod(env, pcls, getNameMid);
+        const char* utf = (*env)->GetStringUTFChars(env, pname, NULL);
+        s->param_types[i] = classify_java_type(utf);
+        (*env)->ReleaseStringUTFChars(env, pname, utf);
+        (*env)->DeleteLocalRef(env, pname);
+        (*env)->DeleteLocalRef(env, pcls);
+    }
+    if (ptArr) (*env)->DeleteLocalRef(env, ptArr);
+    if (s->is_ctor) {
+        s->ret_type = 'V';
+    } else {
+        jmethodID getRet = (*env)->GetMethodID(env, g_method_cls, "getReturnType", "()Ljava/lang/Class;");
+        jobject rcls = (jobject)(*env)->CallObjectMethod(env, member, getRet);
+        jstring rname = (jstring)(*env)->CallObjectMethod(env, rcls, getNameMid);
+        const char* rutf = (*env)->GetStringUTFChars(env, rname, NULL);
+        s->ret_type = classify_java_type(rutf);
+        (*env)->ReleaseStringUTFChars(env, rname, rutf);
+        (*env)->DeleteLocalRef(env, rname);
+        (*env)->DeleteLocalRef(env, rcls);
+    }
+    if (clsCls) (*env)->DeleteLocalRef(env, clsCls);
+
+    // Keep the copy method's own declaring class / dex index / flags. Borrow only the
+    // original code entry so Method.invoke(copy) executes the original implementation.
+    void* origQuick = *(void**)((uintptr_t)origPtr + g_off_quick);
+    void* origJni = *(void**)((uintptr_t)origPtr + g_off_jni);
+    *(void**)((uintptr_t)copyPtr + g_off_quick) = origQuick;
+    *(void**)((uintptr_t)copyPtr + g_off_jni) = origJni;
+    __builtin___clear_cache((char*)copyPtr, (char*)copyPtr + g_art_size);
+
+    s->orig_art = (void*)origPtr;
+    s->backup_art = (void*)copyPtr;
+    s->backup_method_ref = (*env)->NewGlobalRef(env, copyMethod);
+
+    // Redirect the real target to our generic-JNI dispatcher.
+    uint32_t origFlags = *(uint32_t*)((uintptr_t)origPtr + g_off_acc);
+    if ((origFlags & ACC_ABSTRACT) != 0) {
+        (*env)->DeleteGlobalRef(env, s->backup_method_ref);
+        memset(s, 0, sizeof(*s));
+        pthread_mutex_unlock(&g_mutex);
+        return NULL;
+    }
+    __sync_synchronize();
+    *(void**)((uintptr_t)origPtr + g_off_jni) = marsrut_hook_stubs[idx];
+    *(void**)((uintptr_t)origPtr + g_off_quick) = g_generic_jni_trampoline;
+    *(uint32_t*)((uintptr_t)origPtr + g_off_acc) = (origFlags & 0x000310FFu) | ACC_NATIVE;
+    __builtin___clear_cache((char*)origPtr, (char*)origPtr + g_art_size);
+    __sync_synchronize();
+
+    g_next_slot++;
+    if (outSlotIdx && (*env)->GetArrayLength(env, outSlotIdx) > 0) {
+        jint val = idx;
+        (*env)->SetIntArrayRegion(env, outSlotIdx, 0, 1, &val);
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return (*env)->NewLocalRef(env, copyMethod);
+}
+
 typedef struct {
     char target_pkg[128];
     char apk_path[512];
@@ -1390,10 +1494,11 @@ static void* marsrut_worker_thread(void* arg) {
     JNINativeMethod methods[] = {
         { "nativeInitArtEngine", "(Ljava/lang/Class;)Z", (void*)nativeInitArtEngine },
         { "nativeHookMember", "(Ljava/lang/reflect/Member;[I)Ljava/lang/reflect/Method;", (void*)nativeHookMember },
+        { "nativeHookMemberWithCopy", "(Ljava/lang/reflect/Member;Ljava/lang/reflect/Method;[I)Ljava/lang/reflect/Method;", (void*)nativeHookMemberWithCopy },
         { "nativeInitSensorHook", "()Z", (void*)nativeInitSensorHook },
         { "nativePushSensorStep", "(ZZJFF)V", (void*)nativePushSensorStep }
     };
-    if ((*env)->RegisterNatives(env, bridgeCls, methods, 4) != 0) {
+    if ((*env)->RegisterNatives(env, bridgeCls, methods, 5) != 0) {
         ALOGE("RegisterNatives on NativeHookBridge failed");
         if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
         (*vm)->DetachCurrentThread(vm);

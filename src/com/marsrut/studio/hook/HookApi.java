@@ -103,6 +103,15 @@ public final class HookApi {
         }
     }
 
+    /** FL/LHooker-style hook: patch entries only, invoke original through a real Java copy method. */
+    public static boolean hookMethodWithCopy(Member target, Method copyMethod, MethodHook callback, int[] outSlot) {
+        Backend b = sBackend;
+        if (b instanceof NativeHookBridge && target != null && copyMethod != null) {
+            return ((NativeHookBridge) b).hookMethodWithCopy(target, copyMethod, callback, outSlot);
+        }
+        return false;
+    }
+
     public static void hookMethod(Member member, MethodHook callback) {
         Backend b = sBackend;
         if (b != null && member != null && callback != null) {
