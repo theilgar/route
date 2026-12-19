@@ -68,27 +68,43 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
   exit 1
 fi
 
-echo "[3/6] Compiling Kotlin & Java sources..."
-JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" "$ROOT/stubs" -name "*.java")"
+echo "[3/6] Compiling Xposed API stubs, Kotlin & Java sources..."
+# The Xposed API stubs are compile-only. LSPosed refuses to load a module whose APK
+# defines de.robv.android.xposed.* classes ("The Xposed API classes are compiled into
+# the module's APK"), so they go into stubs.jar on the classpath and never into the dex.
+javac \
+  -source 11 -target 11 \
+  -Xlint:-options \
+  -cp "$SDK_CP" \
+  -d "$BUILD/stubs" \
+  $(find "$ROOT/stubs" -name "*.java")
+(cd "$BUILD/stubs" && jar cf ../stubs.jar .)
+
+JAVA_SRCS="$(find "$BUILD/gen" "$ROOT/src" -name "*.java")"
 KT_SRCS="$(find "$ROOT/src" -name "*.kt")"
 
 kotlinc \
   -J-Xmx768m \
   -jvm-target 11 \
-  -cp "$SDK_CP:$BUILD/classes" \
+  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes" \
   -d "$BUILD/classes" \
   $KT_SRCS $JAVA_SRCS
 
 javac \
   -source 11 -target 11 \
   -Xlint:-options \
-  -cp "$SDK_CP:$BUILD/classes:$KOTLIN_STDLIB" \
+  -cp "$SDK_CP:$BUILD/stubs.jar:$BUILD/classes:$KOTLIN_STDLIB" \
   -d "$BUILD/classes" \
   $JAVA_SRCS
 
+if find "$BUILD/classes/de/robv" -name "*.class" 2>/dev/null | grep -q .; then
+  echo "ERROR: Xposed API classes ended up in build/classes; LSPosed would refuse the module." >&2
+  exit 1
+fi
+
 echo "[4/6] Dexing bytecode + kotlin-stdlib with d8..."
 D8_LIBS=(--lib "$SDK_JAR")
-for j in "$ROOT/sdk/android_framework.jar" "$ROOT/sdk/android_location.jar" "$ROOT/sdk/android_wifi.jar" "$ROOT/sdk/android_core.jar"; do
+for j in "$ROOT/sdk/android_framework.jar" "$ROOT/sdk/android_location.jar" "$ROOT/sdk/android_wifi.jar" "$ROOT/sdk/android_core.jar" "$BUILD/stubs.jar"; do
   [ -f "$j" ] && D8_LIBS+=(--lib "$j")
 done
 if [ -n "${JAVA_HOME:-}" ] && [ -d "$JAVA_HOME" ]; then

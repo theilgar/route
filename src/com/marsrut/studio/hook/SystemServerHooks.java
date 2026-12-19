@@ -32,6 +32,8 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -81,6 +83,32 @@ public final class SystemServerHooks {
         HookApi.log("Marsrut[system]: initialized hooks ("
                 + "native"
                 + ", sensorCxx=" + sensorNative + ")");
+    }
+
+    /**
+     * LSPosed entry (SystemLocationModule). LSPosed keeps the hooked framework methods intact,
+     * so the location hooks the native backend had to leave out are installed here. Each group
+     * is installed on its own: a group that does not match this Android build stays inactive
+     * without taking the others down.
+     */
+    public static void initXposed(final ClassLoader cl) {
+        loadInitialPrefs();
+        installGroup("LocationManagerService", () -> hookLocationManagerService(cl));
+        installGroup("LocationProviderManager", () -> hookLocationProviderManager(cl));
+        installGroup("GnssLocationProvider", () -> hookGnssLocationProvider(cl));
+        installGroup("ProxyLocationProvider", () -> hookProxyLocationProvider(cl));
+        installGroup("GnssProviders", () -> hookGnssProviders(cl));
+        installGroup("TelephonyRegistry", () -> hookTelephonyRegistry(cl));
+        installGroup("WifiServiceImpl", () -> hookWifiService(cl));
+        HookApi.log("Marsrut[system]: LSPosed hooks installed (sdk=" + Build.VERSION.SDK_INT + ")");
+    }
+
+    private static void installGroup(String name, Runnable install) {
+        try {
+            install.run();
+        } catch (Throwable t) {
+            HookApi.log("Marsrut[system]: hook group " + name + " failed: " + t);
+        }
     }
 
     private static void loadInitialPrefs() {
@@ -216,6 +244,7 @@ public final class SystemServerHooks {
                                     return;
                                 }
                                 SimState next = SimState.readFromParcel(data);
+                                boolean wasActive = sState.active;
                                 sState = next;
                                 if (HookApi.isNativeMode()) {
                                     NativeHookBridge.pushSensorStep(
@@ -223,7 +252,10 @@ public final class SystemServerHooks {
                                 }
                                 reply.writeInt(1);
                                 param.setResult(true);
-                                if (next.active && sPushHandler != null) {
+                                // The app pushes every tick; the ticker paces deliveries. Only the
+                                // switch to active delivers at once so apps see the spoof without
+                                // waiting for the next tick.
+                                if (next.active && !wasActive && sPushHandler != null) {
                                     sPushHandler.removeCallbacks(sImmediatePushTask);
                                     sPushHandler.post(sImmediatePushTask);
                                 }
@@ -405,8 +437,11 @@ public final class SystemServerHooks {
                         HookApi.log(t);
                     } finally {
                         if (sPushHandler != null) {
-                            long interval = Math.max(20L, Math.min(1000L, sState.updateIntervalMs));
-                            long nextDelay = isAct ? Math.min(sState.speed > 0.25f ? 100L : 200L, interval) : 800L;
+                            // Follow the user's GPS update interval; each registration still
+                            // drops deliveries faster than its own requested interval.
+                            long nextDelay = isAct
+                                    ? Math.max(MIN_TICK_MS, Math.min(1000L, sState.updateIntervalMs))
+                                    : 800L;
                             sPushHandler.postDelayed(this, nextDelay);
                         }
                     }
@@ -415,18 +450,135 @@ public final class SystemServerHooks {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static void pushToMatchingRegistrations() {
         SimState cur = sState;
         if (HookApi.isNativeMode()) {
+            // The native backend has no LocationProviderManager hooks (they crashed
+            // system_server on Android 16), so it only drives the step sensor.
             NativeHookBridge.pushSensorStep(
                     cur.active, cur.stepEnabled, cur.stepTotal, cur.stepStrideHz, cur.speed);
+            return;
         }
-        // Active pushes into LocationProviderManager$LocationRegistration are disabled:
-        // on Android 16 acceptLocationChange() rejects our synthesized LocationResult
-        // (Objects.requireNonNull NPE) and floods the log. Spoofing is delivered by the
-        // acceptLocationChange / getLastLocation hooks below, the GNSS boundary hooks and
-        // the GMS fused wrapper hooks - none of which mutate the provider's real cache.
+        if (cur.active) deliverSyntheticLocations(cur);
+    }
+
+    /** A provider that reported a real fix this recently is left to the delivery hooks. */
+    private static final long REAL_REPORT_GRACE_MS = 1500L;
+    private static final long MIN_TICK_MS = 50L;
+    /** Elapsed-realtime ms of each provider manager's last real report, by provider name. */
+    private static final ConcurrentHashMap<String, Long> sLastRealReportMs = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Method> sMethodCache = new ConcurrentHashMap<>();
+    private static volatile Method sDeliverToListeners;
+    private static volatile int sDeliveryErrorsLogged = 0;
+
+    /**
+     * Without a real fix (indoors, GPS off) LocationProviderManager never calls
+     * acceptLocationChange, so targeted apps would hear nothing. Each tick hands every quiet
+     * provider's targeted registrations a spoofed fix through the manager's own
+     * deliverToListeners(): the multiplexer lock, active-registration check, per-request
+     * interval filter, coarse fudging, app-op note and wakelock all run as for a real fix.
+     * Non-targeted registrations are skipped, and the provider's cached last location is
+     * never written.
+     */
+    private static void deliverSyntheticLocations(final SimState cur) {
+        Object lms = sLmsInstance;
+        Object managers = lms != null ? HookApi.getObjectField(lms, "mProviderManagers") : null;
+        if (!(managers instanceof Iterable)) return;
+        long now = SystemClock.elapsedRealtime();
+        for (Object lpm : (Iterable<?>) managers) {
+            Object nameObj = HookApi.getObjectField(lpm, "mName");
+            if (!(nameObj instanceof String)) continue;
+            String name = (String) nameObj;
+            Long lastReal = sLastRealReportMs.get(name);
+            if (lastReal != null && now - lastReal < REAL_REPORT_GRACE_MS) continue;
+
+            Location spoofed = GeoMath.buildSpoofedLocation(spoofProviderName(name, null), cur, null);
+            final LocationResult result = LocationResult.create(spoofed);
+            Function<Object, Object> accept = reg -> {
+                if (!cur.isPackageTargeted(registrationPackage(reg))) return null;
+                return call(reg, "acceptLocationChange", result);
+            };
+            sInSelfPush.set(Boolean.TRUE);
+            try {
+                Method deliver = sDeliverToListeners;
+                if (deliver == null) {
+                    deliver = findMethodByTypes(lpm.getClass(), "deliverToListeners", Function.class);
+                    if (deliver == null) return;
+                    sDeliverToListeners = deliver;
+                }
+                deliver.invoke(lpm, accept);
+            } catch (Throwable t) {
+                logDeliveryError(name, t);
+            } finally {
+                sInSelfPush.set(Boolean.FALSE);
+            }
+        }
+    }
+
+    /**
+     * Provider name a spoofed fix carries. Passive registrations receive other providers'
+     * fixes, and gps_hardware stands in for gps on some builds.
+     */
+    private static String spoofProviderName(String managerName, Location template) {
+        if ("passive".equals(managerName)) {
+            String p = template != null ? template.getProvider() : null;
+            return p != null && !p.isEmpty() && !"passive".equals(p) ? p : "gps";
+        }
+        if ("gps_hardware".equals(managerName)) return "gps";
+        return managerName != null ? managerName : "gps";
+    }
+
+    private static String registrationPackage(Object reg) {
+        Object identity = call(reg, "getIdentity");
+        Object pkg = identity != null ? call(identity, "getPackageName") : null;
+        return pkg instanceof String ? (String) pkg : null;
+    }
+
+    /** Reflective call with the Method cached per class, for the per-tick delivery path. */
+    private static Object call(Object target, String name, Object... args) {
+        if (target == null) return null;
+        String key = target.getClass().getName() + '#' + name + '/' + args.length;
+        Method m = sMethodCache.get(key);
+        if (m == null) {
+            for (Class<?> c = target.getClass(); c != null && m == null; c = c.getSuperclass()) {
+                for (Method dm : c.getDeclaredMethods()) {
+                    if (dm.getName().equals(name) && dm.getParameterTypes().length == args.length) {
+                        m = dm;
+                        break;
+                    }
+                }
+            }
+            if (m == null) return null;
+            m.setAccessible(true);
+            sMethodCache.put(key, m);
+        }
+        try {
+            return m.invoke(target, args);
+        } catch (Throwable t) {
+            logDeliveryError(name, t);
+            return null;
+        }
+    }
+
+    private static Method findMethodByTypes(Class<?> cls, String name, Class<?>... types) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Method m = c.getDeclaredMethod(name, types);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** The ticker runs several times a second: log only the first few failures. */
+    private static void logDeliveryError(String where, Throwable t) {
+        if (sDeliveryErrorsLogged >= 5) return;
+        sDeliveryErrorsLogged++;
+        Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                ? t.getCause() : t;
+        HookApi.log("Marsrut[system]: synthetic delivery failed in " + where + ": " + cause);
     }
 
     private static void hookLocationProviderManager(ClassLoader cl) {
@@ -443,17 +595,18 @@ public final class SystemServerHooks {
         HookApi.MethodHook acceptHook = new HookApi.MethodHook() {
             @Override
             protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                // Synthetic deliveries already carry a spoofed fix for a targeted registration.
+                if (Boolean.TRUE.equals(sInSelfPush.get())) return;
                 try {
                     SimState cur = sState;
                     if (!cur.active || param.args.length < 1 || param.args[0] == null) return;
-                    Object identity = HookApi.callMethod(param.thisObject, "getIdentity");
-                    String pkg = identity != null ? (String) HookApi.callMethod(identity, "getPackageName") : null;
-                    if (!cur.isPackageTargeted(pkg)) return;
+                    if (!cur.isPackageTargeted(registrationPackage(param.thisObject))) return;
 
                     Object outer = HookApi.getObjectField(param.thisObject, "this$0");
-                    String prov = outer != null ? (String) HookApi.getObjectField(outer, "mName") : "gps";
+                    Object name = outer != null ? HookApi.getObjectField(outer, "mName") : null;
                     LocationResult orig = (LocationResult) param.args[0];
                     Location tpl = orig.size() > 0 ? orig.getLastLocation() : null;
+                    String prov = spoofProviderName(name instanceof String ? (String) name : null, tpl);
                     Location spoofed = GeoMath.buildSpoofedLocation(prov, cur, tpl);
                     param.args[0] = LocationResult.create(spoofed);
                 } catch (Throwable t) {
@@ -470,19 +623,46 @@ public final class SystemServerHooks {
         }
 
         if (lpmClass != null) {
+            // getLastLocation(LastLocationRequest, CallerIdentity, int permissionLevel)
             HookApi.hookAllMethods(lpmClass, "getLastLocation", new HookApi.MethodHook() {
                 @Override
                 protected void afterHookedMethod(HookApi.MethodHookParam param) {
                     try {
                         SimState cur = sState;
-                        if (!cur.active || param.args.length < 2 || param.args[1] == null) return;
-                        String pkg = (String) HookApi.callMethod(param.args[1], "getPackageName");
-                        if (!cur.isPackageTargeted(pkg)) return;
-                        String prov = (String) HookApi.getObjectField(param.thisObject, "mName");
+                        if (!cur.active || param.args.length < 3 || param.args[1] == null) return;
+                        Object identity = param.args[1];
+                        Object pkg = HookApi.callMethod(identity, "getPackageName");
+                        if (!cur.isPackageTargeted(pkg instanceof String ? (String) pkg : null)) return;
                         Location orig = (Location) param.getResult();
-                        param.setResult(GeoMath.buildSpoofedLocation(prov, cur, orig));
+                        if (orig == null) {
+                            // null also means the provider is off for this user; answer only
+                            // when it is on, as a real cached fix would.
+                            Object userId = HookApi.callMethod(identity, "getUserId");
+                            if (!(userId instanceof Integer)) return;
+                            if (!Boolean.TRUE.equals(HookApi.callMethod(param.thisObject, "isEnabled", userId))) return;
+                        }
+                        Object name = HookApi.getObjectField(param.thisObject, "mName");
+                        String prov = spoofProviderName(name instanceof String ? (String) name : null, orig);
+                        Location spoofed = GeoMath.buildSpoofedLocation(prov, cur, orig);
+                        // Coarse callers get the same fudged location a real fix would give them.
+                        Object permitted = param.args[2] instanceof Integer
+                                ? HookApi.callMethod(param.thisObject, "getPermittedLocation", spoofed, param.args[2])
+                                : null;
+                        param.setResult(permitted instanceof Location ? permitted : spoofed);
                     } catch (Throwable t) {
                         HookApi.log(t);
+                    }
+                }
+            });
+
+            // Observe only: remember when each provider last produced a real fix so the
+            // ticker stays out of its way. The report itself is not changed here.
+            HookApi.hookAllMethods(lpmClass, "onReportLocation", new HookApi.MethodHook() {
+                @Override
+                protected void beforeHookedMethod(HookApi.MethodHookParam param) {
+                    Object name = HookApi.getObjectField(param.thisObject, "mName");
+                    if (name instanceof String) {
+                        sLastRealReportMs.put((String) name, SystemClock.elapsedRealtime());
                     }
                 }
             });
