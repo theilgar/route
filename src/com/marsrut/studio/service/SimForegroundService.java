@@ -462,7 +462,21 @@ public class SimForegroundService extends Service implements SensorEventListener
         }, "MarsrutGmsReinject").start();
     }
 
+    /** Native ptrace/ART fallback is disabled: it crashed system_server on Android 16. */
+    private static final boolean ENABLE_NATIVE_FALLBACK = false;
+
     private void ensureFallbackReadyIfNeeded() {
+        // SystemLocationModule (LSPosed) is the only active backend. When it answers the
+        // PING channel there is nothing to inject; when it is absent, report that clearly
+        // instead of ptrace-injecting the broken ART hook engine into system_server.
+        int mode = SystemBridge.getHookBackendMode();
+        sHookMode = mode;
+        if (mode != SystemBridge.HOOK_MODE_NONE || !ENABLE_NATIVE_FALLBACK) {
+            if (mode == SystemBridge.HOOK_MODE_NONE) {
+                sLastInjectError = "LSPosed modulunu 'System Server' üçün aktiv edin və cihazı yenidən başladın";
+            }
+            return;
+        }
         // FL-style root path: ptrace-inject system_server with our hook library. GMS is
         // no longer injected; onTransact hooking is disabled to avoid Binder corruption.
         if (!injectInFlight.compareAndSet(false, true)) {

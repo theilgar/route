@@ -25,6 +25,10 @@ public final class RootPayload {
             "/data/data/com.marsrut.studio/shared_prefs/marsrut_sim_config.xml";
     private static final String KEY = "state_json";
 
+    /** In-house ART method hooks are disabled: they crash system_server on Android 16.
+     *  SystemLocationModule (LSPosed) installs the same location hooks safely. */
+    private static final boolean ENABLE_NATIVE_ART_HOOKS = false;
+
     private RootPayload() {}
 
     // --- backup containers: native engine borrows the original code into these ---
@@ -51,6 +55,12 @@ public final class RootPayload {
     public static void install() {
         REPORT.setLength(0);
         diag("install pid=" + android.os.Process.myPid());
+        if (!ENABLE_NATIVE_ART_HOOKS) {
+            diag("DISABLED: native ART method hooks crash system_server on Android 16; "
+                    + "SystemLocationModule (LSPosed) is the active backend");
+            HookApi.log(TAG + ": native ART hooks disabled (LSPosed backend)");
+            return;
+        }
         try {
             try {
                 java.io.File marker = new java.io.File("/data/local/tmp/marsrut_rt/payload_installed.txt");

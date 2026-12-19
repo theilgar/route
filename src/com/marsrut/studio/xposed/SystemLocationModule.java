@@ -2,6 +2,7 @@ package com.marsrut.studio.xposed;
 
 import android.location.Location;
 import android.os.Build;
+import android.os.Parcel;
 import android.os.SystemClock;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -88,7 +89,63 @@ public final class SystemLocationModule implements IXposedHookLoadPackage {
         hookDelivery(cl, LPM_CUR);
         hookDelivery(cl, LPM);
 
+        installIpcChannel(lms);
         XposedBridge.log(TAG + ": hooks installed (FL-compatible LMS/LPM layer)");
+    }
+
+    /**
+     * Answers SystemBridge's private transactions on the location Binder so the app sees an
+     * active XPOSED backend and pushState() succeeds. State itself is read from the app's
+     * world-readable prefs in readState(), so no state needs to be mirrored here.
+     */
+    private static void installIpcChannel(Class<?> lms) {
+        final int TX_PING = 0x4D525350;        // 'MRSP'
+        final int TX_PUSH_STATE = 0x4D525342;  // 'MRSB'
+        final int TX_QUERY_STATE = 0x4D525343; // 'MRSC'
+        final int PING_OK = 0x4D52534B;        // 'MRSK'
+        final int HOOK_MODE_XPOSED = 1;
+
+        Class<?> target = lms;
+        try {
+            target.getDeclaredMethod("onTransact", int.class, Parcel.class, Parcel.class, int.class);
+        } catch (NoSuchMethodException e) {
+            Class<?> sup = lms.getSuperclass();
+            if (sup != null && sup != Object.class) target = sup;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(target, "onTransact",
+                    int.class, Parcel.class, Parcel.class, int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            int code = (Integer) param.args[0];
+                            if (code != TX_PING && code != TX_PUSH_STATE && code != TX_QUERY_STATE) return;
+                            Parcel data = (Parcel) param.args[1];
+                            Parcel reply = (Parcel) param.args[2];
+                            if (data == null || reply == null) return;
+                            int pos = data.dataPosition();
+                            String magic = data.readString();
+                            if (!"MARSRUT_IPC_V1".equals(magic)) {
+                                data.setDataPosition(pos);
+                                return;
+                            }
+                            if (code == TX_PING) {
+                                reply.writeInt(PING_OK);
+                                reply.writeInt(HOOK_MODE_XPOSED);
+                                reply.writeInt(2);
+                            } else if (code == TX_PUSH_STATE) {
+                                // The module reads the state prefs on every hook callback.
+                                reply.writeInt(1);
+                            } else {
+                                reply.writeInt(0);
+                            }
+                            param.setResult(true);
+                        }
+                    });
+            XposedBridge.log(TAG + ": IPC channel active (XPOSED mode)");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": IPC channel failed: " + t);
+        }
     }
 
     private static void hookDelivery(ClassLoader cl, String className) {

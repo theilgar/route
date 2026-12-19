@@ -106,8 +106,14 @@ public final class NativeHookBridge implements HookApi.Backend {
             HookApi.setBackend(backend);
 
             if ("android".equals(targetPkg)) {
-                SystemServerHooks.init(cl);
-                safeLogInfo("SystemServerHooks active via native ptrace ART engine");
+                // Never install the in-house ART method hooks in system_server: they borrow
+                // the original framework code into a copy method declared in our APK, so
+                // Android 16 resolves that code's dex references against our dex and aborts
+                // system_server (NoSuchFieldError / method_index < num_methods_).
+                // Location spoofing is delivered by the LSPosed SystemLocationModule; only
+                // the native sensor GOT hook (no ArtMethod changes) is installed here.
+                boolean sensorNative = initSensorHook();
+                safeLogInfo("Native ART location hooks disabled; sensorCxx=" + sensorNative);
             } else if ("com.android.phone".equals(targetPkg)) {
                 // Never hook the phone service: our ART flag changes are written into
                 // its runtime app image (TeleService.art) and survive app removal /

@@ -81,21 +81,29 @@ public final class RootHelper {
      * from clean DEX instead of keeping ACC_NATIVE flags written during a previous hook
      * session. A stale TeleService.art crash-loops com.android.phone with
      * UnsatisfiedLinkError even after app removal / reboot (see the 17.12.2026 report).
-     * Only stale images (APK path mismatch) are moved, and a backup is kept under
-     * /data/local/tmp/marsrut_rt/oat_backup/ instead of deleting them.
+     * A backup is kept under /data/local/tmp/marsrut_rt/oat_backup/ instead of deleting them.
+     * The stamp gate is used on fresh injection (upgrade detection only); manual recovery
+     * passes force=true so the images are moved even when engine_stamp matches the current APK.
      */
     public static RootResult clearStaleRuntimeImages(Context ctx) {
+        return clearStaleRuntimeImages(ctx, false);
+    }
+
+    /** Manual recovery: always move the runtime images aside, regardless of the engine stamp. */
+    public static RootResult clearStaleRuntimeImages(Context ctx, boolean force) {
         ApplicationInfo ai = ctx != null ? ctx.getApplicationInfo() : null;
         String apkSrc = ai != null ? ai.sourceDir : null;
         if (apkSrc == null || apkSrc.isEmpty()) {
             return new RootResult(false, -1, "", "APK path unavailable");
         }
-        String script =
-                "APK=" + shQuote(apkSrc) + "\n" +
+        String stampGuard = force ? "" :
                 "STAMP=$(cat /data/local/tmp/marsrut_rt/engine_stamp.txt 2>/dev/null || true)\n" +
                 "case \"$STAMP\" in\n" +
                 "  *\"$APK\"*) echo 'ENGINE_CURRENT: runtime images left untouched'; exit 0 ;;\n" +
-                "esac\n" +
+                "esac\n";
+        String script =
+                "APK=" + shQuote(apkSrc) + "\n" +
+                stampGuard +
                 "BK=/data/local/tmp/marsrut_rt/oat_backup/$(date +%Y%m%d-%H%M%S)\n" +
                 "mkdir -p \"$BK\" 2>/dev/null || exit 3\n" +
                 "N=0\n" +
@@ -336,11 +344,13 @@ public final class RootHelper {
         Context appCtx = ctx.getApplicationContext();
         PrefsStore prefs = appCtx != null ? new PrefsStore(appCtx) : null;
         boolean needRestoreSe = sSelinuxSwitchedByApp || (prefs != null && prefs.wasSelinuxEnforcing());
-        if (!sRootUidGranted && !needRestoreSe) return;
         runSu(
                 "rm -f /data/local/tmp/marsrut_rt/marsrut_state.json /data/local/tmp/marsrut_state.json 2>/dev/null || true",
                 5L);
-        clearStaleRuntimeImages(appCtx != null ? appCtx : ctx);
+        // Cleanup and manual recovery must not be skipped by the stamp gate: always drop
+        // any app image written while old hooks were installed.
+        clearStaleRuntimeImages(appCtx != null ? appCtx : ctx, true);
+        if (!sRootUidGranted && !needRestoreSe) return;
         restoreSelinuxIfNeeded(appCtx != null ? appCtx : ctx);
     }
 
